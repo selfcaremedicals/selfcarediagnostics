@@ -1,0 +1,143 @@
+<!-- file: pdf.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Laboratory Invoice PDF • Selfcare Diagnostics</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#FFFFFF">
+
+  <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/pdf.css?v=1.1.0">
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body class="pdf-body-bg">
+
+  <div class="pdf-shell">
+    <!-- Top Action Toolbar -->
+    <header class="pdf-toolbar no-print">
+      <button type="button" class="pdf-btn pdf-btn-outline" onclick="window.location.href='home-collection.html'">
+        ← Home
+      </button>
+
+      <div class="pdf-actions-group">
+        <button type="button" id="btn-wa-share" class="pdf-btn pdf-btn-whatsapp" onclick="PdfViewerApp.shareOnWhatsApp()">
+          Share on WhatsApp
+        </button>
+        <button type="button" id="btn-pdf-download" class="pdf-btn pdf-btn-dark" onclick="PdfViewerApp.downloadPDF()">
+          Download PDF
+        </button>
+        <button type="button" class="pdf-btn pdf-btn-outline" onclick="window.print()">
+          Save / Print PDF
+        </button>
+      </div>
+    </header>
+
+    <!-- Drive Saved Confirmation Strip -->
+    <div id="pdf-drive-status-bar" class="pdf-drive-strip no-print" style="display:none;">
+      <span>Saved to Google Drive (Receipts)</span>
+      <a id="pdf-drive-open-link" href="#" target="_blank" rel="noopener noreferrer">Open Drive File ↗</a>
+    </div>
+
+    <!-- Clean Minimal Monochrome A4 Invoice Sheet -->
+    <main class="pdf-sheet-container">
+      <div class="invoice-sheet" id="printable-invoice-card">
+        <div class="inv-header-row">
+          <div>
+            <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="inv-main-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+            <h1 style="display:none; font-size:18px; font-weight:900; margin:0;">SELFCARE DIAGNOSTICS</h1>
+          </div>
+          <span class="inv-branch-pill-top" id="pdf-visit-badge">Home Collection</span>
+        </div>
+
+        <div class="inv-title-banner">
+          <h2>LABORATORY INVOICE</h2>
+          <p>Diagnostic Home Sample Collection Services</p>
+        </div>
+
+        <div class="inv-info-grid">
+          <div class="inv-info-box">
+            <div class="box-header-strip">Patient Details</div>
+            <table class="box-details-table">
+              <tr><td>Name</td><td>:</td><td id="pdf-patient-name">-</td></tr>
+              <tr><td>DOB / Age / Sex</td><td>:</td><td id="pdf-patient-age-sex">-</td></tr>
+              <tr><td>Mobile No.</td><td>:</td><td id="pdf-patient-mobile">-</td></tr>
+              <tr><td>Ref. Doctor</td><td>:</td><td id="pdf-ref-doctor">Self</td></tr>
+              <tr><td>Address</td><td>:</td><td id="pdf-patient-address">-</td></tr>
+            </table>
+          </div>
+
+          <div class="inv-info-box">
+            <div class="box-header-strip">Visit Details</div>
+            <table class="box-details-table">
+              <tr><td>Invoice No.</td><td>:</td><td id="pdf-invoice-id">-</td></tr>
+              <tr><td>Date & Time</td><td>:</td><td id="pdf-invoice-datetime">-</td></tr>
+              <tr><td>Sample ID</td><td>:</td><td id="pdf-sample-id">-</td></tr>
+              <tr><td>Collected By</td><td>:</td><td id="pdf-captain-name">-</td></tr>
+              <tr><td>Report TAT</td><td>:</td><td>Within 6–12 Hours</td></tr>
+            </table>
+          </div>
+        </div>
+
+        <table class="inv-items-table">
+          <thead>
+            <tr>
+              <th style="width:32px; text-align:center;">#</th>
+              <th style="text-align:left;">Test / Package Description</th>
+              <th style="width:88px; text-align:center;">Report Time</th>
+              <th style="width:82px; text-align:right;">Amount (₹)</th>
+            </tr>
+          </thead>
+          <tbody id="pdf-items-tbody"></tbody>
+        </table>
+
+        <div class="inv-bottom-section">
+          <div class="inv-note-box">
+            <strong>Note:</strong>
+            <ul>
+              <li>Certified NABL accredited clinical pathology analyzers used.</li>
+              <li>Digital verified reports delivered to registered WhatsApp & App within 6–12 hours.</li>
+            </ul>
+          </div>
+
+          <div class="inv-totals-box">
+            <div class="inv-tot-row"><span>Subtotal (MRP)</span><span>:</span><strong id="pdf-mrp">₹0</strong></div>
+            <div class="inv-tot-row"><span>Offer Discount</span><span>:</span><strong id="pdf-offer-disc">- ₹0</strong></div>
+            <div class="inv-tot-row" id="pdf-vip-row" style="display:none;"><span>VIP Membership (10%)</span><span>:</span><strong id="pdf-vip-disc">- ₹0</strong></div>
+            <div class="inv-tot-row" id="pdf-coupon-row" style="display:none;"><span id="pdf-coupon-lbl">Coupon Discount</span><span>:</span><strong id="pdf-coupon-disc">- ₹0</strong></div>
+            <div class="inv-tot-row"><span>Home Collection Charge</span><span>:</span><strong id="pdf-doorstep">FREE</strong></div>
+            <div class="inv-grand-pill"><span>TOTAL AMOUNT PAID</span><span id="pdf-grand-paid">₹0</span></div>
+          </div>
+        </div>
+
+        <div class="inv-pay-strip">
+          <div><strong>Payment Info</strong></div>
+          <div>Mode : <strong id="pdf-pay-mode">CASH</strong></div>
+          <div>Status : <span class="pay-status-tag" id="pdf-pay-status">PAID</span></div>
+        </div>
+
+        <div class="inv-footer-address-card">
+          <div class="inv-footer-brand-name">SELFCARE DIAGNOSTICS</div>
+          <div>Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115</div>
+          <div>Phone: <strong>+91 7010174890</strong> &nbsp;|&nbsp; Web: <strong>selfcarediagnostics.in</strong></div>
+        </div>
+
+        <div class="inv-footer-msg">
+          <div class="inv-footer-line"></div>
+          <div class="inv-footer-pill">Thank you for choosing Selfcare Diagnostics!</div>
+          <div class="inv-footer-line"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/utils.js?v=14.1.0"></script>
+  <script src="assets/js/api.js?v=6.8.0"></script>
+  <script src="assets/js/pdf.js?v=1.2.0"></script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+<!-- file: ild.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>ILD Sample Delivery Directory • Selfcare Diagnostics</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0F172A">
+
+  <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/responsive.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/ild.css?v=1.0.0">
+</head>
+<body class="hc-body-bg">
+
+  <div class="hc-ambient-bg" aria-hidden="true">
+    <div class="hc-orb hc-orb-1"></div>
+    <div class="hc-orb hc-orb-2"></div>
+    <div class="hc-orb hc-orb-3"></div>
+  </div>
+
+  <div id="ild-app-shell">
+    <header class="hc-header">
+      <div class="hc-header-left-group">
+        <button type="button" class="hc-pill-btn" onclick="window.location.href='home-collection.html'">← Orders</button>
+        <div class="hc-brand-left">
+          <img src="assets/images/logo.png" alt="Selfcare" class="hc-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+          <div style="display:none;"><h1 class="hc-logo-text">SELFCARE</h1></div>
+        </div>
+      </div>
+
+      <div class="hc-header-right">
+        <button type="button" class="hc-pill-btn" onclick="IldApp.syncDirectory(true)">↻ Sync Labs</button>
+      </div>
+    </header>
+
+    <main class="hc-main-wrapper">
+      <section class="hc-glass-card">
+        <div class="hc-card-header">
+          <div>
+            <h4>📞 Sample Delivery (ILD) Directory</h4>
+            <span class="hc-sub-caption">Search Lab Name to view assigned ILD contacts & area</span>
+          </div>
+          <span class="hc-pill-tag" id="ild-total-badge">0 Contacts</span>
+        </div>
+
+        <div class="hc-glass-field" style="margin-bottom:0; position:relative;">
+          <label>Search Lab Name *</label>
+          <input type="text" id="ild-lab-search-input"
+                 placeholder="Type Lab Name (e.g. Vettuvankeni Main Hub, Neuberg, Apollo, Velachery...)"
+                 autocomplete="off"
+                 oninput="IldApp.filterByLabName(this.value)">
+          <button type="button" id="ild-clear-btn" onclick="IldApp.clearSearch()"
+                  style="display:none; position:absolute; right:12px; bottom:11px; background:none; border:none; font-weight:900; color:#64748B; cursor:pointer;">✕</button>
+        </div>
+
+        <!-- Quick Lab Filter Chips -->
+        <div id="ild-lab-chips" class="hc-filter-pills" style="margin-top:10px; margin-bottom:0;"></div>
+      </section>
+
+      <section class="hc-glass-card">
+        <div class="hc-card-header">
+          <h4 id="ild-results-heading">All Registered Labs & ILD Contacts</h4>
+        </div>
+        <div id="ild-contacts-list" class="hc-cards-stack"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="hc-bottom-bar">
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='home-collection.html'">
+        <span class="nav-ico">🛵</span>
+        <strong>Live Orders</strong>
+      </button>
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='wallet.html'">
+        <span class="nav-ico">💳</span>
+        <strong>Wallet</strong>
+      </button>
+      <button type="button" class="hc-tab-btn hc-ild-nav-btn active">
+        <span class="nav-ico">📞</span>
+        <strong>ILD Drop</strong>
+      </button>
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='home-collection.html?tab=history'">
+        <span class="nav-ico">📋</span>
+        <strong>History</strong>
+      </button>
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='home-collection.html?tab=profile'">
+        <span class="nav-ico">👤</span>
+        <strong>Profile</strong>
+      </button>
+    </nav>
+  </div>
+
+  <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/utils.js?v=14.2.0"></script>
+  <script src="assets/js/api.js?v=6.8.0"></script>
+  <script src="assets/js/ild.js?v=1.0.0"></script>
+</body>
+</html>

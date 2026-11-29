@@ -1,11 +1,11 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v24.0.0
+ * Selfcare Diagnostics - Service Worker v24.1.0
  * Features:
  * - Instant Firebase Cloud Messaging (FCM) Background & Screen-Off Alerts
  * - Background 10 km Radius Home Collection Order Polling & Heads-Up Screen Alerts
  * - Direct Accept (opens app) & Silent Permanent Decline (stays outside app)
- * - Smart Network-First Caching for Dynamic Captain & Booking Modules
+ * - Smart Network-First Caching for Dynamic Captain, Wallet, ILD, NewBookings & PDF Modules
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -22,7 +22,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '24.0.0';
+const CACHE_VERSION = '24.1.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -39,6 +39,10 @@ const ASSETS_TO_CACHE = [
   './admin.html',
   './technician.html',
   './home-collection.html',
+  './wallet.html',
+  './ild.html',
+  './newbookings.html',
+  './pdf.html',
   './upi-pay.html',
   './membership.html',
   './blood.html',
@@ -57,6 +61,10 @@ const ASSETS_TO_CACHE = [
   './assets/css/admin.css',
   './assets/css/technician.css',
   './assets/css/home-collection.css',
+  './assets/css/wallet.css',
+  './assets/css/ild.css',
+  './assets/css/newbookings.css',
+  './assets/css/pdf.css',
   './assets/css/membership.css',
   './assets/css/blood.css',
   './assets/js/config.js',
@@ -78,6 +86,10 @@ const ASSETS_TO_CACHE = [
   './assets/js/admin.js',
   './assets/js/technician.js',
   './assets/js/home-collection.js',
+  './assets/js/wallet.js',
+  './assets/js/ild.js',
+  './assets/js/newbookings.js',
+  './assets/js/pdf.js',
   './assets/js/membership.js',
   './assets/js/blood.js',
   './assets/images/logo.png',
@@ -328,7 +340,6 @@ self.addEventListener('notificationclick', (event) => {
   const action = event.action || '';
   const bookingId = data.bookingId || '';
 
-  // DECLINE: Do NOT open the app; mark declined permanently
   if (action === 'decline' && bookingId) {
     if (!captainState.declinedIds.includes(bookingId)) {
       captainState.declinedIds.push(bookingId);
@@ -343,7 +354,6 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  // ACCEPT or NOTIFICATION TAP: Bring technician directly inside the app
   const targetUrl = (action === 'accept' && bookingId)
     ? `./home-collection.html?hc_action=accept&bookingId=${encodeURIComponent(bookingId)}`
     : (data.url || './home-collection.html');
@@ -411,9 +421,18 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/technician.css') ||
     url.pathname.endsWith('/home-collection.js') ||
     url.pathname.endsWith('/home-collection.css') ||
+    url.pathname.endsWith('/wallet.js') ||
+    url.pathname.endsWith('/wallet.css') ||
+    url.pathname.endsWith('/ild.js') ||
+    url.pathname.endsWith('/ild.css') ||
+    url.pathname.endsWith('/newbookings.js') ||
+    url.pathname.endsWith('/newbookings.css') ||
+    url.pathname.endsWith('/pdf.js') ||
+    url.pathname.endsWith('/pdf.css') ||
     url.pathname.endsWith('/bookings.js') ||
     url.pathname.endsWith('/customer.js') ||
     url.pathname.endsWith('/api.js') ||
+    url.pathname.endsWith('/utils.js') ||
     url.pathname.endsWith('/admin.js')
   ) {
     event.respondWith(

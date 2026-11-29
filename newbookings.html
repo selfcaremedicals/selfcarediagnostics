@@ -1,0 +1,427 @@
+<!-- file: newbookings.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>New Home Collection Booking • Selfcare Diagnostics</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#FFFFFF">
+
+  <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/responsive.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/newbookings.css?v=1.1.0">
+
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body class="tech-body-bg">
+
+  <div id="nb-app-shell" class="mobile-app-container">
+
+    <!-- Compact Mobile Header -->
+    <header class="tech-header no-print-section">
+      <div class="tech-header-top-row">
+        <div class="brand-wrap-flex" style="display:flex; align-items:center; gap:8px;">
+          <button type="button" class="tech-logout-btn" onclick="window.location.href='home-collection.html'">← Back</button>
+          <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="lab-nav-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+          <div class="fallback-brand" style="display:none;">
+            <h1 class="logo-text">SELFCARE <span>DIAGNOSTICS</span></h1>
+          </div>
+        </div>
+
+        <div class="tech-header-actions">
+          <span class="id-tag-pill">🛵 Home Collection</span>
+        </div>
+      </div>
+
+      <div class="tech-profile-strip">
+        <span class="tech-avatar-circle">🩺</span>
+        <strong id="nb-captain-name">Selfcare Captain</strong>
+        <span class="role-badge" id="nb-captain-earning-pill">Wallet: ₹0</span>
+      </div>
+    </header>
+
+    <!-- Main Mobile Workstation -->
+    <main class="tech-main-wrapper no-print-section">
+
+      <!-- 1. Patient Registration & Home Collection Address -->
+      <section class="minimal-card patient-reg-card">
+        <div class="group-title-row">
+          <h4>Patient Registration (Home Pickup)</h4>
+          <span class="id-tag-pill" id="disp-patient-id-tag">NEW CUSTOMER</span>
+        </div>
+
+        <div class="mobile-stack-grid">
+          <div class="form-field-unit">
+            <label>Mobile Number (10 Digits) *</label>
+            <div class="mobile-autofill-wrap">
+              <span class="prefix-91">+91</span>
+              <input type="tel" id="cust-mobile-input" maxlength="10" inputmode="numeric" placeholder="Enter 10-digit mobile" required
+                     oninput="NewBookingsApp.handleCustomerMobileLookup(this.value)">
+              <button type="button" id="btn-switch-family-member" onclick="NewBookingsApp.openFamilyMemberSelectModal(true)"
+                      style="display:none; background:#111827; color:#FFFFFF; border:none; padding:9px 10px; font-size:10px; font-weight:800; cursor:pointer; white-space:nowrap;">
+                Switch Member
+              </button>
+            </div>
+            <span id="nb-customer-status-hint" style="font-size:10px; font-weight:700; color:#059669; display:none;"></span>
+          </div>
+
+          <div class="form-field-unit">
+            <label>Patient Full Name *</label>
+            <div style="display:flex; gap:6px;">
+              <select id="cust-salutation-select" style="width:78px; flex-shrink:0;" onchange="NewBookingsApp.handleSalutationChange(this.value)">
+                <option value="Mr." selected>Mr.</option>
+                <option value="Mrs.">Mrs.</option>
+                <option value="Ms.">Ms.</option>
+                <option value="Master">Master</option>
+                <option value="Dr.">Dr.</option>
+                <option value="Baby">Baby</option>
+              </select>
+              <input type="text" id="cust-name-input" placeholder="e.g. MOHAMED ADAMKANI A" style="flex:1; min-width:0;" required
+                     oninput="NewBookingsApp.renderInPageCart()">
+            </div>
+          </div>
+        </div>
+
+        <div class="mobile-2col-grid" style="margin-top:10px;">
+          <div class="form-field-unit">
+            <label>Date of Birth (DOB) *</label>
+            <input type="date" id="cust-dob-input" required onchange="NewBookingsApp.handleDobChange(this.value)">
+          </div>
+
+          <div class="form-field-unit">
+            <label>Age (Years) *</label>
+            <input type="number" id="cust-age-input" inputmode="numeric" placeholder="Age" min="0" max="120" required>
+          </div>
+
+          <div class="form-field-unit">
+            <label>Gender *</label>
+            <select id="cust-gender-select" required>
+              <option value="Male" selected>Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div class="form-field-unit">
+            <label>Email Address</label>
+            <input type="email" id="cust-email-input" placeholder="customer@mail.com">
+          </div>
+        </div>
+
+        <!-- Home Collection Address & Mandatory Get Location -->
+        <div class="form-field-unit" style="margin-top:10px;">
+          <label>Home Collection Full Address *</label>
+          <input type="text" id="cust-address-input" placeholder="Door No, Street, Landmark, Area, Pincode" required>
+        </div>
+
+        <div class="form-field-unit" style="margin-top:10px;">
+          <label>Customer GPS Location (Mandatory) *</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="cust-gps-input" readonly placeholder="Tap Get Location to capture GPS">
+            <button type="button" class="primary-action-btn" style="flex:none; padding:9px 12px; font-size:11px; white-space:nowrap;"
+                    onclick="NewBookingsApp.captureCustomerGpsLocation()">
+              📍 Get Location
+            </button>
+          </div>
+        </div>
+
+        <!-- Referring Doctor Input (Mandatory) with Separate Self & Walk-In Buttons -->
+        <div class="form-field-unit doc-field-container" style="margin-top:10px;">
+          <div class="label-with-action">
+            <label>Referring Doctor / Hospital *</label>
+            <div style="display:flex; gap:5px;">
+              <button type="button" class="btn-self-walkin" id="btn-doc-self" onclick="NewBookingsApp.setDoctorPreset('Self')">Self</button>
+              <button type="button" class="btn-self-walkin" id="btn-doc-walkin" onclick="NewBookingsApp.setDoctorPreset('Walk-In')">Walk-In</button>
+            </div>
+          </div>
+          <div class="doc-input-wrap">
+            <input type="text" id="cust-doctor-input"
+                   placeholder="Search or type Dr. Name / Hospital (Mandatory)..."
+                   autocomplete="off"
+                   required
+                   onfocus="NewBookingsApp.showDoctorDropdown()"
+                   oninput="NewBookingsApp.filterDoctorDropdown(this.value)">
+          </div>
+          <div id="doctor-custom-dropdown" class="doctor-dropdown-menu" style="display:none;"></div>
+        </div>
+      </section>
+
+      <!-- 2. Search Tests & Health Packages -->
+      <section class="minimal-card search-catalogue-box">
+        <div class="group-title-row">
+          <h4>Search Tests & Packages</h4>
+          <span class="sub-counter-badge" id="cat-items-counter" onclick="NewBookingsApp.forceSyncCatalogue()" style="cursor:pointer;">
+            Sync Catalogue
+          </span>
+        </div>
+
+        <div class="search-input-group">
+          <input type="text" id="catalogue-search-input"
+                 placeholder="Search test (e.g. FBS, PPBS, RBS, BP, HbA1c...)"
+                 autocomplete="off"
+                 oninput="NewBookingsApp.handleSearchInput(this.value)">
+          <button type="button" class="clear-search-btn" id="clear-search-btn" onclick="NewBookingsApp.clearSearch()">✕</button>
+        </div>
+
+        <div id="search-results-dropdown" class="search-dropdown-menu" style="display:none;"></div>
+      </section>
+
+      <!-- 3. Billing Cart & Calculations -->
+      <section class="minimal-card inpage-cart-card">
+        <div class="group-title-row">
+          <h4>Selected Tests & Packages</h4>
+          <span class="cart-pill-counter" id="inpage-cart-count">0 Items</span>
+        </div>
+
+        <div id="cart-conflict-alert-box" class="conflict-alert-strip" style="display:none;"></div>
+        <div id="inpage-cart-items-list" class="cart-items-table-list"></div>
+
+        <!-- Coupon / Referral -->
+        <div class="coupon-apply-wrap">
+          <div class="coupon-input-group">
+            <input type="text" id="lab-coupon-code-input" placeholder="Coupon or Referral Code">
+            <button type="button" class="btn-apply-coupon" onclick="NewBookingsApp.applyCouponCode()">Apply</button>
+          </div>
+          <div id="coupon-status-msg" class="coupon-status-text" style="display:none;"></div>
+        </div>
+
+        <!-- Totals Strip -->
+        <div class="bill-summary-strip">
+          <div class="bill-summary-row">
+            <span>Subtotal (MRP):</span>
+            <span id="lab-bill-mrp">₹0</span>
+          </div>
+          <div class="bill-summary-row">
+            <span>Offer Discount:</span>
+            <span class="discount-highlight" id="lab-bill-discount-line">- ₹0</span>
+          </div>
+          <div class="bill-summary-row" id="membership-discount-row" style="display:none;">
+            <span style="font-weight:700;">VIP Membership (10% Off):</span>
+            <span class="discount-highlight" id="lab-bill-membership-line">- ₹0</span>
+          </div>
+          <div class="bill-summary-row" id="coupon-discount-row" style="display:none;">
+            <span style="font-weight:700;" id="lab-bill-coupon-label">Referral / Coupon Discount:</span>
+            <span class="discount-highlight" id="lab-bill-coupon-line">- ₹0</span>
+          </div>
+          <div class="bill-summary-row">
+            <span id="hc-doorstep-charge-label">Home Collection Charge:</span>
+            <span class="discount-highlight" id="hc-doorstep-charge-val">FREE</span>
+          </div>
+          <div class="bill-summary-divider"></div>
+          <div class="bill-summary-row final-row">
+            <strong>Grand Payable:</strong>
+            <strong class="grand-payable-value" id="lab-bill-grand-total">₹0</strong>
+          </div>
+        </div>
+
+        <!-- Technician Wallet Credit Preview -->
+        <div style="background:#ECFDF5; border:1.5px solid #059669; border-radius:8px; padding:9px 11px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <strong style="font-size:11px; color:#065F46; display:block;">💰 Technician Wallet Credit</strong>
+            <span id="nb-tech-earn-reason" style="font-size:10px; color:#047857; font-weight:700;">Single Visit Base Rate</span>
+          </div>
+          <strong id="nb-tech-earn-amount" style="font-size:15px; font-weight:900; color:#059669;">+ ₹150</strong>
+        </div>
+
+        <!-- Payment Mode Options (Cash + Separate WhatsApp Link for Payment Button) -->
+        <div class="payment-method-box">
+          <label class="pay-title-lbl">Select Payment Mode:</label>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+            <label class="pay-mode-card active" id="pay-mode-lbl-cash">
+              <input type="radio" name="hc_payment_mode" value="CASH" checked onchange="NewBookingsApp.handlePaymentModeChange('CASH')">
+              <strong>💵 Cash Collected</strong>
+            </label>
+            <label class="pay-mode-card" id="pay-mode-lbl-link">
+              <input type="radio" name="hc_payment_mode" value="LINK" onchange="NewBookingsApp.handlePaymentModeChange('LINK')">
+              <strong>📲 WhatsApp Link</strong>
+            </label>
+          </div>
+
+          <!-- Cash Calculator -->
+          <div id="cash-calculator-panel" class="cash-calc-panel">
+            <div class="cash-field-row">
+              <label><strong>Cash Received (₹) *</strong></label>
+              <input type="number" id="cash-tendered-input" inputmode="numeric" placeholder="Enter cash"
+                     oninput="NewBookingsApp.calculateCashChange(this.value)">
+            </div>
+            <div class="cash-change-result-row">
+              <span>Balance Return to Patient:</span>
+              <strong id="disp-change-return-amount">₹0</strong>
+            </div>
+          </div>
+
+          <!-- WhatsApp Link for Payment Panel (Separate Button + 5-Minute Live Timer) -->
+          <div id="link-payment-panel" class="cash-calc-panel" style="display:none; text-align:center; padding:12px;">
+            <div id="link-waiting-state">
+              <p style="margin:0 0 8px 0; font-size:11.5px; color:#374151; font-weight:600;">
+                Press the button below to send a 5-minute Razorpay payment link (GPay / PhonePe / Card / UPI) on WhatsApp.
+              </p>
+              <button type="button" class="primary-action-btn" style="width:100%; background:#059669; border-color:#059669;"
+                      onclick="NewBookingsApp.startWhatsAppPaymentLinkFlow()">
+                📲 WhatsApp Link for Payment (5 Mins)
+              </button>
+            </div>
+
+            <div id="link-polling-state" style="display:none;">
+              <div class="timer-countdown-badge" style="border-color:#0284C7; color:#0284C7;">
+                <span>⏳ Link Expires In:</span>
+                <span id="link-timer-display">05:00</span>
+              </div>
+              <p style="margin:6px 0; font-size:12px; font-weight:700; color:#111827;">
+                Waiting for customer Razorpay payment... Bill will auto-generate once paid.
+              </p>
+              <button type="button" class="act-btn act-btn-secondary" style="margin:4px auto 0 auto;" onclick="NewBookingsApp.manualCheckLinkPayment()">
+                ↻ Check Live Razorpay Status Now
+              </button>
+            </div>
+
+            <div id="link-expired-state" class="timer-expired-alert" style="display:none;">
+              <p style="margin:0 0 8px 0; font-size:12.5px; color:#DC2626;"><strong>⚠️ Payment Link Expired (5 Minutes Over)</strong></p>
+              <button type="button" class="act-btn act-btn-primary" style="margin:0 auto;" onclick="NewBookingsApp.regeneratePaymentLink()">
+                Generate New 5-Min Link
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cart-bottom-actions">
+          <button type="button" class="btn-clear-cart" onclick="NewBookingsApp.clearInPageCart()">Clear</button>
+          <button type="button" class="primary-action-btn" id="btn-submit-lab-booking" onclick="NewBookingsApp.handleCheckoutClick()">
+            Generate Home Collection Bill
+          </button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal 1: Cash Collection Confirmation -->
+  <div id="cash-confirm-modal" class="sia-modal-overlay no-print-section" style="display:none;">
+    <div class="sia-modal-content minimal-modal" style="text-align:center; padding:20px;">
+      <h3 style="color:#111827; margin:0 0 8px 0; font-size:16px;">Cash Collection Confirmation</h3>
+      <p style="font-size:12.5px; color:#374151; margin:0 0 14px 0;">
+        Did you collect <strong id="conf-cash-tendered" style="color:#111827; font-size:15px;">₹0</strong> from the patient?
+      </p>
+      <div style="background:#F9FAFB; border:1px solid #E5E7EB; border-radius:8px; padding:10px; margin-bottom:16px; font-size:12px; text-align:left;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+          <span>Bill Amount:</span><strong id="conf-grand-total">₹0</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+          <span>Cash Tendered:</span><strong id="conf-cash-received">₹0</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+          <span>Balance Given:</span><strong id="conf-change-return">₹0</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; color:#059669; font-weight:800; border-top:1px solid #E5E7EB; padding-top:4px; margin-top:4px;">
+          <span>Your Wallet Credit:</span><strong id="conf-tech-wallet-add">+ ₹150</strong>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn-clear-cart" style="flex:1;" onclick="NewBookingsApp.closeModal('cash-confirm-modal')">Cancel</button>
+        <button type="button" class="primary-action-btn" style="flex:1.5;" onclick="NewBookingsApp.confirmCashAndGenerateBill()">Yes, Collected</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Official Laboratory Invoice -->
+  <div id="bill-receipt-modal" class="sia-modal-overlay" style="display:none;">
+    <div class="sia-modal-content receipt-modal-wrap">
+      <div class="receipt-top-actions no-print">
+        <button type="button" class="act-btn act-btn-primary" onclick="NewBookingsApp.shareInvoicePDFOnWhatsApp()">Share PDF</button>
+        <button type="button" class="act-btn act-btn-secondary" onclick="NewBookingsApp.downloadInvoicePDF()">Download</button>
+        <button type="button" class="act-btn act-btn-print" onclick="window.print()">Print</button>
+        <button type="button" class="act-btn act-btn-close" onclick="NewBookingsApp.closeReceiptAndGoHome()">✕</button>
+      </div>
+
+      <div class="invoice-sheet" id="printable-receipt-card">
+        <div class="inv-body-wrap">
+          <div class="inv-header-row">
+            <div class="inv-brand-box">
+              <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="inv-main-logo" onerror="this.style.display='none';">
+            </div>
+            <div class="inv-branch-tag-right">
+              <span class="inv-branch-pill-top" id="rec-branch-badge">Home Collection</span>
+            </div>
+          </div>
+
+          <div class="inv-title-banner">
+            <div class="inv-title-left">
+              <h2>LABORATORY INVOICE</h2>
+              <p>Diagnostic Home Sample Collection Services</p>
+            </div>
+          </div>
+
+          <div class="inv-info-grid">
+            <div class="inv-info-box">
+              <div class="box-header-strip">Patient Details</div>
+              <table class="box-details-table">
+                <tr><td>Name</td><td>:</td><td id="rec-patient-name">PATIENT</td></tr>
+                <tr><td>DOB / Age / Sex</td><td>:</td><td id="rec-patient-age-gender">-</td></tr>
+                <tr><td>Mobile No.</td><td>:</td><td id="rec-patient-mobile">+91 -</td></tr>
+                <tr><td>Ref. Doctor</td><td>:</td><td id="rec-referring-doctor">Self</td></tr>
+                <tr><td>Address</td><td>:</td><td id="rec-patient-address">-</td></tr>
+              </table>
+            </div>
+
+            <div class="inv-info-box">
+              <div class="box-header-strip">Visit Details</div>
+              <table class="box-details-table">
+                <tr><td>Invoice No.</td><td>:</td><td id="rec-bill-id">SCDHC000000</td></tr>
+                <tr><td>Date & Time</td><td>:</td><td id="rec-bill-datetime">Today</td></tr>
+                <tr><td>Visit Type</td><td>:</td><td id="rec-visit-type">Home Sample Collection</td></tr>
+                <tr><td>Sample ID</td><td>:</td><td id="rec-sample-id">SC000000</td></tr>
+              </table>
+            </div>
+          </div>
+
+          <table class="inv-items-table">
+            <thead>
+              <tr>
+                <th style="width:30px; text-align:center;">#</th>
+                <th>Test / Package Description</th>
+                <th style="width:90px; text-align:center;">Report Time</th>
+                <th style="width:80px; text-align:right;">Amount (₹)</th>
+              </tr>
+            </thead>
+            <tbody id="rec-items-tbody"></tbody>
+          </table>
+
+          <div class="inv-bottom-section">
+            <div class="inv-totals-box">
+              <div class="inv-tot-row"><span>Subtotal (MRP)</span><span>:</span><strong id="rec-total-mrp">₹0</strong></div>
+              <div class="inv-tot-row"><span>Offer Discount</span><span>:</span><strong id="rec-total-discount">- ₹0</strong></div>
+              <div class="inv-tot-row" id="rec-vip-discount-row" style="display:none;"><span>VIP Membership (10%)</span><span>:</span><strong id="rec-vip-discount">- ₹0</strong></div>
+              <div class="inv-tot-row" id="rec-referral-discount-row" style="display:none;"><span id="rec-referral-label">Coupon Discount</span><span>:</span><strong id="rec-referral-discount">- ₹0</strong></div>
+              <div class="inv-tot-row"><span>Home Collection Charge</span><span>:</span><strong id="rec-doorstep-charge">FREE</strong></div>
+              <div class="inv-grand-pill"><span>TOTAL AMOUNT PAID</span><span id="rec-grand-paid">₹0</span></div>
+            </div>
+          </div>
+
+          <div class="inv-pay-strip">
+            <div><strong>Payment Info</strong></div>
+            <div>Mode : <strong id="rec-payment-mode-text">CASH</strong></div>
+            <div>Status : <span class="pay-status-tag" id="rec-payment-status-badge">PAID</span></div>
+          </div>
+        </div>
+
+        <div class="inv-footer-block">
+          <div class="inv-footer-address-card">
+            <div class="inv-footer-brand-name">SELFCARE DIAGNOSTICS</div>
+            <div class="inv-footer-addr-line">Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115</div>
+            <div class="inv-footer-contact-line">Phone: <strong>+91 7010174890</strong> | Web: <strong>selfcarediagnostics.in</strong></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/utils.js?v=14.1.0"></script>
+  <script src="assets/js/api.js?v=6.8.0"></script>
+  <script src="assets/js/offline-db.js?v=5.2.0"></script>
+  <script src="assets/js/offline-sync.js?v=5.2.0"></script>
+  <script src="assets/js/newbookings.js?v=1.1.0"></script>
+</body>
+</html>

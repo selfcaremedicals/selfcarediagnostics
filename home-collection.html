@@ -3,48 +3,38 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
-  <title>Selfcare Captain • Home Collection & Payouts</title>
-  
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Selfcare Captain • Home Collection</title>
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0F172A">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <!-- Core Versioned Stylesheets -->
   <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
   <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=6.7.0">
-  <link rel="stylesheet" href="assets/css/home-collection.css?v=4.3.0">
-
-  <!-- Razorpay Checkout SDK -->
-  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <link rel="stylesheet" href="assets/css/home-collection.css?v=5.3.0">
 </head>
 <body class="hc-body-bg">
 
-  <!-- Ambient 3D Mesh Background Orbs -->
   <div class="hc-ambient-bg" aria-hidden="true">
     <div class="hc-orb hc-orb-1"></div>
     <div class="hc-orb hc-orb-2"></div>
     <div class="hc-orb hc-orb-3"></div>
   </div>
 
-  <!-- =========================================================
-       MAIN CAPTAIN APPLICATION SHELL
-       ========================================================= -->
   <div id="hc-app-shell">
-
-    <!-- Sticky Glass Header with Duty Switch + Notification Alert Switch -->
+    <!-- Sticky Glass Header -->
     <header class="hc-header no-print-section">
-      <div class="hc-brand-left" onclick="HomeCollectionApp.switchTab('orders')" style="cursor: pointer;">
-        <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="hc-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-        <div class="hc-fallback-brand" style="display: none;">
-          <h1 class="hc-logo-text">SELFCARE <span>CAPTAIN</span></h1>
-          <p class="hc-tagline">Home Sample Collection</p>
+      <div class="hc-header-left-group">
+        <div class="hc-brand-left" onclick="HomeCollectionApp.switchTab('orders')" style="cursor:pointer;">
+          <img src="assets/images/logo.png" alt="Selfcare" class="hc-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+          <div class="hc-fallback-brand" style="display:none;">
+            <h1 class="hc-logo-text">SELFCARE</h1>
+          </div>
         </div>
       </div>
 
-      <!-- Dual Control Switches: Duty ON/OFF + Mobile Screen Alert ON/OFF -->
       <div class="hc-header-switches">
         <div class="hc-duty-pill" id="hc-duty-pill-box" title="Online / Offline Duty">
           <span class="duty-lbl" id="hc-duty-label">OFF</span>
@@ -62,9 +52,9 @@
           </label>
         </div>
       </div>
-      
+
       <div class="hc-header-right">
-        <div class="hc-wallet-chip" onclick="HomeCollectionApp.switchTab('wallet')" title="Open Wallet">
+        <div class="hc-wallet-chip" onclick="window.location.href='wallet.html'" title="Open Wallet">
           <span class="w-tag">WALLET</span>
           <strong id="hc-header-wallet">₹0</strong>
         </div>
@@ -77,28 +67,39 @@
     <!-- Main Workstation -->
     <main class="hc-main-wrapper">
 
+      <!-- Cash Settlement Overdue / 5:00 PM Cutoff Warning Banner -->
+      <div id="hc-cash-lock-banner" class="hc-cod-banner" style="display:none; margin-top:0; margin-bottom:12px;">
+        <div>
+          <strong id="hc-cash-lock-title">🔒 Cash Settlement Required (5:00 PM Cutoff)</strong>
+          <span id="hc-cash-lock-sub">Settle collected customer cash before 5:00 PM.</span>
+        </div>
+        <button type="button" class="hc-btn-outline-bold" onclick="window.location.href='wallet.html'">
+          Settle Now
+        </button>
+      </div>
+
       <!-- Live Alert Status Banner -->
-      <div id="hc-alert-status-banner" class="hc-alert-banner" style="display: none;">
+      <div id="hc-alert-status-banner" class="hc-alert-banner" style="display:none;">
         <div>
           <strong id="hc-alert-banner-title">🔔 Screen Popup Alerts Paused</strong>
-          <span id="hc-alert-banner-sub">Keep both Duty ON & 🔔 Alert ON to receive Rapido-style screen popups inside & outside the app.</span>
+          <span id="hc-alert-banner-sub">Keep both Duty ON & 🔔 Alert ON to receive screen popups.</span>
         </div>
         <button type="button" class="hc-pill-btn" onclick="HomeCollectionApp.enableBothDutyAndAlerts()">Turn Both ON</button>
       </div>
 
       <!-- =========================================================
-           VIEW 1: LIVE CUSTOMER APPOINTMENTS (10 KM RADIUS)
+           VIEW 1: LIVE CUSTOMER APPOINTMENTS & QUICK NAVIGATION BUTTONS
            ========================================================= -->
       <div id="hc-view-orders" class="hc-tab-view">
 
-        <!-- Day-wise / Weekly-wise / Monthly-wise Performance Summary -->
+        <!-- Performance Summary -->
         <section class="hc-glass-card">
           <div class="hc-card-header">
             <div>
               <h4>Collections & Earnings Report</h4>
-              <span class="hc-sub-caption">Synced with Selfcare Backend</span>
+              <span class="hc-sub-caption">Permanent Trip Earnings (Independent of Withdrawals)</span>
             </div>
-            <input type="date" id="hc-stats-date-picker" class="hc-date-input" onchange="HomeCollectionApp.renderPerformanceStats()">
+            <input type="date" id="hc-stats-date-picker" class="hc-date-input" onchange="HomeCollectionApp.onStatsDateChange(this.value)">
           </div>
 
           <div class="hc-stats-grid">
@@ -122,13 +123,49 @@
           </div>
         </section>
 
-        <!-- ACTIVE ONGOING PICKUP TRIPS -->
-        <div id="hc-active-trips-wrapper" style="display: none;">
+        <!-- Action Bar: + New Home Collection + Standalone Wallet & ILD Buttons -->
+        <div style="display:grid; grid-template-columns: 1fr; gap:8px; margin-bottom:14px;">
+          <button type="button" class="hc-btn-whatsapp-3d" onclick="window.location.href='newbookings.html'">
+            ➕ New Home Collection
+          </button>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+            <button type="button" class="hc-btn-3d-primary" onclick="window.location.href='wallet.html'">
+              💳 Wallet
+            </button>
+            <button type="button" class="hc-btn-3d-primary" onclick="window.location.href='ild.html'">
+              📞 ILD
+            </button>
+          </div>
+        </div>
+
+        <!-- 2-BOX DASHBOARD SELECTOR: ACTIVE BOOKINGS & NEW BOOKINGS -->
+        <div class="hc-dash-boxes-grid">
+          <button type="button" class="hc-dash-box-card active-box selected" id="hc-box-btn-active" onclick="HomeCollectionApp.selectDashboardBox('ACTIVE')">
+            <div class="hc-dash-box-top">
+              <span class="hc-dash-box-ico">🛵</span>
+              <span class="hc-dash-box-count" id="hc-box-active-count">0</span>
+            </div>
+            <strong class="hc-dash-box-title">Active Bookings</strong>
+            <span class="hc-dash-box-sub">Tap to view ongoing pickups</span>
+          </button>
+
+          <button type="button" class="hc-dash-box-card new-box" id="hc-box-btn-new" onclick="HomeCollectionApp.selectDashboardBox('NEW')">
+            <div class="hc-dash-box-top">
+              <span class="hc-dash-box-ico">🔔</span>
+              <span class="hc-dash-box-count" id="hc-box-new-count">0</span>
+            </div>
+            <strong class="hc-dash-box-title">New Bookings</strong>
+            <span class="hc-dash-box-sub">Tap to view nearby requests</span>
+          </button>
+        </div>
+
+        <!-- ACTIVE ONGOING PICKUP TRIPS PANEL -->
+        <div id="hc-active-trips-wrapper" style="display:none;">
           <section class="hc-glass-card hc-active-section-shell">
             <div class="hc-card-header">
               <div>
                 <h4>Active Ongoing Pickups (<span id="hc-active-count-badge">0</span>)</h4>
-                <span class="hc-sub-caption">Exact Customer GPS Navigation Active</span>
+                <span class="hc-sub-caption">100m Geofence Verification for Doorstep & Delivery Lab Drop</span>
               </div>
               <span class="hc-verified-badge">● IN PROGRESS</span>
             </div>
@@ -136,19 +173,18 @@
           </section>
         </div>
 
-        <!-- INCOMING CUSTOMER BOOKINGS (WITHIN 10 KM RADIUS) -->
-        <section class="hc-glass-card">
-          <div class="hc-card-header" style="flex-wrap: wrap; gap: 8px;">
+        <!-- INCOMING CUSTOMER BOOKINGS PANEL (WITHIN 10 KM RADIUS) -->
+        <section class="hc-glass-card" id="hc-new-bookings-wrapper" style="display:none;">
+          <div class="hc-card-header" style="flex-wrap:wrap; gap:8px;">
             <div>
-              <h4>Nearby Customer Bookings (≤ 10 km)</h4>
-              <span class="hc-sub-caption" id="hc-radius-caption">Broadcasted to nearby technicians within 10 km radius</span>
+              <h4>New Nearby Bookings (≤ 10 km)</h4>
+              <span class="hc-sub-caption" id="hc-radius-caption">Broadcasted within 10 km • Drop Lab: <b id="hc-active-hub-lbl">Vettuvankeni Main Hub (ECR)</b></span>
             </div>
             <button type="button" class="hc-pill-btn" onclick="HomeCollectionApp.syncBookings(true)">
               ↻ Sync Live
             </button>
           </div>
 
-          <!-- Schedule Filter Pills -->
           <div class="hc-filter-pills">
             <button type="button" class="hc-filter-btn active" id="hc-flt-ALL" onclick="HomeCollectionApp.setDayFilter('ALL')">
               All Nearby (<span id="hc-cnt-all">0</span>)
@@ -161,134 +197,60 @@
             </button>
           </div>
 
-          <!-- Missed / Taken by Another Technician Banner Stack -->
-          <div id="hc-missed-orders-box" class="hc-cards-stack" style="margin-bottom: 12px;"></div>
-
+          <div id="hc-missed-orders-box" class="hc-cards-stack" style="margin-bottom:12px;"></div>
           <div id="hc-incoming-list" class="hc-cards-stack"></div>
         </section>
       </div>
 
       <!-- =========================================================
-           VIEW 2: WALLET, RAZORPAY SETTLEMENT & NEXT-DAY WITHDRAWAL
+           VIEW 2: TRIP HISTORY (DAY / WEEK / MONTH + COMPLETED & REJECTED)
            ========================================================= -->
-      <div id="hc-view-wallet" class="hc-tab-view" style="display: none;">
-
+      <div id="hc-view-history" class="hc-tab-view" style="display:none;">
         <section class="hc-glass-card">
-          <div class="hc-card-header">
-            <h4>Captain Earnings Wallet</h4>
-            <span class="hc-rate-badge">₹150 Single • ₹250 Multi-Visit</span>
-          </div>
-
-          <div class="wallet-balance-hero">
+          <div class="hc-card-header" style="flex-wrap:wrap; gap:8px;">
             <div>
-              <span class="wallet-sub-lbl">Withdrawable Balance (Previous Days)</span>
-              <h2 id="hc-wallet-avail" class="wallet-hero-num">₹0</h2>
-              <span id="hc-today-locked-note" class="hc-locked-sub-note" style="display: none;"></span>
+              <h4>Trips & Rejected History</h4>
+              <span class="hc-sub-caption">Day, Weekly & Monthly Breakdown</span>
             </div>
-            <button type="button" class="hc-btn-3d-primary" id="hc-withdraw-main-btn" style="width: auto; padding: 12px 20px;" onclick="HomeCollectionApp.openPayoutModal()">
-              Withdraw via WhatsApp ➔
-            </button>
+            <input type="date" id="hc-history-date-picker" class="hc-date-input" onchange="HomeCollectionApp.onHistoryDateChange(this.value)">
           </div>
 
-          <div class="hc-stats-grid" style="margin-top: 14px;">
+          <div class="hc-filter-pills">
+            <button type="button" class="hc-filter-btn active" id="hc-hist-flt-DAY" onclick="HomeCollectionApp.setHistoryPeriod('DAY')">Day-Wise</button>
+            <button type="button" class="hc-filter-btn" id="hc-hist-flt-WEEK" onclick="HomeCollectionApp.setHistoryPeriod('WEEK')">Weekly-Wise</button>
+            <button type="button" class="hc-filter-btn" id="hc-hist-flt-MONTH" onclick="HomeCollectionApp.setHistoryPeriod('MONTH')">Monthly-Wise</button>
+            <button type="button" class="hc-filter-btn" id="hc-hist-flt-ALL" onclick="HomeCollectionApp.setHistoryPeriod('ALL')">All Time</button>
+          </div>
+
+          <div class="hc-stats-grid" style="margin-bottom:14px;">
             <div class="hc-stat-tile hc-3d-tile">
-              <span class="stat-period">Total Earned</span>
-              <strong class="stat-visits" id="hc-wallet-total">₹0</strong>
-            </div>
-            <div class="hc-stat-tile hc-3d-tile">
-              <span class="stat-period">Today (Unlocks Tmrw)</span>
-              <strong class="stat-visits" id="hc-wallet-today-hold" style="color:#D97706;">₹0</strong>
-            </div>
-            <div class="hc-stat-tile hc-3d-tile">
-              <span class="stat-period">Cash to Settle</span>
-              <strong class="stat-visits" id="hc-wallet-cod">₹0</strong>
-            </div>
-          </div>
-
-          <div class="hc-nextday-banner">
-            <strong>⏳ Next-Day Withdrawal Rule</strong>
-            <span>Today's completed trip earnings unlock tomorrow after midnight (no same-day withdrawal).</span>
-          </div>
-
-          <div id="hc-cod-settle-box" class="hc-cod-banner" style="display: none;">
-            <div>
-              <strong>⚠️ Pending Full Cash Settlement: <span id="hc-cod-due-inline">₹0</span></strong>
-              <span>You must settle 100% collected customer cash via Razorpay before withdrawing wallet balance.</span>
-            </div>
-            <button type="button" class="hc-btn-outline-bold" onclick="HomeCollectionApp.payCodViaRazorpay()">
-              Settle Full Cash Now
-            </button>
-          </div>
-        </section>
-
-        <!-- Linked Payout UPI Strip -->
-        <section class="hc-glass-card">
-          <div class="hc-card-header">
-            <h4>Captain Payout UPI Account</h4>
-            <span class="hc-pill-tag">DIRECT GPAY / UPI</span>
-          </div>
-
-          <div class="hc-bank-strip">
-            <div>
-              <span class="bank-lbl">Registered UPI ID</span>
-              <strong id="hc-linked-upi-text" class="bank-val">Not Set • Update in Profile</strong>
-            </div>
-            <button type="button" class="hc-pill-btn" onclick="HomeCollectionApp.switchTab('profile')">Edit UPI</button>
-          </div>
-        </section>
-
-        <!-- Day / Week / Month Breakdown Card in Wallet -->
-        <section class="hc-glass-card">
-          <div class="hc-card-header">
-            <h4>Period-Wise Collection Breakdown</h4>
-            <span class="hc-pill-tag">Visits & Earnings</span>
-          </div>
-          <div class="hc-stats-grid">
-            <div class="hc-stat-tile hc-3d-tile">
-              <span class="stat-period">Today</span>
-              <strong class="stat-visits" id="hc-w-day-cnt">0 Visits</strong>
-              <span class="stat-earn" id="hc-w-day-amt">₹0</span>
+              <span class="stat-period">Completed</span>
+              <strong class="stat-visits" id="hc-hist-stat-done" style="color:#059669;">0 Visits</strong>
             </div>
             <div class="hc-stat-tile hc-3d-tile">
-              <span class="stat-period">This Week</span>
-              <strong class="stat-visits" id="hc-w-week-cnt">0 Visits</strong>
-              <span class="stat-earn" id="hc-w-week-amt">₹0</span>
+              <span class="stat-period">Earned</span>
+              <strong class="stat-visits" id="hc-hist-stat-earn" style="color:#0F172A;">₹0</strong>
             </div>
             <div class="hc-stat-tile hc-3d-tile">
-              <span class="stat-period">This Month</span>
-              <strong class="stat-visits" id="hc-w-month-cnt">0 Visits</strong>
-              <span class="stat-earn" id="hc-w-month-amt">₹0</span>
+              <span class="stat-period">Rejected</span>
+              <strong class="stat-visits" id="hc-hist-stat-rej" style="color:#DC2626;">0 Orders</strong>
             </div>
           </div>
-        </section>
 
-        <!-- Wallet Transactions Ledger -->
-        <section class="hc-glass-card">
-          <div class="hc-card-header">
-            <h4>Wallet Credits & Settlement Ledger</h4>
+          <div class="hc-filter-pills">
+            <button type="button" class="hc-filter-btn active" id="hc-hist-type-ALL" onclick="HomeCollectionApp.setHistoryType('ALL')">All (<span id="hc-hist-cnt-all">0</span>)</button>
+            <button type="button" class="hc-filter-btn" id="hc-hist-type-COMPLETED" onclick="HomeCollectionApp.setHistoryType('COMPLETED')">✓ Completed (<span id="hc-hist-cnt-done">0</span>)</button>
+            <button type="button" class="hc-filter-btn" id="hc-hist-type-REJECTED" onclick="HomeCollectionApp.setHistoryType('REJECTED')">✕ Rejected (<span id="hc-hist-cnt-rej">0</span>)</button>
           </div>
-          <div id="hc-ledger-container" class="hc-cards-stack"></div>
-        </section>
-      </div>
 
-      <!-- =========================================================
-           VIEW 3: COMPLETED HOME COLLECTION TRIPS
-           ========================================================= -->
-      <div id="hc-view-history" class="hc-tab-view" style="display: none;">
-        <section class="hc-glass-card">
-          <div class="hc-card-header">
-            <h4>Completed Home Visits</h4>
-            <span class="hc-pill-tag" id="hc-history-count">0 Trips</span>
-          </div>
           <div id="hc-history-container" class="hc-cards-stack"></div>
         </section>
       </div>
 
       <!-- =========================================================
-           VIEW 4: CAPTAIN SELF-EDITABLE PROFILE, ADDRESS, LIVE LOCATION & UPI
+           VIEW 3: CAPTAIN PROFILE
            ========================================================= -->
-      <div id="hc-view-profile" class="hc-tab-view" style="display: none;">
-        
+      <div id="hc-view-profile" class="hc-tab-view" style="display:none;">
         <section class="hc-glass-card hc-profile-hero-card">
           <div class="hc-profile-top-bar">
             <span class="hc-verified-badge">✓ VERIFIED PHLEBOTOMIST</span>
@@ -308,7 +270,6 @@
             </div>
           </div>
 
-          <!-- Editable Captain Profile, Address, Live Location & UPI Form -->
           <div class="hc-prof-edit-form">
             <div class="hc-form-grid-2">
               <div class="hc-glass-field">
@@ -336,11 +297,10 @@
               </div>
             </div>
 
-            <!-- Address & Live GPS Location Columns -->
             <div class="hc-form-grid-2">
               <div class="hc-glass-field">
                 <label>Address / Base Area *</label>
-                <input type="text" id="hc-inp-address" placeholder="e.g. Saidapet / Vettuvankeni, Chennai">
+                <input type="text" id="hc-inp-address" placeholder="e.g. Vettuvankeni, Chennai">
               </div>
               <div class="hc-glass-field">
                 <label>Live GPS Location (10 km Dispatch) *</label>
@@ -356,7 +316,7 @@
             <div class="hc-form-grid-2">
               <div class="hc-glass-field">
                 <label>Payout UPI ID * (For Withdrawals)</label>
-                <input type="text" id="hc-inp-upi" placeholder="example@okicici / 9876543210@ybl">
+                <input type="text" id="hc-inp-upi" placeholder="example@okicici">
               </div>
               <div class="hc-glass-field">
                 <label>UPI Registered Name *</label>
@@ -381,7 +341,6 @@
           </div>
         </section>
 
-        <!-- Customer Ratings & Feedback Breakdown -->
         <section class="hc-glass-card">
           <div class="hc-card-header">
             <div>
@@ -390,12 +349,10 @@
             </div>
             <span class="hc-rate-badge" id="hc-rating-badge-right">★ 4.9 / 5.0</span>
           </div>
-
           <div class="hc-rating-bars-wrap" id="hc-rating-bars"></div>
-          <div id="hc-reviews-list" class="hc-cards-stack" style="margin-top: 14px;"></div>
+          <div id="hc-reviews-list" class="hc-cards-stack" style="margin-top:14px;"></div>
         </section>
 
-        <!-- Logout Button -->
         <button type="button" class="hc-btn-danger-outline" onclick="HomeCollectionApp.logoutCaptain()">
           🚪 Sign Out Captain Session
         </button>
@@ -403,17 +360,17 @@
 
     </main>
 
-    <!-- Fixed 5-Tab Glass Bottom Navigation -->
+    <!-- Fixed 5-Tab Bottom Navigation (Routes Wallet & ILD to standalone pages) -->
     <nav class="hc-bottom-bar">
       <button type="button" class="hc-tab-btn active" id="tab-btn-orders" onclick="HomeCollectionApp.switchTab('orders')">
         <span class="nav-ico">🛵</span>
         <strong>Live Orders</strong>
       </button>
-      <button type="button" class="hc-tab-btn" id="tab-btn-wallet" onclick="HomeCollectionApp.switchTab('wallet')">
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='wallet.html'">
         <span class="nav-ico">💳</span>
         <strong>Wallet</strong>
       </button>
-      <button type="button" class="hc-tab-btn hc-ild-nav-btn" id="tab-btn-ild" onclick="HomeCollectionApp.openIldModal()">
+      <button type="button" class="hc-tab-btn hc-ild-nav-btn" onclick="window.location.href='ild.html'">
         <span class="nav-ico">📞</span>
         <strong>ILD Drop</strong>
       </button>
@@ -428,11 +385,8 @@
     </nav>
   </div>
 
-  <!-- =========================================================
-       RAPIDO-STYLE FULL-SCREEN CONTINUOUS INCOMING BOOKING POPUP
-       (Repeats sound & alert until Captain clicks Accept or Decline)
-       ========================================================= -->
-  <div id="hc-rapido-popup" class="hc-rapido-overlay" style="display: none;">
+  <!-- Rapido-Style Full-Screen Incoming Popup -->
+  <div id="hc-rapido-popup" class="hc-rapido-overlay" style="display:none;">
     <div class="hc-rapido-card">
       <div class="hc-rapido-top">
         <span class="hc-rapido-live-tag">🔔 NEW PICKUP • <span id="hc-rap-distance">≤ 10 km</span></span>
@@ -458,7 +412,7 @@
         <div class="hc-route-point">
           <span class="hc-dot-dark"></span>
           <div>
-            <small>SCHEDULE & PAYMENT MODE</small>
+            <small>DELIVERY LAB & PAYMENT MODE</small>
             <strong id="hc-rap-slot">Today • 07:30 AM - 08:30 AM</strong>
             <div id="hc-rap-payment-badge" class="hc-rap-pay-pill">✅ PAID ONLINE</div>
           </div>
@@ -468,25 +422,17 @@
       <div class="hc-rapido-tests" id="hc-rap-tests">Tests: CBC, FBS, Lipid Profile</div>
 
       <div class="hc-rapido-actions">
-        <button type="button" class="hc-btn-rapido-decline" onclick="HomeCollectionApp.declineIncomingPopup()">
-          ✕ Decline
-        </button>
-        <button type="button" class="hc-btn-rapido-accept" onclick="HomeCollectionApp.acceptIncomingPopup()">
-          ✓ Accept Pickup
-        </button>
+        <button type="button" class="hc-btn-rapido-decline" onclick="HomeCollectionApp.declineIncomingPopup()">✕ Decline</button>
+        <button type="button" class="hc-btn-rapido-accept" onclick="HomeCollectionApp.acceptIncomingPopup()">✓ Accept Pickup</button>
       </div>
     </div>
   </div>
 
-  <!-- =========================================================
-       MODALS
-       ========================================================= -->
-
-  <!-- Modal 1: Customer Exact Booking OTP Verification -->
-  <div id="hc-otp-modal" class="hc-modal-overlay" style="display: none;">
-    <div class="hc-modal-card" style="text-align: center;">
+  <!-- Customer Booking OTP Modal -->
+  <div id="hc-otp-modal" class="hc-modal-overlay" style="display:none;">
+    <div class="hc-modal-card" style="text-align:center;">
       <h3>Verify Customer Pickup OTP</h3>
-      <p id="hc-otp-modal-desc">Ask the customer for the exact OTP generated in their booking and enter it below to confirm sample collection.</p>
+      <p id="hc-otp-modal-desc">Ask the customer for the exact OTP generated in their booking and enter it below.</p>
       <input type="tel" id="hc-otp-input" maxlength="6" placeholder="••••" class="hc-otp-field">
       <div class="hc-modal-actions">
         <button type="button" class="hc-btn-secondary" style="flex:1;" onclick="HomeCollectionApp.closeModal('hc-otp-modal')">Cancel</button>
@@ -495,57 +441,15 @@
     </div>
   </div>
 
-  <!-- Modal 2: Next-Day WhatsApp Payout Withdrawal Modal -->
-  <div id="hc-payout-modal" class="hc-modal-overlay" style="display: none;">
-    <div class="hc-modal-card">
-      <h3>Withdraw Wallet via WhatsApp</h3>
-      <p>Withdrawable Balance: <strong id="hc-modal-avail">₹0</strong> (Previous Days Only)</p>
-
-      <div class="hc-glass-field">
-        <label>Withdrawal Amount (₹) * (Max: <span id="hc-modal-max-lbl">₹0</span>)</label>
-        <input type="number" id="hc-payout-amt" min="150" step="1" placeholder="Minimum ₹150">
-      </div>
-
-      <div class="hc-info-box" id="hc-payout-preview-box" style="font-size:11.5px;"></div>
-
-      <div class="hc-modal-actions">
-        <button type="button" class="hc-btn-secondary" style="flex:1;" onclick="HomeCollectionApp.closeModal('hc-payout-modal')">Cancel</button>
-        <button type="button" id="hc-confirm-payout-btn" class="hc-btn-whatsapp-3d" style="flex:1.6;" onclick="HomeCollectionApp.confirmPayout()">
-          📲 Send on WhatsApp
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal 3: ILD Sample Delivery Area Contacts Small Popup -->
-  <div id="hc-ild-modal" class="hc-modal-overlay" style="display: none;" onclick="if(event.target===this) HomeCollectionApp.closeModal('hc-ild-modal')">
-    <div class="hc-modal-card hc-ild-popup-card">
-      <div class="hc-card-header" style="margin-bottom: 8px;">
-        <div>
-          <h3>📞 Call for Sample Delivery (ILD)</h3>
-          <p style="margin-bottom:0;">Tap any area ILD hub below to call directly for sample handover.</p>
-        </div>
-        <button type="button" class="hc-close-circle-btn" onclick="HomeCollectionApp.closeModal('hc-ild-modal')">✕</button>
-      </div>
-
-      <div class="hc-glass-field" style="margin-bottom: 10px;">
-        <input type="text" id="hc-ild-search" placeholder="🔍 Search area (e.g. Vettuvankeni, Velachery, Adyar...)" oninput="HomeCollectionApp.filterIldContacts(this.value)">
-      </div>
-
-      <div id="hc-ild-list-container" class="hc-ild-list"></div>
-    </div>
-  </div>
-
-  <!-- Firebase App & Cloud Messaging Compat SDK -->
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 
-  <!-- Core Scripts -->
   <script src="assets/js/config.js?v=8.4.0"></script>
-  <script src="assets/js/utils.js?v=12.2.0"></script>
+  <script src="assets/js/utils.js?v=14.1.0"></script>
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/home-collection.js?v=4.4.0"></script>
+  <script src="assets/js/home-collection.js?v=5.3.0"></script>
 </body>
+
 </html>

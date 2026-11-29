@@ -1,0 +1,195 @@
+<!-- file: wallet.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Captain Wallet & Payouts • Selfcare Diagnostics</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0F172A">
+
+  <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/responsive.css?v=6.7.0">
+  <link rel="stylesheet" href="assets/css/wallet.css?v=1.0.0">
+
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+</head>
+<body class="hc-body-bg">
+
+  <div class="hc-ambient-bg" aria-hidden="true">
+    <div class="hc-orb hc-orb-1"></div>
+    <div class="hc-orb hc-orb-2"></div>
+    <div class="hc-orb hc-orb-3"></div>
+  </div>
+
+  <div id="wallet-app-shell">
+    <header class="hc-header">
+      <div class="hc-header-left-group">
+        <button type="button" class="hc-pill-btn" onclick="window.location.href='home-collection.html'">← Orders</button>
+        <div class="hc-brand-left">
+          <img src="assets/images/logo.png" alt="Selfcare" class="hc-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+          <div style="display:none;"><h1 class="hc-logo-text">SELFCARE</h1></div>
+        </div>
+      </div>
+
+      <div class="hc-header-right">
+        <div class="hc-wallet-chip">
+          <span class="w-tag">AVAILABLE</span>
+          <strong id="w-header-bal">₹0</strong>
+        </div>
+      </div>
+    </header>
+
+    <main class="hc-main-wrapper">
+      <!-- Wallet Balance & Withdrawal Hero -->
+      <section class="hc-glass-card">
+        <div class="hc-card-header">
+          <h4>Captain Earnings Wallet</h4>
+          <span class="hc-rate-badge">₹150 Single • ₹250 Multi</span>
+        </div>
+
+        <div class="wallet-balance-hero">
+          <div>
+            <span class="wallet-sub-lbl">Withdrawable Balance (Same-Day Allowed)</span>
+            <h2 id="hc-wallet-avail" class="wallet-hero-num">₹0</h2>
+            <span id="hc-withdraw-window-note" class="hc-locked-sub-note">⏰ Withdrawal Window: 7:00 PM – 9:00 PM Daily</span>
+          </div>
+          <button type="button" class="hc-btn-3d-primary" id="hc-withdraw-main-btn" style="width:auto; padding:12px 20px;" onclick="WalletApp.openPayoutModal()">
+            Withdraw via WhatsApp ➔
+          </button>
+        </div>
+
+        <div class="hc-stats-grid" style="margin-top:14px;">
+          <div class="hc-stat-tile hc-3d-tile">
+            <span class="stat-period">Total Earned</span>
+            <strong class="stat-visits" id="hc-wallet-total">₹0</strong>
+          </div>
+          <div class="hc-stat-tile hc-3d-tile">
+            <span class="stat-period">Today's Earnings</span>
+            <strong class="stat-visits" id="hc-wallet-today-hold" style="color:#059669;">₹0</strong>
+          </div>
+          <div class="hc-stat-tile hc-3d-tile">
+            <span class="stat-period">Cash to Settle</span>
+            <strong class="stat-visits" id="hc-wallet-cod">₹0</strong>
+          </div>
+        </div>
+
+        <div class="hc-nextday-banner">
+          <strong>⏰ Mandatory Payout & Cash Settlement Rules</strong>
+          <span style="display:block; line-height:1.45; margin-top:3px;">
+            1. <b>5:00 PM Cash Cutoff:</b> Settle collected customer cash before <b>5:00 PM</b> daily. If unsettled after 5:00 PM, new bookings are blocked until settled.<br>
+            2. <b>Same-Day Withdrawal Window:</b> Withdrawals are open strictly between <b>7:00 PM and 9:00 PM</b> once pending cash is ₹0.
+          </span>
+        </div>
+
+        <div id="hc-cod-settle-box" class="hc-cod-banner" style="display:none;">
+          <div>
+            <strong>⚠️ Pending Cash Settlement: <span id="hc-cod-due-inline">₹0</span></strong>
+            <span>Settle 100% collected customer cash before 5:00 PM via Razorpay.</span>
+          </div>
+          <button type="button" class="hc-btn-outline-bold" onclick="WalletApp.payCodViaRazorpay()">
+            Settle Full Cash Now
+          </button>
+        </div>
+      </section>
+
+      <!-- Linked Payout UPI Strip -->
+      <section class="hc-glass-card">
+        <div class="hc-card-header">
+          <h4>Captain Payout UPI Account</h4>
+          <span class="hc-pill-tag">DIRECT GPAY / UPI</span>
+        </div>
+        <div class="hc-bank-strip">
+          <div>
+            <span class="bank-lbl">Registered UPI ID</span>
+            <strong id="hc-linked-upi-text" class="bank-val">Not Set • Update in Profile</strong>
+          </div>
+          <button type="button" class="hc-pill-btn" onclick="window.location.href='home-collection.html?tab=profile'">Edit UPI</button>
+        </div>
+      </section>
+
+      <!-- Period Breakdown -->
+      <section class="hc-glass-card">
+        <div class="hc-card-header">
+          <h4>Period-Wise Collection Breakdown</h4>
+          <span class="hc-pill-tag">Visits & Earnings</span>
+        </div>
+        <div class="hc-stats-grid">
+          <div class="hc-stat-tile hc-3d-tile">
+            <span class="stat-period">Today</span>
+            <strong class="stat-visits" id="hc-w-day-cnt">0 Visits</strong>
+            <span class="stat-earn" id="hc-w-day-amt">₹0</span>
+          </div>
+          <div class="hc-stat-tile hc-3d-tile">
+            <span class="stat-period">This Week</span>
+            <strong class="stat-visits" id="hc-w-week-cnt">0 Visits</strong>
+            <span class="stat-earn" id="hc-w-week-amt">₹0</span>
+          </div>
+          <div class="hc-stat-tile hc-3d-tile">
+            <span class="stat-period">This Month</span>
+            <strong class="stat-visits" id="hc-w-month-cnt">0 Visits</strong>
+            <span class="stat-earn" id="hc-w-month-amt">₹0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Transactions Ledger -->
+      <section class="hc-glass-card">
+        <div class="hc-card-header">
+          <h4>Wallet Credits & Settlement Ledger</h4>
+        </div>
+        <div id="hc-ledger-container" class="hc-cards-stack"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="hc-bottom-bar">
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='home-collection.html'">
+        <span class="nav-ico">🛵</span>
+        <strong>Live Orders</strong>
+      </button>
+      <button type="button" class="hc-tab-btn active">
+        <span class="nav-ico">💳</span>
+        <strong>Wallet</strong>
+      </button>
+      <button type="button" class="hc-tab-btn hc-ild-nav-btn" onclick="window.location.href='ild.html'">
+        <span class="nav-ico">📞</span>
+        <strong>ILD Drop</strong>
+      </button>
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='home-collection.html?tab=history'">
+        <span class="nav-ico">📋</span>
+        <strong>History</strong>
+      </button>
+      <button type="button" class="hc-tab-btn" onclick="window.location.href='home-collection.html?tab=profile'">
+        <span class="nav-ico">👤</span>
+        <strong>Profile</strong>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Withdrawal Modal -->
+  <div id="hc-payout-modal" class="hc-modal-overlay" style="display:none;">
+    <div class="hc-modal-card">
+      <h3>Withdraw Wallet via WhatsApp</h3>
+      <p>Withdrawable Balance: <strong id="hc-modal-avail">₹0</strong> (7:00 PM – 9:00 PM Window)</p>
+      <div class="hc-glass-field">
+        <label>Withdrawal Amount (₹) * (Max: <span id="hc-modal-max-lbl">₹0</span>)</label>
+        <input type="number" id="hc-payout-amt" min="150" step="1" placeholder="Minimum ₹150">
+      </div>
+      <div class="hc-info-box" id="hc-payout-preview-box" style="font-size:11.5px;"></div>
+      <div class="hc-modal-actions">
+        <button type="button" class="hc-btn-secondary" style="flex:1;" onclick="WalletApp.closeModal('hc-payout-modal')">Cancel</button>
+        <button type="button" id="hc-confirm-payout-btn" class="hc-btn-whatsapp-3d" style="flex:1.6;" onclick="WalletApp.confirmPayout()">
+          📲 Send on WhatsApp
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/utils.js?v=14.2.0"></script>
+  <script src="assets/js/api.js?v=6.8.0"></script>
+  <script src="assets/js/wallet.js?v=1.0.0"></script>
+</body>
+</html>
