@@ -1,0 +1,341 @@
+/* file: assets/css/pdf.css */
+/**
+ * Selfcare Diagnostics - Standalone Clean Monochrome A4 Invoice & Print CSS v1.0.0
+ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body.pdf-body-bg {
+  margin: 0;
+  padding: 0;
+  background: #E2E8F0;
+  color: #111827;
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  min-height: 100vh;
+}
+
+.pdf-shell {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding-bottom: 32px;
+}
+
+.pdf-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  background: #FFFFFF;
+  border-bottom: 1px solid #CBD5E1;
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pdf-actions-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pdf-btn {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pdf-btn-outline {
+  background: #FFFFFF;
+  color: #111827;
+  border: 1.5px solid #CBD5E1;
+}
+
+.pdf-btn-dark {
+  background: #111827;
+  color: #FFFFFF;
+  border: 1.5px solid #111827;
+}
+
+.pdf-btn-whatsapp {
+  background: #059669;
+  color: #FFFFFF;
+  border: 1.5px solid #059669;
+}
+
+.pdf-drive-strip {
+  margin: 10px 12px 0 12px;
+  padding: 8px 12px;
+  background: #ECFDF5;
+  border: 1px solid #059669;
+  border-radius: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #065F46;
+}
+
+.pdf-drive-strip a {
+  color: #047857;
+  font-weight: 800;
+  text-decoration: underline;
+}
+
+.pdf-sheet-container {
+  padding: 12px;
+}
+
+.invoice-sheet {
+  width: 100%;
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  padding: 16px 14px;
+  color: #111827;
+}
+
+.inv-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 8px;
+  border-bottom: 1.5px solid #111827;
+}
+
+.inv-main-logo {
+  height: 36px;
+  object-fit: contain;
+}
+
+.inv-branch-pill-top {
+  border: 1.5px solid #111827;
+  padding: 3px 9px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.inv-title-banner {
+  margin: 9px 0;
+}
+
+.inv-title-banner h2 {
+  font-size: 15px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.inv-title-banner p {
+  margin: 2px 0 0 0;
+  font-size: 10px;
+  color: #4B5563;
+}
+
+.inv-info-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 560px) {
+  .inv-info-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.inv-info-box {
+  border: 1.5px solid #111827;
+  border-radius: 4px;
+}
+
+.box-header-strip {
+  padding: 4px 8px;
+  font-size: 10.5px;
+  font-weight: 800;
+  border-bottom: 1.5px solid #111827;
+}
+
+.box-details-table {
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 10.5px;
+}
+
+.box-details-table tr td:first-child {
+  color: #4B5563;
+  width: 88px;
+}
+
+.box-details-table tr td:last-child {
+  font-weight: 700;
+}
+
+.inv-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+  font-size: 10.5px;
+  border: 1.5px solid #111827;
+}
+
+.inv-items-table thead tr {
+  border-bottom: 1.5px solid #111827;
+}
+
+.inv-items-table thead th,
+.inv-items-table tbody td {
+  padding: 6px;
+}
+
+.inv-items-table tbody tr {
+  border-bottom: 1px solid #D1D5DB;
+}
+
+.inv-bottom-section {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 560px) {
+  .inv-bottom-section {
+    grid-template-columns: 1fr;
+  }
+}
+
+.inv-note-box {
+  border: 1px solid #D1D5DB;
+  border-radius: 4px;
+  padding: 7px 9px;
+  font-size: 9.5px;
+}
+
+.inv-note-box ul {
+  margin: 4px 0 0 0;
+  padding-left: 15px;
+}
+
+.inv-totals-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.inv-tot-row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.inv-grand-pill {
+  border: 2px solid #111827;
+  border-radius: 4px;
+  padding: 6px 9px;
+  display: flex;
+  justify-content: space-between;
+  font-weight: 900;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.inv-pay-strip {
+  border: 1.5px solid #111827;
+  border-radius: 4px;
+  padding: 6px 9px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  margin-bottom: 8px;
+}
+
+.pay-status-tag {
+  border: 1.5px solid #111827;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.inv-footer-address-card {
+  border: 1px solid #D1D5DB;
+  border-radius: 4px;
+  padding: 7px 9px;
+  text-align: center;
+  margin-bottom: 8px;
+  font-size: 9.5px;
+}
+
+.inv-footer-brand-name {
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.inv-footer-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inv-footer-line {
+  flex: 1;
+  height: 1px;
+  background: #D1D5DB;
+}
+
+.inv-footer-pill {
+  border: 1.5px solid #111827;
+  padding: 3px 12px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
+@media print {
+  html, body.pdf-body-bg {
+    background: #FFFFFF !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .pdf-shell {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+  .pdf-sheet-container {
+    padding: 0 !important;
+  }
+  .invoice-sheet {
+    border: none !important;
+    padding: 4mm 6mm !important;
+  }
+}
+/* Force exact desktop/print A4 proportions during html2pdf capture even on mobile */
+.invoice-sheet.pdf-exporting-a4 {
+  width: 720px !important;
+  max-width: 720px !important;
+  border: none !important;
+  padding: 16px 20px !important;
+  background: #FFFFFF !important;
+}
+
+.invoice-sheet.pdf-exporting-a4 .inv-info-grid {
+  grid-template-columns: 1fr 1fr !important;
+}
+
+.invoice-sheet.pdf-exporting-a4 .inv-bottom-section {
+  grid-template-columns: 1fr 1fr !important;
+}
