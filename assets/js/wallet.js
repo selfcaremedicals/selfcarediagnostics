@@ -1,0 +1,392 @@
+/* file: assets/js/wallet.js */
+const WalletApp = {
+  SINGLE_VISIT_FEE: 150,
+  WITHDRAW_START_HOUR: 19,
+  WITHDRAW_END_HOUR: 21,
+  currentCaptain: null,
+  completedTrips: [],
+  wallet: {
+    availableBalance: 0,
+    totalEarned: 0,
+    totalPaidOut: 0,
+    codCashHeld: 0,
+    codPendingSinceDate: '',
+    cashSettlementStatus: '',
+    bank: { holderName: '', upiId: '', accountNo: '', ifsc: '' },
+    ledger: []
+  },
+
+  init() {
+    this.currentCaptain = this.getSavedCaptainSession();
+    if (!this.currentCaptain) {
+      window.location.replace('index.html');
+      return;
+    }
+    this.loadData();
+    this.syncFromServer();
+    this.render();
+  },
+
+  getSavedCaptainSession() {
+    try {
+      const raw = localStorage.getItem('selfcare_captain_session') || localStorage.getItem('selfcare_active_tech');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const id = parsed?.id || parsed?.staffId || parsed?.captainId;
+      if (!id) return null;
+      const prof = JSON.parse(localStorage.getItem(`selfcare_hc_profile_${id}`) || '{}');
+      return {
+        id,
+        name: prof.name || parsed.name || 'Selfcare Captain',
+        age: prof.age || parsed.age || '',
+        gender: prof.gender || parsed.gender || 'Male',
+        mobile: prof.mobile || parsed.mobile || '',
+        upiId: prof.upiId || parsed.upiId || '',
+        upiHolderName: prof.upiHolderName || parsed.upiHolderName || parsed.name || '',
+        accountNo: prof.accountNo || parsed.accountNo || '',
+        ifsc: prof.ifsc || parsed.ifsc || ''
+      };
+    } catch (e) {
+      return null;
+    }
+  },
+
+  getLocalYmd(d = new Date()) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  },
+
+  loadData() {
+    try {
+      const wRaw = localStorage.getItem(`selfcare_hc_wallet_${this.currentCaptain.id}`);
+      if (wRaw) this.wallet = { ...this.wallet, ...JSON.parse(wRaw) };
+      const cRaw = localStorage.getItem(`selfcare_hc_completed_${this.currentCaptain.id}`);
+      if (cRaw) this.completedTrips = JSON.parse(cRaw);
+    } catch (e) {}
+  },
+
+  saveWalletData() {
+    localStorage.setItem(`selfcare_hc_wallet_${this.currentCaptain.id}`, JSON.stringify(this.wallet));
+    this.render();
+  },
+
+  async syncFromServer() {
+    try {
+      const settleMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
+      if (settleMap[this.currentCaptain.id]?.cashInHand === 0) {
+        this.wallet.codCashHeld = 0;
+        this.wallet.codPendingSinceDate = '';
+        this.wallet.cashSettlementStatus = 'Cash Settled';
+        this.saveWalletData();
+      }
+      if (navigator.onLine && typeof Api !== 'undefined') {
+        const res = await Api.request('getCaptainProfileAndRatings', { captainId: this.currentCaptain.id });
+        if (res?.captain?.cashSettlementStatus === 'Cash Settled') {
+          this.wallet.codCashHeld = 0;
+          this.wallet.codPendingSinceDate = '';
+          this.wallet.cashSettlementStatus = 'Cash Settled';
+          this.saveWalletData();
+        }
+      }
+    } catch (e) {}
+  },
+
+  isWithinWithdrawalWindow(now = new Date()) {
+    const hr = now.getHours();
+    return hr >= this.WITHDRAW_START_HOUR && hr < this.WITHDRAW_END_HOUR;
+  },
+
+  getTodayEarnedAmount() {
+    const todayYmd = this.getLocalYmd(new Date());
+    return (this.completedTrips || []).reduce((sum, t) => {
+      const d = new Date(t.completedAt || t.collectionDate || 0);
+      if (!isNaN(d.getTime()) && this.getLocalYmd(d) === todayYmd) {
+        return sum + Number(t.techEarning || this.SINGLE_VISIT_FEE);
+      }
+      return sum;
+    }, 0);
+  },
+
+  renderPeriodStats() {
+    const now = new Date();
+    const todayYmd = this.getLocalYmd(now);
+    const weekStart = new Date(now);
+    const dow = weekStart.getDay();
+    weekStart.setDate(now.getDate() + (dow === 0 ? -6 : 1 - dow));
+    weekStart.setHours(0, 0, 0, 0);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekStart.getDate() + 6);
+    weekEnd.setHours(23, 59, 59, 999);
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+
+    let dC = 0, dE = 0, wC = 0, wE = 0, mC = 0, mE = 0;
+    (this.completedTrips || []).forEach(t => {
+      const d = new Date(t.completedAt || t.collectionDate || 0);
+      if (isNaN(d.getTime())) return;
+      const earn = Number(t.techEarning || this.SINGLE_VISIT_FEE);
+      if (this.getLocalYmd(d) === todayYmd) { dC++; dE += earn; }
+      if (d >= weekStart && d <= weekEnd) { wC++; wE += earn; }
+      if (d >= monthStart && d <= monthEnd) { mC++; mE += earn; }
+    });
+
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('hc-w-day-cnt', `${dC} ${dC === 1 ? 'Visit' : 'Visits'}`);
+    set('hc-w-day-amt', `₹${dE.toLocaleString('en-IN')}`);
+    set('hc-w-week-cnt', `${wC} ${wC === 1 ? 'Visit' : 'Visits'}`);
+    set('hc-w-week-amt', `₹${wE.toLocaleString('en-IN')}`);
+    set('hc-w-month-cnt', `${mC} ${mC === 1 ? 'Visit' : 'Visits'}`);
+    set('hc-w-month-amt', `₹${mE.toLocaleString('en-IN')}`);
+  },
+
+  render() {
+    const w = this.wallet;
+    const withdrawable = Math.max(0, Math.floor(Number(w.availableBalance || 0)));
+    const todayEarned = this.getTodayEarnedAmount();
+    const inWindow = this.isWithinWithdrawalWindow();
+
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('w-header-bal', `₹${withdrawable}`);
+    set('hc-wallet-avail', `₹${withdrawable}`);
+    set('hc-wallet-total', `₹${w.totalEarned || 0}`);
+    set('hc-wallet-today-hold', `₹${todayEarned}`);
+
+    const codEl = document.getElementById('hc-wallet-cod');
+    if (codEl) {
+      codEl.innerHTML = Number(w.codCashHeld || 0) === 0
+        ? `<span style="color:#059669; font-weight:900;">₹0 • ✅ Settled</span>`
+        : `₹${w.codCashHeld}`;
+    }
+
+    const noteEl = document.getElementById('hc-withdraw-window-note');
+    if (noteEl) {
+      noteEl.style.color = inWindow ? '#059669' : '#D97706';
+      noteEl.textContent = inWindow
+        ? '✅ Withdrawal Window OPEN NOW (7:00 PM – 9:00 PM)'
+        : '⏰ Withdrawal Window: 7:00 PM – 9:00 PM Only (Same-Day Allowed)';
+    }
+
+    const codBox = document.getElementById('hc-cod-settle-box');
+    set('hc-cod-due-inline', `₹${w.codCashHeld || 0}`);
+    if (codBox) codBox.style.display = Number(w.codCashHeld) > 0 ? 'flex' : 'none';
+
+    const btn = document.getElementById('hc-withdraw-main-btn');
+    if (btn) {
+      if (Number(w.codCashHeld) > 0) {
+        btn.style.opacity = '0.55';
+        btn.textContent = '🔒 Settle Cash to Withdraw';
+      } else if (!inWindow) {
+        btn.style.opacity = '0.6';
+        btn.textContent = '⏰ Open 7 PM – 9 PM Only';
+      } else if (withdrawable < 150) {
+        btn.style.opacity = '0.6';
+        btn.textContent = 'Min ₹150 Required';
+      } else {
+        btn.style.opacity = '1';
+        btn.textContent = `Withdraw ₹${withdrawable} ➔`;
+      }
+    }
+
+    const upiVal = w.bank?.upiId || this.currentCaptain?.upiId;
+    set('hc-linked-upi-text', upiVal ? `${upiVal} (${this.currentCaptain?.name || ''})` : 'Not Set • Update in Profile');
+
+    this.renderPeriodStats();
+
+    const ledgerBox = document.getElementById('hc-ledger-container');
+    if (!ledgerBox) return;
+    if (!w.ledger || w.ledger.length === 0) {
+      ledgerBox.innerHTML = `<div class="hc-empty-state">No wallet transactions yet. Complete a home collection to earn.</div>`;
+      return;
+    }
+
+    ledgerBox.innerHTML = w.ledger.map(item => {
+      const color = item.type === 'CREDIT' ? '#059669' : (item.type === 'SETTLED' ? '#0284C7' : '#0F172A');
+      const prefix = item.type === 'CREDIT' ? '+' : (item.type === 'SETTLED' ? '✓ ' : '- ');
+      return `
+        <div class="hc-ledger-row">
+          <div>
+            <strong style="font-size:12.5px; display:block;">${Utils.escapeHtml(item.title)}</strong>
+            <span style="font-size:10.5px; color:#64748B;">${Utils.escapeHtml(item.sub)} • ${new Date(item.date).toLocaleDateString('en-GB')}</span>
+          </div>
+          <strong style="color:${color}; font-size:13.5px;">${prefix}₹${item.amount}</strong>
+        </div>
+      `;
+    }).join('');
+  },
+
+  openPayoutModal() {
+    if (Number(this.wallet.codCashHeld || 0) > 0) {
+      Utils.showToast(`Settle ₹${this.wallet.codCashHeld} collected cash via Razorpay first!`, 'error');
+      return;
+    }
+    if (!this.isWithinWithdrawalWindow()) {
+      Utils.showToast('Withdrawals are allowed strictly between 7:00 PM and 9:00 PM only!', 'warning');
+      return;
+    }
+    const targetUpi = String(this.wallet.bank?.upiId || this.currentCaptain?.upiId || '').trim();
+    if (!targetUpi) {
+      Utils.showToast('Please set your UPI ID in Profile first.', 'error');
+      window.location.href = 'home-collection.html?tab=profile';
+      return;
+    }
+    const withdrawable = Math.max(0, Math.floor(Number(this.wallet.availableBalance || 0)));
+    if (withdrawable < 150) {
+      Utils.showToast('Minimum ₹150 wallet balance required', 'error');
+      return;
+    }
+
+    document.getElementById('hc-modal-avail').textContent = `₹${withdrawable}`;
+    document.getElementById('hc-modal-max-lbl').textContent = `₹${withdrawable}`;
+    const amtInput = document.getElementById('hc-payout-amt');
+    const confirmBtn = document.getElementById('hc-confirm-payout-btn');
+    amtInput.min = 150;
+    amtInput.max = withdrawable;
+    amtInput.value = withdrawable;
+
+    const preview = () => {
+      let val = Math.floor(Number(amtInput.value || 0));
+      if (val > withdrawable) { val = withdrawable; amtInput.value = withdrawable; }
+      const ok = this.isWithinWithdrawalWindow() && val >= 150 && val <= withdrawable;
+      if (confirmBtn) { confirmBtn.disabled = !ok; confirmBtn.style.opacity = ok ? '1' : '0.5'; }
+      document.getElementById('hc-payout-preview-box').innerHTML = `
+        <strong>WhatsApp Payout Slip (To +91 7010174890):</strong><br>
+        Technician: <b>${Utils.escapeHtml(this.currentCaptain.name)}</b> (${Utils.escapeHtml(this.currentCaptain.id)})<br>
+        UPI ID: <b>${Utils.escapeHtml(targetUpi)}</b><br>
+        Withdraw Amount: <b>₹${val}</b>
+      `;
+    };
+    amtInput.oninput = preview;
+    preview();
+    document.getElementById('hc-payout-modal').style.display = 'flex';
+  },
+
+  confirmPayout() {
+    const withdrawable = Math.max(0, Math.floor(Number(this.wallet.availableBalance || 0)));
+    const amt = Math.floor(Number(document.getElementById('hc-payout-amt').value || 0));
+    const targetUpi = String(this.wallet.bank?.upiId || this.currentCaptain?.upiId || '').trim();
+    if (!this.isWithinWithdrawalWindow() || amt < 150 || amt > withdrawable || !targetUpi) return;
+
+    const payoutId = `PAY${Math.floor(100000 + Math.random() * 900000)}`;
+    const c = this.currentCaptain;
+    const holderName = String(c.upiHolderName || c.name || 'Selfcare Captain').trim();
+    const baseSite = window.location.origin?.startsWith('http') ? window.location.origin : 'https://selfcarediagnostics.in';
+    const directPayLink = `${baseSite}/upi-pay.html?pa=${encodeURIComponent(targetUpi)}&pn=${encodeURIComponent(holderName)}&am=${amt}&id=${encodeURIComponent(payoutId)}`;
+
+    const waText = [
+      `*SELFCARE CAPTAIN PAYOUT REQUEST*`,
+      `Request ID: ${payoutId}`,
+      `Technician: ${c.name} (${c.id})`,
+      `Phone: +91 ${c.mobile || 'N/A'}`,
+      `UPI ID: ${targetUpi}`,
+      `*Withdraw Amount: ₹${amt}*`,
+      `Cash Settlement: SETTLED (₹0 Pending)`,
+      ``,
+      `*Tap Link to Pay Directly:*`,
+      directPayLink
+    ].join('\n');
+
+    const withdrawEntry = {
+      id: payoutId,
+      payoutId,
+      captainId: c.id,
+      techId: c.id,
+      captainName: c.name,
+      techName: c.name,
+      phone: c.mobile,
+      amount: amt,
+      upiId: targetUpi,
+      status: 'PENDING',
+      date: this.getLocalYmd(new Date())
+    };
+
+    try {
+      const list = JSON.parse(localStorage.getItem('selfcare_captain_withdraw_requests') || '[]');
+      list.unshift(withdrawEntry);
+      localStorage.setItem('selfcare_captain_withdraw_requests', JSON.stringify(list));
+    } catch (e) {}
+
+    if (navigator.onLine && typeof Api !== 'undefined') {
+      Api.request('saveWithdrawRequest', withdrawEntry).catch(() => {});
+      Api.request('requestTechnicianPayout', { ...withdrawEntry, mode: 'WHATSAPP_UPI' }).catch(() => {});
+    }
+
+    this.wallet.availableBalance = Math.max(0, withdrawable - amt);
+    this.wallet.totalPaidOut += amt;
+    this.wallet.ledger.unshift({
+      id: payoutId,
+      type: 'DEBIT',
+      title: `Withdraw Request Sent to Admin`,
+      sub: `UPI: ${targetUpi} • Remaining: ₹${this.wallet.availableBalance}`,
+      amount: amt,
+      date: new Date().toISOString()
+    });
+
+    this.saveWalletData();
+    this.closeModal('hc-payout-modal');
+    window.open(`https://wa.me/917010174890?text=${encodeURIComponent(waText)}`, '_blank', 'noopener,noreferrer');
+  },
+
+  async payCodViaRazorpay() {
+    const fullDue = Number(this.wallet.codCashHeld || 0);
+    if (fullDue <= 0 || typeof Razorpay === 'undefined') return;
+
+    try {
+      const refId = `COD${Date.now()}`;
+      let orderId = '';
+      if (typeof Api !== 'undefined' && typeof Api.createRazorpayOrder === 'function') {
+        const res = await Api.createRazorpayOrder({
+          bookingId: refId,
+          finalAmount: fullDue,
+          patientName: this.currentCaptain.name,
+          patientPhone: this.currentCaptain.mobile
+        });
+        orderId = res?.orderId || '';
+      }
+
+      const rzp = new Razorpay({
+        key: (typeof Config !== 'undefined' && Config.RAZORPAY_KEY_ID) || 'rzp_live_Tq9S3sQhh5B3hW',
+        amount: Math.round(fullDue * 100),
+        currency: 'INR',
+        name: 'Selfcare Diagnostics',
+        description: `Full Cash Settlement (${this.currentCaptain.name})`,
+        image: 'assets/images/logo.png',
+        ...(orderId ? { order_id: orderId } : {}),
+        handler: (response) => {
+          if (!response?.razorpay_payment_id) return;
+          this.wallet.codCashHeld = 0;
+          this.wallet.codPendingSinceDate = '';
+          this.wallet.cashSettlementStatus = 'Cash Settled';
+          this.wallet.ledger.unshift({
+            id: response.razorpay_payment_id,
+            type: 'SETTLED',
+            title: 'SETTLED • Full Cash Deposited via Razorpay',
+            sub: `Payment ID: ${response.razorpay_payment_id}`,
+            amount: fullDue,
+            date: new Date().toISOString()
+          });
+          this.saveWalletData();
+          if (navigator.onLine && typeof Api !== 'undefined') {
+            Api.request('settleCaptainCodCash', {
+              captainId: this.currentCaptain.id,
+              amount: fullDue,
+              status: 'SETTLED',
+              razorpayPaymentId: response.razorpay_payment_id
+            }).catch(() => {});
+          }
+          Utils.showToast(`Cash Settled! ₹${fullDue} cleared.`, 'success');
+        },
+        prefill: { name: this.currentCaptain.name, contact: this.currentCaptain.mobile },
+        theme: { color: '#0F172A' }
+      });
+      rzp.open();
+    } catch (e) {
+      Utils.showToast('Unable to open Razorpay checkout.', 'error');
+    }
+  },
+
+  closeModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  }
+};
+
+document.addEventListener('DOMContentLoaded', () => WalletApp.init());

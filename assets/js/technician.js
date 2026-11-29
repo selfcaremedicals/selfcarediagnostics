@@ -1,12 +1,12 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Master Lab Walk-in Desk Engine v5.9.0
+ * Selfcare Diagnostics - Master Lab Walk-in Desk Engine v6.2.0
  * Features:
- * 1. Direct Razorpay Payment Link Flow (GPay, PhonePe, Paytm, Cards, EMI) — opens Razorpay directly without visiting bookings.html.
- * 2. Automatic Bill Close on Payment Confirmation + Auto-Send Official Invoice PDF to Customer WhatsApp.
- * 3. Single-Trigger Family Members Selection Popup (Never opens twice for the same mobile lookup).
- * 4. Compact 1-Page A4 Vector PDF & Print Layout (Auto-paginates cleanly to Page 2 only when 12+ tests are billed).
- * 5. Automated Google Drive Cloud Archiving for Receipts.
+ * 1. Pure Lab Desk Billing (Zero Home Collection & Zero Report Upload logic).
+ * 2. Mandatory DOB & Referring Doctor / Hospital validation.
+ * 3. Smart Salutation -> Gender Automation (Mr./Master -> Male, Mrs./Ms. -> Female, Baby/Dr. -> No auto-override).
+ * 4. Full 2-Tier Test & Package Conflict Detection via ConflictValidator.
+ * 5. Direct Razorpay Payment Link Flow + Automatic Invoice PDF WhatsApp Sharing & Google Drive Archiving.
  */
 
 const TechnicianApp = {
@@ -25,8 +25,6 @@ const TechnicianApp = {
   activeCashTendered: 0,
   activeChangeReturned: 0,
   lastGeneratedBooking: null,
-  activeViewingReport: null,
-  activeEditingBookingId: null,
 
   // Family Picker Single-Trigger State
   lookupMembersList: [],
@@ -42,7 +40,8 @@ const TechnicianApp = {
   isFinalizingOnlineBill: false,
 
   doctorList: [
-    'Self / Walk-In',
+    'Self',
+    'Walk-In',
     'Dr. Rajesh MBBS (Vettuvankeni)',
     'Dr. K. Senthil MD (ECR Clinic)',
     'Dr. Anitha DGO (Neelankarai)',
@@ -198,7 +197,7 @@ const TechnicianApp = {
   },
 
   logout() {
-    if (confirm('Are you sure you want to log out from Operations Desk?')) {
+    if (confirm('Are you sure you want to log out from Lab Desk?')) {
       localStorage.removeItem('selfcare_active_tech');
       localStorage.removeItem('selfcare_active_technician');
       localStorage.removeItem('selfcare_captain_session');
@@ -212,7 +211,25 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     2. DOB NORMALIZER & DOB-TO-AGE AUTO-CALCULATION
+     2. SALUTATION -> GENDER AUTO-SELECTION RULE
+        - Mr. / Master -> Male
+        - Mrs. / Ms. -> Female
+        - Baby / Dr. -> No automation
+     ========================================================= */
+  handleSalutationChange(salutation) {
+    const genderSelect = document.getElementById('cust-gender-select');
+    if (!genderSelect) return;
+
+    const sal = String(salutation || '').trim();
+    if (sal === 'Mr.' || sal === 'Master') {
+      genderSelect.value = 'Male';
+    } else if (sal === 'Mrs.' || sal === 'Ms.') {
+      genderSelect.value = 'Female';
+    }
+  },
+
+  /* =========================================================
+     3. DOB NORMALIZER & DOB-TO-AGE AUTO-CALCULATION
      ========================================================= */
   normalizeDobForDateInput(rawDob) {
     if (!rawDob) return '';
@@ -270,7 +287,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     3. SEARCH ENGINE
+     4. SEARCH ENGINE
      ========================================================= */
   escapeRegExp(str) {
     return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -389,7 +406,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     4. BACKEND & CACHE SYNC
+     5. BACKEND & CACHE SYNC
      ========================================================= */
   async loadCatalogueData() {
     try {
@@ -479,17 +496,29 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     5. CART, COUPON/REFERRAL & VIP MEMBERSHIP AUTO DISCOUNT
+     6. CART, CONFLICT VALIDATOR, COUPON/REFERRAL & VIP DISCOUNT
      ========================================================= */
   checkCartConflict(newItem) {
     const alertBox = document.getElementById('cart-conflict-alert-box');
-    if (!alertBox) return false;
 
     if (this.inPageCart.some(i => i.code === newItem.code || i.id === newItem.id)) {
       Utils.showToast(`"${newItem.name}" is already in bill!`, 'info');
       return true;
     }
-    alertBox.style.display = 'none';
+
+    if (typeof ConflictValidator !== 'undefined' && typeof ConflictValidator.checkConflict === 'function') {
+      const conflict = ConflictValidator.checkConflict(newItem, this.inPageCart);
+      if (conflict && conflict.hasConflict) {
+        if (alertBox) {
+          alertBox.innerHTML = conflict.reason;
+          alertBox.style.display = 'block';
+        }
+        Utils.showToast(conflict.reason, 'error');
+        return true;
+      }
+    }
+
+    if (alertBox) alertBox.style.display = 'none';
     return false;
   },
 
@@ -527,12 +556,16 @@ const TechnicianApp = {
 
   removeItemFromInPageCart(idx) {
     this.inPageCart.splice(idx, 1);
+    const alertBox = document.getElementById('cart-conflict-alert-box');
+    if (alertBox) alertBox.style.display = 'none';
     this.renderInPageCart();
   },
 
   clearInPageCart() {
     this.inPageCart = [];
     this.appliedCoupon = null;
+    const alertBox = document.getElementById('cart-conflict-alert-box');
+    if (alertBox) alertBox.style.display = 'none';
     const coupInput = document.getElementById('lab-coupon-code-input');
     if (coupInput) coupInput.value = '';
     const statusMsg = document.getElementById('coupon-status-msg');
@@ -682,7 +715,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     6. SINGLE-TRIGGER CUSTOMER + FAMILY MEMBERS POPUP
+     7. SINGLE-TRIGGER CUSTOMER + FAMILY MEMBERS POPUP
      ========================================================= */
   injectFamilyPickerModal() {
     if (document.getElementById('family-member-picker-modal')) return;
@@ -925,7 +958,6 @@ const TechnicianApp = {
       return;
     }
 
-    // STEP A: 0ms Instant Local Lookup
     const localMembers = this.collectLocalCustomerAndFamily(mobile);
     if (localMembers.length > 0) {
       this.lookupMembersList = localMembers;
@@ -943,7 +975,6 @@ const TechnicianApp = {
       this.renderInPageCart();
     }
 
-    // STEP B: Parallel Live Cloud Sync
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
         const [profRes, famRes] = await Promise.all([
@@ -1018,7 +1049,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     7. REFERRING DOCTOR DIRECTORY & BACKEND SYNC
+     8. REFERRING DOCTOR DIRECTORY & PRESETS
      ========================================================= */
   loadDoctorDirectory() {
     try {
@@ -1057,14 +1088,17 @@ const TechnicianApp = {
     if (input) input.value = docName;
     const drop = document.getElementById('doctor-custom-dropdown');
     if (drop) drop.style.display = 'none';
+
+    document.getElementById('btn-doc-self')?.classList.toggle('active-preset', docName === 'Self');
+    document.getElementById('btn-doc-walkin')?.classList.toggle('active-preset', docName === 'Walk-In');
   },
 
-  setSelfDoctor() {
-    this.selectDoctor('Self / Walk-In');
+  setDoctorPreset(preset) {
+    this.selectDoctor(preset);
   },
 
   saveDoctorToDirectory(docName) {
-    if (!docName || docName.includes('Self / Walk-In')) return;
+    if (!docName || docName === 'Self' || docName === 'Walk-In' || docName.includes('Self / Walk-In')) return;
     if (!this.doctorList.includes(docName)) {
       this.doctorList.push(docName);
       localStorage.setItem('selfcare_doctor_directory', JSON.stringify(this.doctorList));
@@ -1080,7 +1114,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     8. PAYMENT MODE & CASH RECONCILIATION
+     9. PAYMENT MODE & CASH RECONCILIATION
      ========================================================= */
   handlePaymentModeChange(mode) {
     this.currentPaymentMode = mode;
@@ -1103,7 +1137,7 @@ const TechnicianApp = {
       } else if (mode === 'UPI_QR') {
         submitBtn.textContent = 'Verify Counter QR & Generate Bill';
       } else {
-        submitBtn.textContent = 'Generate Bill';
+        submitBtn.textContent = 'Generate Lab Bill';
       }
     }
   },
@@ -1121,7 +1155,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     9. CHECKOUT ENGINE
+     10. CHECKOUT ENGINE (WITH MANDATORY DOB & REFERRING DOCTOR)
      ========================================================= */
   handleCheckoutClick() {
     if (this.inPageCart.length === 0) {
@@ -1136,10 +1170,35 @@ const TechnicianApp = {
     const dob = this.normalizeDobForDateInput(document.getElementById('cust-dob-input').value.trim());
     const gender = document.getElementById('cust-gender-select').value;
     const email = document.getElementById('cust-email-input').value.trim();
-    const doctor = document.getElementById('cust-doctor-input').value.trim() || 'Self / Walk-In';
+    const doctor = document.getElementById('cust-doctor-input').value.trim();
 
-    if (mobile.length !== 10 || !name || !age) {
-      Utils.showToast('Please enter mobile, full name and age', 'error');
+    if (mobile.length !== 10) {
+      Utils.showToast('Please enter a valid 10-digit mobile number', 'error');
+      document.getElementById('cust-mobile-input')?.focus();
+      return;
+    }
+
+    if (!name) {
+      Utils.showToast('Please enter patient full name', 'error');
+      document.getElementById('cust-name-input')?.focus();
+      return;
+    }
+
+    if (!dob) {
+      Utils.showToast('Date of Birth (DOB) is mandatory', 'error');
+      document.getElementById('cust-dob-input')?.focus();
+      return;
+    }
+
+    if (!age) {
+      Utils.showToast('Please enter patient age', 'error');
+      document.getElementById('cust-age-input')?.focus();
+      return;
+    }
+
+    if (!doctor) {
+      Utils.showToast('Referring Doctor / Hospital is mandatory (or tap Self / Walk-In)', 'error');
+      document.getElementById('cust-doctor-input')?.focus();
       return;
     }
 
@@ -1203,7 +1262,6 @@ const TechnicianApp = {
       return;
     }
 
-    // WhatsApp Link Mode: Create Direct Razorpay Link & open Customer WhatsApp
     this.isFinalizingOnlineBill = false;
     this.initiateCustomerPaymentLink(this.pendingBookingData, true);
   },
@@ -1235,8 +1293,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     10. DIRECT RAZORPAY PAYMENT LINK (GPAY / PHONEPE / CARD / EMI)
-         + AUTO-CLOSE BILL & AUTO-SEND INVOICE PDF ON WHATSAPP
+     11. DIRECT RAZORPAY PAYMENT LINK (GPAY / PHONEPE / CARD / EMI)
      ========================================================= */
   buildPaymentLinkWhatsAppMessage(data, payUrl) {
     const branchName = data.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
@@ -1281,7 +1338,7 @@ const TechnicianApp = {
         mobile: phone,
         patientName: data.name,
         email: data.email,
-        upi_link: false, // Full Razorpay Hosted Page (GPay, PhonePe, Paytm, Cards, EMI, Netbanking)
+        upi_link: false,
         methods: { upi: true, card: true, emi: true, netbanking: true, wallet: true },
         doctor: data.doctor,
         billedByTechName: data.billedByTechName,
@@ -1325,7 +1382,6 @@ const TechnicianApp = {
         </button>
       `;
 
-      // Open Customer WhatsApp directly with Razorpay Link
       if (openWhatsAppImmediately) {
         const msg = this.buildPaymentLinkWhatsAppMessage(data, directRazorpayUrl);
         window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(msg)}`, '_blank');
@@ -1368,7 +1424,6 @@ const TechnicianApp = {
         razorpayPaymentId: paymentId
       });
 
-      // Reset payment link UI state
       document.getElementById('link-waiting-state').style.display = 'block';
       document.getElementById('link-polling-state').style.display = 'none';
       document.getElementById('link-expired-state').style.display = 'none';
@@ -1377,7 +1432,6 @@ const TechnicianApp = {
       this.linkExpiryTimestamp = null;
       this.pendingBookingData = null;
 
-      // Automatically send Official Invoice PDF / WhatsApp message to Customer
       setTimeout(() => {
         this.shareInvoicePDFOnWhatsApp();
       }, 600);
@@ -1477,7 +1531,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     11. FINALIZE BILL, SAVE RECEIPT TO GOOGLE DRIVE & OPEN RECEIPT MODAL
+     12. FINALIZE BILL, SAVE RECEIPT TO GOOGLE DRIVE & OPEN RECEIPT MODAL
      ========================================================= */
   async finalizeAndStoreBooking(data) {
     const techName = data.billedByTechName || this.currentTech?.name || 'Mohamed Adamkani';
@@ -1486,7 +1540,7 @@ const TechnicianApp = {
     const branchAddress = data.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
     const branchPhone = data.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
     const branchGstin = data.branchGstin || this.currentTech?.branchGstin || 'Verified';
-    const docName = data.doctor || data.referringDoctor || 'Self / Walk-In';
+    const docName = data.doctor || data.referringDoctor || 'Self';
 
     const bookingRecord = {
       bookingId: data.bookingId,
@@ -1502,11 +1556,10 @@ const TechnicianApp = {
       doctor: docName,
       bookingSource: 'LAB_DESK',
       source: 'LAB_DESK',
-      channel: 'WALK_IN',
+      channel: 'LAB_VISIT',
       isLabDesk: true,
-      isWalkIn: true,
       collectionType: 'lab',
-      address: `Direct Lab Walk-In (${branchName})`,
+      address: `Lab Visit (${branchName})`,
       items: Array.isArray(data.itemsSnapshot) && data.itemsSnapshot.length > 0 ? data.itemsSnapshot : [...this.inPageCart],
       totalAmount: data.totalMrp,
       subtotal: data.subtotal || (data.finalAmount + (data.membershipDiscount || 0) + (data.couponDiscount || 0)),
@@ -1523,8 +1576,6 @@ const TechnicianApp = {
       paymentStatus: data.paymentStatus,
       razorpayPaymentId: data.razorpayPaymentId || '',
       bookingStatus: 'SAMPLE_COLLECTED',
-      reportStatus: 'PENDING_ENTRY',
-      reportData: {},
       billedByTechId: data.billedByTechId || this.currentTech?.staffId || 'SCDTECH001',
       billedByTechName: techName,
       technicianName: techName,
@@ -1534,7 +1585,7 @@ const TechnicianApp = {
       branchAddress: branchAddress,
       branchPhone: branchPhone,
       branchGstin: branchGstin,
-      techStatus: `Billed by ${techName} (${branchName})`,
+      techStatus: `Billed at Lab Desk by ${techName} (${branchName})`,
       collectionDate: new Date().toISOString().split('T')[0],
       createdAt: new Date().toISOString()
     };
@@ -1558,10 +1609,9 @@ const TechnicianApp = {
     this.clearInPageCart();
     this.loadPreviousBills();
 
-    // Auto-archive Receipt PDF into Google Drive Receipt Folder
     this.uploadReceiptPdfToDrive(bookingRecord);
 
-    Utils.showToast('Bill generated! Invoice ready to share on WhatsApp.', 'success');
+    Utils.showToast('Lab bill generated! Invoice ready to share on WhatsApp.', 'success');
   },
 
   async uploadReceiptPdfToDrive(b) {
@@ -1588,7 +1638,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     12. COMPACT 1-PAGE A4 VECTOR PDF & PRINT (AUTO PAGE-2 ONLY FOR 12+ ITEMS)
+     13. COMPACT 1-PAGE A4 VECTOR PDF & PRINT
      ========================================================= */
   getInvoiceFileName(b) {
     const rawName = String(b?.patientName || 'Customer')
@@ -1597,6 +1647,13 @@ const TechnicianApp = {
       .replace(/\s+/g, '_');
     const invoiceNo = String(b?.bookingId || 'INVOICE').trim();
     return `${rawName}_${invoiceNo}.pdf`;
+  },
+
+  formatDobDisplay(rawDob) {
+    const norm = this.normalizeDobForDateInput(rawDob);
+    if (!norm) return '';
+    const [yyyy, mm, dd] = norm.split('-');
+    return `${dd}-${mm}-${yyyy}`;
   },
 
   renderReceiptModal(b) {
@@ -1617,9 +1674,6 @@ const TechnicianApp = {
     const branchBadge = document.getElementById('rec-branch-badge');
     if (branchBadge) branchBadge.textContent = branchName;
 
-    const hlPhoneEl = document.getElementById('rec-footer-hl-phone');
-    if (hlPhoneEl) hlPhoneEl.textContent = branchPhone;
-
     const addrEl = document.getElementById('rec-footer-address');
     if (addrEl) addrEl.textContent = branchAddress;
 
@@ -1628,10 +1682,15 @@ const TechnicianApp = {
       contactEl.innerHTML = `Phone: <strong>${Utils.escapeHtml(branchPhone)}</strong> &nbsp;|&nbsp; Web: <strong>selfcarediagnostics.in</strong> &nbsp;|&nbsp; <strong>GSTIN: ${Utils.escapeHtml(branchGstin)}</strong>`;
     }
 
+    const dobText = this.formatDobDisplay(b.dob);
+    const ageSexStr = dobText
+      ? `${dobText} (${b.patientAge || '25'} Yrs) / ${b.patientGender || 'Male'}`
+      : `${b.patientAge || '25'} Years / ${b.patientGender || 'Male'}`;
+
     document.getElementById('rec-patient-name').textContent = (b.patientName || 'PATIENT').toUpperCase();
-    document.getElementById('rec-patient-age-gender').textContent = `${b.patientAge || '25'} Years / ${b.patientGender || 'Male'}`;
+    document.getElementById('rec-patient-age-gender').textContent = ageSexStr;
     document.getElementById('rec-patient-mobile').textContent = `+91 ${b.patientPhone}`;
-    document.getElementById('rec-referring-doctor').textContent = b.referringDoctor || b.doctorName || 'Self / Walk-In';
+    document.getElementById('rec-referring-doctor').textContent = b.referringDoctor || b.doctorName || 'Self';
 
     const sampleId = `SC${billDate.toISOString().slice(2, 10).replace(/-/g, '')}${String(b.bookingId).slice(-3)}`;
     document.getElementById('rec-sample-id').textContent = sampleId;
@@ -1809,25 +1868,30 @@ const TechnicianApp = {
     doc.setTextColor(17, 24, 39);
     doc.text('Patient Details', margin + 3.5, y + 4.6);
 
+    const dobText = this.formatDobDisplay(b.dob);
+    const ageSexStr = dobText
+      ? `${dobText} (${b.patientAge || '25'} Yrs) / ${b.patientGender || 'Male'}`
+      : `${b.patientAge || '25'} Years / ${b.patientGender || 'Male'}`;
+
     const pRows = [
       ['Name', (b.patientName || 'PATIENT').toUpperCase()],
-      ['Age / Gender', `${b.patientAge || '25'} Years / ${b.patientGender || 'Male'}`],
+      ['DOB/Age/Sex', ageSexStr],
       ['Mobile No.', `+91 ${b.patientPhone}`],
-      ['Ref. Doctor', b.referringDoctor || b.doctorName || 'Self / Walk-In']
+      ['Ref. Doctor', b.referringDoctor || b.doctorName || 'Self']
     ];
 
     let py = y + 11.2;
     pRows.forEach(([lbl, val]) => {
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.2);
+      doc.setFontSize(8);
       doc.setTextColor(75, 85, 99);
       doc.text(lbl, margin + 3.5, py);
-      doc.text(':', margin + 24, py);
+      doc.text(':', margin + 24.5, py);
 
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(17, 24, 39);
-      const wrappedVal = doc.splitTextToSize(String(val), boxW - 29);
-      doc.text(wrappedVal[0], margin + 26.5, py);
+      const wrappedVal = doc.splitTextToSize(String(val), boxW - 29.5);
+      doc.text(wrappedVal[0], margin + 27, py);
       py += 6;
     });
 
@@ -1846,7 +1910,7 @@ const TechnicianApp = {
     const vRows = [
       ['Invoice No.', String(b.bookingId)],
       ['Date & Time', formattedDateTime],
-      ['Visit Type', 'Lab Counter'],
+      ['Visit Type', 'Lab Visit'],
       ['Sample ID', sampleId],
       ['Report TAT', 'Within 6-12 Hours']
     ];
@@ -1894,7 +1958,7 @@ const TechnicianApp = {
     y += 7.5;
 
     const items = b.items || [];
-    const footerReserveHeight = 82;
+    const footerReserveHeight = 76;
 
     items.forEach((item, idx) => {
       const name = String(item.name || item.TestName || item.PackageName || 'Diagnostic Item');
@@ -1942,7 +2006,7 @@ const TechnicianApp = {
 
     // 5. Compact Bottom Summary & Totals
     y += 4.5;
-    if (y + 72 > pageH - 10) {
+    if (y + 66 > pageH - 10) {
       doc.addPage();
       y = 16;
     }
@@ -1998,7 +2062,7 @@ const TechnicianApp = {
       drawTotRow(refLabel, `- ${formatRs(refDisc)}`, true);
     }
 
-    drawTotRow('Sample Collection', 'FREE', true);
+    drawTotRow('Lab Service Charge', 'FREE', true);
 
     ty += 0.8;
     doc.setFillColor(255, 255, 255);
@@ -2038,18 +2102,7 @@ const TechnicianApp = {
     doc.text(b.paymentStatus || 'PAID', pageW - margin - 12.5, y + 5, { align: 'center' });
 
     // 7. Compact Footer pinned neatly inside Page 1
-    const footerStartY = Math.max(y + 11, pageH - 42);
-
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(17, 24, 39);
-    doc.setLineWidth(0.45);
-    doc.roundedRect(margin, footerStartY, contentW, 8, 1.5, 1.5, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.8);
-    doc.setTextColor(17, 24, 39);
-    doc.text(`FREE HOME COLLECTION AVAILABLE  |  Book via Call / WhatsApp: ${branchPhone}`, pageW / 2, footerStartY + 5.3, { align: 'center' });
-
-    const addrY = footerStartY + 9.8;
+    const addrY = Math.max(y + 11, pageH - 32);
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(209, 213, 219);
     doc.setLineWidth(0.32);
@@ -2126,16 +2179,15 @@ const TechnicianApp = {
       `----------------------------------------\n` +
       `*Booking / Invoice ID:* ${b.bookingId}\n` +
       `*Patient Name:* ${b.patientName}\n` +
-      `*Age / Gender:* ${b.patientAge || '-'} Yrs / ${b.patientGender || '-'}\n` +
+      `*DOB / Age / Sex:* ${this.formatDobDisplay(b.dob) || '-'} (${b.patientAge || '-'} Yrs) / ${b.patientGender || '-'}\n` +
       `*Mobile:* +91 ${b.patientPhone}\n` +
-      `*Ref. Doctor:* ${b.referringDoctor || 'Self / Walk-In'}\n` +
+      `*Ref. Doctor:* ${b.referringDoctor || 'Self'}\n` +
       `----------------------------------------\n` +
       `*Booked Tests:*\n${itemsList}\n` +
       `----------------------------------------\n` +
       `*Total Amount:* Rs. ${b.finalAmount} (${b.paymentMode} • ${b.paymentStatus || 'PAID'})\n\n` +
       `*Download Invoice & Track Live Reports:*\n` +
       `${trackUrl}\n\n` +
-      `*FREE HOME COLLECTION AVAILABLE*\n` +
       `_${branchAddress}_\n` +
       `_${branchPhone}_\n\n` +
       `_Thank you for choosing Selfcare Diagnostics!_`
@@ -2181,7 +2233,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     13. DATE-TO-DATE FILTER & BILLS HISTORY
+     14. DATE-TO-DATE FILTER & BILLS HISTORY (INVOICE ONLY)
      ========================================================= */
   initHistoryDateFilter() {
     const today = new Date().toISOString().split('T')[0];
@@ -2242,7 +2294,7 @@ const TechnicianApp = {
     });
 
     if (filtered.length === 0) {
-      container.innerHTML = `<div style="text-align:center; padding:18px; color:#6B7280; font-size:12px;">No bills found between ${from} and ${to}.</div>`;
+      container.innerHTML = `<div style="text-align:center; padding:18px; color:#6B7280; font-size:12px;">No lab bills found between ${from} and ${to}.</div>`;
       return;
     }
 
@@ -2258,14 +2310,11 @@ const TechnicianApp = {
           <span style="float:right; font-size:10px; color:#6B7280;">${new Date(b.createdAt || b.date).toLocaleDateString('en-GB')}</span>
         </div>
         <div class="past-bill-actions-grid">
-          <button type="button" class="btn-view-receipt-mini" onclick="TechnicianApp.openPastBillReceipt('${b.bookingId}')">
-            Invoice
+          <button type="button" class="btn-view-receipt-mini btn-mini-dark" onclick="TechnicianApp.openPastBillReceipt('${b.bookingId}')">
+            View Invoice
           </button>
-          <button type="button" class="btn-view-receipt-mini btn-mini-dark" onclick="TechnicianApp.openUpdateReportModal('${b.bookingId}')">
-            Update Report
-          </button>
-          <button type="button" class="btn-view-receipt-mini" onclick="TechnicianApp.openPatientReportModal('${b.bookingId}')">
-            View Report
+          <button type="button" class="btn-view-receipt-mini" onclick="TechnicianApp.sharePastBillWhatsApp('${b.bookingId}')">
+            Share PDF
           </button>
         </div>
       </div>
@@ -2281,433 +2330,13 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     14. DYNAMIC UPDATE REPORTS ENGINE
-     ========================================================= */
-  detectBilledParameters(booking) {
-    const items = booking.items || [];
-    const fullText = items.map(i => `${i.name || ''} ${i.code || ''} ${i.TestName || ''}`).join(' ').toLowerCase();
-
-    return {
-      fbs: /fbs|fasting\s*blood\s*sugar|glucose\s*fasting|fasting\s*sugar|sugar\s*fasting/i.test(fullText),
-      ppbs: /ppbs|post\s*prandial|postprandial|glucose\s*pp|sugar\s*pp/i.test(fullText),
-      rbs: /rbs|random\s*blood\s*sugar|glucose\s*random|random\s*sugar/i.test(fullText),
-      bp: /blood\s*pressure|\bbp\b|systolic|diastolic|vitals|hypertension/i.test(fullText),
-      vitals: /height|weight|bmi|body\s*mass|vitals|wellness/i.test(fullText)
-    };
-  },
-
-  openUpdateReportModal(bookingId) {
+  async sharePastBillWhatsApp(bookingId) {
     const all = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
     const b = all.find(item => item.bookingId === bookingId);
-    if (!b) {
-      Utils.showToast('Booking details not found', 'error');
-      return;
+    if (b) {
+      this.lastGeneratedBooking = b;
+      await this.shareInvoicePDFOnWhatsApp();
     }
-
-    this.activeEditingBookingId = bookingId;
-    const subTitle = document.getElementById('rep-modal-patient-subtitle');
-    if (subTitle) {
-      subTitle.textContent = `Patient: ${b.patientName} • Bill ID: ${b.bookingId}`;
-    }
-
-    const detected = this.detectBilledParameters(b);
-
-    const hasAnyMatch = detected.fbs || detected.ppbs || detected.rbs || detected.bp || detected.vitals;
-    if (!hasAnyMatch) {
-      detected.fbs = true;
-      detected.ppbs = true;
-      detected.rbs = true;
-      detected.bp = true;
-      detected.vitals = true;
-    }
-
-    document.getElementById('field-group-fbs').style.display = detected.fbs ? 'block' : 'none';
-    document.getElementById('field-group-ppbs').style.display = detected.ppbs ? 'block' : 'none';
-    document.getElementById('field-group-rbs').style.display = detected.rbs ? 'block' : 'none';
-    document.getElementById('field-group-bp').style.display = detected.bp ? 'block' : 'none';
-    document.getElementById('field-group-vitals').style.display = detected.vitals ? 'block' : 'none';
-
-    const detectedNames = [];
-    if (detected.fbs) detectedNames.push('FBS');
-    if (detected.ppbs) detectedNames.push('PPBS');
-    if (detected.rbs) detectedNames.push('RBS');
-    if (detected.bp) detectedNames.push('Blood Pressure');
-    if (detected.vitals) detectedNames.push('Height/Weight (BMI)');
-    document.getElementById('rep-detected-list').textContent = detectedNames.join(', ');
-
-    const existing = b.reportData || {};
-    document.getElementById('rep-input-fbs').value = existing.fbs || '';
-    document.getElementById('rep-input-ppbs').value = existing.ppbs || '';
-    document.getElementById('rep-input-rbs').value = existing.rbs || '';
-    document.getElementById('rep-input-bp-sys').value = existing.bpSys || '';
-    document.getElementById('rep-input-bp-dia').value = existing.bpDia || '';
-    document.getElementById('rep-input-height').value = existing.height || '';
-    document.getElementById('rep-input-weight').value = existing.weight || '';
-
-    this.calculateBmiRealtime();
-    this.openModal('update-report-modal');
-  },
-
-  calculateBmiRealtime() {
-    const h = parseFloat(document.getElementById('rep-input-height')?.value || 0);
-    const w = parseFloat(document.getElementById('rep-input-weight')?.value || 0);
-    const dispBmi = document.getElementById('disp-calc-bmi');
-    const dispStatus = document.getElementById('disp-calc-bmi-status');
-
-    if (h > 0 && w > 0) {
-      const heightInMeters = h / 100;
-      const bmi = (w / (heightInMeters * heightInMeters)).toFixed(1);
-      if (dispBmi) dispBmi.textContent = `${bmi} kg/m²`;
-
-      if (dispStatus) {
-        if (bmi < 18.5) {
-          dispStatus.textContent = 'Underweight';
-          dispStatus.className = 'bmi-badge-warning';
-        } else if (bmi <= 24.9) {
-          dispStatus.textContent = 'Normal';
-          dispStatus.className = 'bmi-badge-normal';
-        } else if (bmi <= 29.9) {
-          dispStatus.textContent = 'Overweight';
-          dispStatus.className = 'bmi-badge-warning';
-        } else {
-          dispStatus.textContent = 'Obese';
-          dispStatus.className = 'bmi-badge-warning';
-        }
-      }
-      return bmi;
-    } else {
-      if (dispBmi) dispBmi.textContent = '--';
-      if (dispStatus) {
-        dispStatus.textContent = 'Enter H & W';
-        dispStatus.className = 'bmi-badge-normal';
-      }
-      return '';
-    }
-  },
-
-  async saveReportData() {
-    const bookingId = this.activeEditingBookingId;
-    if (!bookingId) return;
-
-    const all = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const idx = all.findIndex(item => item.bookingId === bookingId);
-    if (idx === -1) return;
-
-    const b = all[idx];
-    const bmiVal = this.calculateBmiRealtime();
-
-    const reportPayload = {
-      fbs: document.getElementById('rep-input-fbs')?.value.trim() || null,
-      ppbs: document.getElementById('rep-input-ppbs')?.value.trim() || null,
-      rbs: document.getElementById('rep-input-rbs')?.value.trim() || null,
-      bpSys: document.getElementById('rep-input-bp-sys')?.value.trim() || null,
-      bpDia: document.getElementById('rep-input-bp-dia')?.value.trim() || null,
-      height: document.getElementById('rep-input-height')?.value.trim() || null,
-      weight: document.getElementById('rep-input-weight')?.value.trim() || null,
-      bmi: bmiVal || null,
-      verifiedAt: new Date().toISOString(),
-      verifiedBy: this.currentTech?.name || 'Mohamed Adamkani',
-      branchId: this.currentTech?.branchId || 'VETTUVANKENI_BRANCH',
-      branchName: this.currentTech?.branchName || 'Vettuvankeni Branch'
-    };
-
-    b.reportData = reportPayload;
-    b.reportStatus = 'VERIFIED';
-    all[idx] = b;
-    localStorage.setItem('selfcare_bookings_db', JSON.stringify(all));
-
-    if (navigator.onLine && typeof Api !== 'undefined') {
-      try {
-        const updatePayload = {
-          bookingId: b.bookingId,
-          patientPhone: b.patientPhone,
-          reportData: JSON.stringify(reportPayload),
-          reportStatus: 'VERIFIED',
-          verifiedBy: reportPayload.verifiedBy,
-          branchId: reportPayload.branchId,
-          branchName: reportPayload.branchName
-        };
-        if (typeof Api.updateReport === 'function') {
-          await Api.updateReport(updatePayload);
-        } else {
-          await Api.request('updateReport', updatePayload);
-        }
-      } catch (e) {
-        console.warn('Backend sync deferred:', e);
-      }
-    }
-
-    this.activeViewingReport = b;
-    this.closeModal('update-report-modal');
-    this.loadPreviousBills();
-
-    Utils.showToast('Diagnostic Report successfully saved & verified!', 'success');
-    this.openModal('report-post-save-modal');
-  },
-
-  previewSavedReport() {
-    this.closeModal('report-post-save-modal');
-    if (this.activeViewingReport) {
-      this.openPatientReportModal(this.activeViewingReport.bookingId);
-    }
-  },
-
-  shareReportViaPostSaveWhatsapp() {
-    this.closeModal('report-post-save-modal');
-    this.shareCurrentReportWhatsApp();
-  },
-
-  async shareCurrentReportWhatsApp() {
-    if (!this.activeViewingReport) return;
-    const b = this.activeViewingReport;
-    const phone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
-    const r = b.reportData || {};
-
-    let summary = '';
-    if (r.fbs) summary += `• Fasting Blood Sugar: ${r.fbs} mg/dL\n`;
-    if (r.ppbs) summary += `• Post Prandial Blood Sugar: ${r.ppbs} mg/dL\n`;
-    if (r.rbs) summary += `• Random Blood Sugar: ${r.rbs} mg/dL\n`;
-    if (r.bpSys && r.bpDia) summary += `• Blood Pressure: ${r.bpSys}/${r.bpDia} mmHg\n`;
-    if (r.height && r.weight) summary += `• Height: ${r.height} cm | Weight: ${r.weight} kg\n`;
-    if (r.bmi) summary += `• BMI: ${r.bmi} kg/m²\n`;
-
-    const directTrackUrl = `https://selfcarediagnostics.in/bookings.html?bookingId=${b.bookingId}`;
-
-    const caption =
-      `*SELFCARE DIAGNOSTICS - CLINICAL LAB REPORT*\n` +
-      `----------------------------------------\n` +
-      `Dear *${b.patientName}*,\n` +
-      `Your verified diagnostic test report for Bill *#${b.bookingId}* is ready.\n\n` +
-      `*TEST RESULTS SUMMARY:*\n` +
-      `${summary}\n` +
-      `*Download Full Official Report & Invoice:*\n` +
-      `${directTrackUrl}\n\n` +
-      `_FREE HOME COLLECTION AVAILABLE • +91 7010174890_\n` +
-      `_Thank you for choosing Selfcare Diagnostics!_`;
-
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(caption);
-      }
-    } catch (e) {}
-
-    const rawName = String(b.patientName || 'Customer').trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_');
-    const reportFileName = `${rawName}_${b.bookingId}_Report.pdf`;
-
-    try {
-      const element = document.getElementById('printable-report-sheet');
-      if (element && typeof html2pdf !== 'undefined') {
-        const opt = {
-          margin: 0,
-          filename: reportFileName,
-          image: { type: 'jpeg', quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-        };
-        const pdfBlob = await html2pdf().set(opt).from(element).outputPdf('blob');
-        const pdfFile = new File([pdfBlob], reportFileName, { type: 'application/pdf' });
-
-        if (navigator.share) {
-          if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
-            await navigator.share({
-              files: [pdfFile],
-              title: reportFileName,
-              text: caption
-            });
-            return;
-          }
-        }
-      }
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-    }
-
-    window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(caption)}`, '_blank');
-  },
-
-  /* =========================================================
-     15. OFFICIAL A4 REPORT RENDERING & CORNER QR CODE
-     ========================================================= */
-  populateReportSheetDom(b) {
-    const r = b.reportData || {};
-    const billDate = new Date(b.createdAt || Date.now());
-
-    const branchAddress = b.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
-    const branchPhone = b.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
-
-    const repAddrEl = document.getElementById('rep-header-addr');
-    if (repAddrEl) repAddrEl.textContent = branchAddress;
-    const repPhoneEl = document.getElementById('rep-header-phone');
-    if (repPhoneEl) repPhoneEl.textContent = branchPhone;
-
-    document.getElementById('rep-sheet-bill-id').textContent = b.bookingId;
-    document.getElementById('rep-sheet-datetime').textContent = billDate.toLocaleDateString('en-GB', {
-      day: 'numeric', month: 'short', year: 'numeric'
-    });
-    document.getElementById('rep-patient-name').textContent = (b.patientName || 'PATIENT').toUpperCase();
-    document.getElementById('rep-patient-age-gender').textContent = `${b.patientAge || '27'} Years / ${b.patientGender || 'Male'}`;
-    document.getElementById('rep-patient-mobile').textContent = `+91 ${b.patientPhone}`;
-    document.getElementById('rep-referring-doctor').textContent = b.referringDoctor || 'Self / Walk-In';
-    document.getElementById('rep-collection-date').textContent = billDate.toLocaleDateString('en-GB');
-
-    const sampleId = `SC${billDate.toISOString().slice(2, 10).replace(/-/g, '')}${String(b.bookingId).slice(-3)}`;
-    document.getElementById('rep-sample-id').textContent = sampleId;
-
-    const qrDownloadUrl = `https://selfcarediagnostics.in/bookings.html?bookingId=${b.bookingId}`;
-    const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(qrDownloadUrl)}`;
-    const qrImg = document.getElementById('rep-corner-qr-img');
-    if (qrImg) qrImg.src = qrApiUrl;
-
-    const tbody = document.getElementById('rep-findings-tbody');
-    let rowsHtml = '';
-    let rowIdx = 1;
-
-    if (r.fbs) {
-      const v = parseFloat(r.fbs);
-      const isHigh = v >= 126;
-      const isPre = v >= 100 && v < 126;
-      const statusText = isHigh ? 'HIGH' : (isPre ? 'PRE-DIABETIC' : 'NORMAL');
-
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center;">${rowIdx++}</td>
-          <td><strong>Fasting Blood Sugar (FBS)</strong><br><span style="font-size:9px; color:#6B7280;">Method: Hexokinase / Glucose Oxidase</span></td>
-          <td style="text-align:center; font-size:13px; font-weight:800;">${r.fbs}</td>
-          <td style="text-align:center; color:#4B5563;">mg/dL</td>
-          <td style="text-align:center; color:#4B5563;">70.0 – 99.0</td>
-          <td style="text-align:center; font-weight:700;">${statusText}</td>
-        </tr>
-      `;
-    }
-
-    if (r.ppbs) {
-      const v = parseFloat(r.ppbs);
-      const isHigh = v >= 200;
-      const isPre = v >= 140 && v < 200;
-      const statusText = isHigh ? 'HIGH' : (isPre ? 'ELEVATED' : 'NORMAL');
-
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center;">${rowIdx++}</td>
-          <td><strong>Post Prandial Blood Sugar (PPBS)</strong><br><span style="font-size:9px; color:#6B7280;">2 hrs Post Meal Glucose</span></td>
-          <td style="text-align:center; font-size:13px; font-weight:800;">${r.ppbs}</td>
-          <td style="text-align:center; color:#4B5563;">mg/dL</td>
-          <td style="text-align:center; color:#4B5563;">&lt; 140.0</td>
-          <td style="text-align:center; font-weight:700;">${statusText}</td>
-        </tr>
-      `;
-    }
-
-    if (r.rbs) {
-      const v = parseFloat(r.rbs);
-      const isHigh = v > 140;
-      const statusText = isHigh ? 'HIGH' : 'NORMAL';
-
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center;">${rowIdx++}</td>
-          <td><strong>Random Blood Sugar (RBS)</strong><br><span style="font-size:9px; color:#6B7280;">Plasma Glucose Examination</span></td>
-          <td style="text-align:center; font-size:13px; font-weight:800;">${r.rbs}</td>
-          <td style="text-align:center; color:#4B5563;">mg/dL</td>
-          <td style="text-align:center; color:#4B5563;">70.0 – 140.0</td>
-          <td style="text-align:center; font-weight:700;">${statusText}</td>
-        </tr>
-      `;
-    }
-
-    if (r.bpSys && r.bpDia) {
-      const s = parseInt(r.bpSys);
-      const d = parseInt(r.bpDia);
-      const isHigh = s >= 140 || d >= 90;
-      const isPre = (s >= 120 && s < 140) || (d >= 80 && d < 90);
-      const statusText = isHigh ? 'STAGE 1 HTN' : (isPre ? 'ELEVATED' : 'NORMAL');
-
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center;">${rowIdx++}</td>
-          <td><strong>Blood Pressure (BP)</strong><br><span style="font-size:9px; color:#6B7280;">Systolic / Diastolic Pressure</span></td>
-          <td style="text-align:center; font-size:13px; font-weight:800;">${s} / ${d}</td>
-          <td style="text-align:center; color:#4B5563;">mmHg</td>
-          <td style="text-align:center; color:#4B5563;">120 / 80</td>
-          <td style="text-align:center; font-weight:700;">${statusText}</td>
-        </tr>
-      `;
-    }
-
-    if (r.height || r.weight) {
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center;">${rowIdx++}</td>
-          <td><strong>Height & Body Weight</strong></td>
-          <td style="text-align:center; font-size:12px; font-weight:800;">${r.height || '-'} cm / ${r.weight || '-'} kg</td>
-          <td style="text-align:center; color:#4B5563;">cm / kg</td>
-          <td style="text-align:center; color:#4B5563;">Physical</td>
-          <td style="text-align:center; font-weight:700;">RECORDED</td>
-        </tr>
-      `;
-    }
-
-    if (r.bmi) {
-      const bmi = parseFloat(r.bmi);
-      const isOver = bmi >= 25.0;
-      const isUnder = bmi < 18.5;
-      const statusText = isOver ? (bmi >= 30 ? 'OBESE' : 'OVERWEIGHT') : (isUnder ? 'UNDERWEIGHT' : 'NORMAL');
-
-      rowsHtml += `
-        <tr>
-          <td style="text-align:center;">${rowIdx++}</td>
-          <td><strong>Body Mass Index (BMI)</strong><br><span style="font-size:9px; color:#6B7280;">Auto-calculated Quetelet Index</span></td>
-          <td style="text-align:center; font-size:13px; font-weight:800;">${bmi}</td>
-          <td style="text-align:center; color:#4B5563;">kg/m²</td>
-          <td style="text-align:center; color:#4B5563;">18.5 – 24.9</td>
-          <td style="text-align:center; font-weight:700;">${statusText}</td>
-        </tr>
-      `;
-    }
-
-    if (!rowsHtml) {
-      rowsHtml = `
-        <tr>
-          <td colspan="6" style="text-align:center; padding: 20px; color:#6B7280;">
-            No diagnostic parameters entered yet. Click "Update Report" to enter values.
-          </td>
-        </tr>
-      `;
-    }
-
-    if (tbody) tbody.innerHTML = rowsHtml;
-  },
-
-  async openPatientReportModal(bookingId) {
-    const all = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const b = all.find(item => item.bookingId === bookingId);
-    if (!b) return;
-
-    this.activeViewingReport = b;
-    this.populateReportSheetDom(b);
-    this.openModal('report-view-modal');
-  },
-
-  async downloadCurrentReportPDF() {
-    if (!this.activeViewingReport) return;
-    const b = this.activeViewingReport;
-    const rawName = String(b.patientName || 'Customer').trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_');
-    const element = document.getElementById('printable-report-sheet');
-    const opt = {
-      margin: 0,
-      filename: `${rawName}_${b.bookingId}_Report.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2.2, useCORS: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-    };
-    await html2pdf().set(opt).from(element).save();
-  },
-
-  printCurrentReportPDF() {
-    requestAnimationFrame(() => {
-      window.print();
-    });
   },
 
   openModal(id) {

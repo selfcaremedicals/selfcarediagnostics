@@ -1,0 +1,271 @@
+/* file: assets/js/pdf.js */
+const PdfViewerApp = {
+  booking: null,
+
+  async init() {
+    const params = new URLSearchParams(window.location.search);
+    const bookingId = String(params.get('bookingId') || '').trim();
+    this.booking = this.loadBookingFromStorage(bookingId);
+
+    if (!this.booking && bookingId && navigator.onLine && typeof Api !== 'undefined') {
+      try {
+        const res = await Api.getBookingDetails(bookingId);
+        this.booking = res?.booking || res;
+      } catch (e) {}
+    }
+
+    if (!this.booking) {
+      Utils.showToast('Invoice record not found.', 'error');
+      return;
+    }
+
+    this.renderInvoice(this.booking);
+  },
+
+  loadBookingFromStorage(bookingId) {
+    try {
+      const last = JSON.parse(localStorage.getItem('selfcare_last_generated_receipt') || 'null');
+      if (last && (!bookingId || last.bookingId === bookingId)) return last;
+
+      const db = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+      const found = db.find(b => b.bookingId === bookingId);
+      if (found) return found;
+    } catch (e) {}
+    return null;
+  },
+
+  formatDobDisplay(rawDob) {
+    if (!rawDob) return '';
+    const s = String(rawDob).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+      const [y, m, d] = s.slice(0, 10).split('-');
+      return `${d}-${m}-${y}`;
+    }
+    return s;
+  },
+
+  renderInvoice(b) {
+    const billDate = new Date(b.createdAt || Date.now());
+    const dateTimeStr = billDate.toLocaleDateString('en-GB', {
+      day: 'numeric', month: 'short', year: 'numeric'
+    }) + ', ' + billDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+
+    const dobDisp = this.formatDobDisplay(b.dob);
+    const ageSexStr = dobDisp
+      ? `${dobDisp} (${b.patientAge || '-'} Yrs) / ${b.patientGender || 'Male'}`
+      : `${b.patientAge || '-'} Years / ${b.patientGender || 'Male'}`;
+
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    set('pdf-patient-name', (b.patientName || 'PATIENT').toUpperCase());
+    set('pdf-patient-age-sex', ageSexStr);
+    set('pdf-patient-mobile', `+91 ${b.patientPhone || ''}`);
+    set('pdf-ref-doctor', b.referringDoctor || 'Self');
+    set('pdf-patient-address', b.address || '-');
+    set('pdf-invoice-id', b.bookingId || '-');
+    set('pdf-invoice-datetime', dateTimeStr);
+    set('pdf-sample-id', `SC${billDate.toISOString().slice(2, 10).replace(/-/g, '')}${String(b.bookingId || '').slice(-3)}`);
+    set('pdf-captain-name', b.captainName || b.assignedTechName || 'Selfcare Captain');
+
+    const tbody = document.getElementById('pdf-items-tbody');
+    if (tbody) {
+      tbody.innerHTML = (b.items || []).map((item, idx) => `
+        <tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td><strong>${Utils.escapeHtml(item.name || item.TestName || 'Diagnostic Item')}</strong></td>
+          <td style="text-align:center;">${Utils.escapeHtml(item.TAT || '6-12 Hours')}</td>
+          <td style="text-align:right; font-weight:700;">${Number(item.price || 0).toLocaleString('en-IN')}</td>
+        </tr>
+      `).join('');
+    }
+
+    const totalMrp = Number(b.totalAmount || b.finalAmount || 0);
+    const subtotal = Number(b.subtotal || totalMrp);
+    const offerDisc = Math.max(0, totalMrp - subtotal);
+    const vipDisc = Number(b.membershipDiscount || 0);
+    const coupDisc = Number(b.couponDiscount || 0);
+    const doorstep = Number(b.doorstepCharge || 0);
+
+    set('pdf-mrp', `Rs. ${totalMrp}`);
+    set('pdf-offer-disc', `- Rs. ${offerDisc}`);
+
+    const vipRow = document.getElementById('pdf-vip-row');
+    if (vipDisc > 0 && vipRow) {
+      vipRow.style.display = 'flex';
+      set('pdf-vip-disc', `- Rs. ${vipDisc}`);
+    }
+
+    const coupRow = document.getElementById('pdf-coupon-row');
+    if (coupDisc > 0 && coupRow) {
+      coupRow.style.display = 'flex';
+      set('pdf-coupon-lbl', b.couponCode ? `Coupon (${b.couponCode})` : 'Coupon Discount');
+      set('pdf-coupon-disc', `- Rs. ${coupDisc}`);
+    }
+
+    set('pdf-doorstep', doorstep > 0 ? `+ Rs. ${doorstep}` : 'FREE');
+    set('pdf-grand-paid', `Rs. ${b.finalAmount || 0}`);
+    set('pdf-pay-mode', b.paymentMode || 'CASH');
+    set('pdf-pay-status', b.paymentStatus || 'PAID');
+
+    if (b.receiptDriveUrl) {
+      const strip = document.getElementById('pdf-drive-status-bar');
+      const link = document.getElementById('pdf-drive-open-link');
+      if (strip) strip.style.display = 'flex';
+      if (link) link.href = b.receiptDriveUrl;
+    }
+  },
+
+  getFileName() {
+    const rawName = String(this.booking?.patientName || 'Customer')
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, '')
+      .replace(/\s+/g, '_');
+    return `${rawName}_${this.booking?.bookingId || 'INVOICE'}.pdf`;
+  },
+
+  /**
+   * Direct html2canvas + jsPDF -> exact A4 design matching Save/Print PDF
+   */
+  async generateExactPdfBlob() {
+    const element = document.getElementById('printable-invoice-card');
+    if (!element) throw new Error('Invoice card not found');
+    if (typeof html2canvas === 'undefined') throw new Error('html2canvas missing');
+
+    const JsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+    if (!JsPDFClass) throw new Error('jsPDF missing');
+
+    element.classList.add('pdf-exporting-a4');
+
+    try {
+      const canvas = await html2canvas(element, {
+        scale: 2,
+        useCORS: true,
+        allowTaint: true,
+        backgroundColor: '#FFFFFF',
+        logging: false
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.96);
+      const pdf = new JsPDFClass({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+        compress: true
+      });
+
+      const pageW = 210;
+      const pageH = 297;
+      const margin = 8;
+      const usableW = pageW - margin * 2;
+      let imgH = (canvas.height * usableW) / canvas.width;
+
+      if (imgH > pageH - margin * 2) {
+        imgH = pageH - margin * 2;
+      }
+
+      pdf.addImage(imgData, 'JPEG', margin, margin, usableW, imgH);
+      return pdf.output('blob');
+    } finally {
+      element.classList.remove('pdf-exporting-a4');
+    }
+  },
+
+  async downloadPDF() {
+    if (!this.booking) return;
+    const btn = document.getElementById('btn-pdf-download');
+    const origText = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Generating PDF...'; }
+
+    try {
+      const fileName = this.getFileName();
+      const blob = await this.generateExactPdfBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+      Utils.showToast(`Downloaded: ${fileName}`, 'success');
+    } catch (e) {
+      console.error('PDF Download Error:', e);
+      Utils.showToast('PDF Error: ' + (e.message || 'Failed'), 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
+  },
+
+  buildWhatsAppCaption() {
+    const b = this.booking;
+    const phone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
+    const itemsList = (b.items || [])
+      .map((i, idx) => `${idx + 1}. ${i.name || i.TestName} - Rs. ${Number(i.price || 0).toLocaleString('en-IN')}`)
+      .join('\n');
+
+    return (
+      `Vanakkam *${(b.patientName || 'Customer').trim()}*!\n` +
+      `Warm greetings from *SELFCARE DIAGNOSTICS*.\n\n` +
+      `Please find your official laboratory invoice PDF attached above.\n\n` +
+      `*SELFCARE DIAGNOSTICS - LAB INVOICE*\n` +
+      `----------------------------------------\n` +
+      `*Invoice ID:* ${b.bookingId}\n` +
+      `*Patient:* ${b.patientName} (${b.patientAge || '-'} Yrs / ${b.patientGender || 'Male'})\n` +
+      `*Mobile:* +91 ${phone}\n` +
+      `----------------------------------------\n` +
+      `*Booked Tests:*\n${itemsList}\n` +
+      `----------------------------------------\n` +
+      `*Total Paid:* Rs. ${Number(b.finalAmount || 0).toLocaleString('en-IN')} (${b.paymentMode || 'CASH'} - ${b.paymentStatus || 'PAID'})\n` +
+      `*Report Delivery:* Digital verified reports will be shared on WhatsApp within 6-12 hours.\n\n` +
+      `*SELFCARE DIAGNOSTICS*\n` +
+      `Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115\n` +
+      `*Phone:* +91 7010174890\n` +
+      `*Website:* selfcarediagnostics.in\n\n` +
+      `_Wishing you good health! Thank you for choosing Selfcare Diagnostics._`
+    );
+  },
+
+  async shareOnWhatsApp() {
+    if (!this.booking) return;
+    const b = this.booking;
+    const caption = this.buildWhatsAppCaption();
+    const fileName = this.getFileName();
+
+    const btn = document.getElementById('btn-wa-share');
+    const origText = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Preparing PDF...'; }
+
+    try {
+      const pdfBlob = await this.generateExactPdfBlob();
+      const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+        await navigator.share({
+          files: [pdfFile],
+          title: fileName,
+          text: caption
+        });
+        return;
+      }
+
+      // If browser doesn't support file sharing, download PDF and show clear toast
+      const url = URL.createObjectURL(pdfBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      Utils.showToast('PDF saved! Attach it in WhatsApp.', 'info');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      console.error('WhatsApp Share Error:', e);
+      Utils.showToast('Share Error: ' + (e.message || 'Unable to create PDF'), 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
+  }
+};
+
+document.addEventListener('DOMContentLoaded', () => PdfViewerApp.init());

@@ -1,6 +1,6 @@
 /* file: assets/js/utils.js */
 /**
- * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.1.0
+ * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.0
  * Verified against live database:
  * - VIP Membership Expiry Engine & Independent Per-Person Crown (👑) Validator
  * - Allows family member VIP status even if primary user is regular
@@ -352,7 +352,7 @@ const ConflictValidator = {
     }
 
     const raw = String(fullPkg.Parameters || fullPkg.parameters || fullPkg.Description || fullPkg.WhyDone || '').toUpperCase();
-    return raw.includes('FASTING BLOOD SUGAR') || raw.includes('FASTING GLUCOSE') || raw.includes('FBS') || raw.includes('T0018') || raw.includes('BLOOD GLUCOSE');
+    return raw.includes('FASTING BLOOD SUGAR') || raw.includes('FASTING BLOOD GLUCOSE') || raw.includes('FASTING GLUCOSE') || raw.includes('FBS') || raw.includes('T0018');
   },
 
   cleanStr(str) {
@@ -739,7 +739,6 @@ const ConflictValidator = {
           const itemClean = this.cleanStr(constituent);
           const itemCode = constituent.toUpperCase().replace(/[\s\-_]/g, '');
 
-          // Skip urine constituents if newItem is GTT/OGTT/GCT
           if (isNewGtt && (itemClean.includes('urine') || itemClean.includes('urinary') || itemCode === 'T0028' || itemCode === 'SCDT0028')) {
             continue;
           }

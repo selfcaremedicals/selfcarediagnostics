@@ -1,54 +1,31 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Master Admin Operating System v9.0.0
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.0.0
  * Features:
- * - Zero-Trash Clean Architecture.
- * - Live Customer Directory showing Login ID, Password, Bookings Count & Spend.
- * - Complete Bookings Ledger with MRP, Customer Price, B2B Lab Cost & Net Profit.
- * - Unified Technician & Captain Credential Engine (Works on both technician.html & home-collection.html).
+ * 1. Today Collections (Automatic Technician Assign + Live Notifications)
+ * 2. Technician Details (Area, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" on Tech App, Wallet Withdraw Requests)
+ * 3. B2B & Profit (Customer-wise & Total across Today / Weekly / Monthly / Yearly)
+ * 4. Most Booked Tests & Health Packages
+ * 5. Complete Backend Lab Catalog, Staffs/Captains & Customer Lifetime Financial Profile
  */
 
 const AdminApp = {
-  currentAssignBookingId: null,
   editingTestId: null,
   editingPackageId: null,
-  currentFinancialPeriod: 'all',
-  currentChartPeriod: '7days',
+  currentFinancialPeriod: 'today',
   currentPackageMappingId: null,
+  unreadNotificationsCount: 0,
 
   async init() {
     this.seedDefaultDataIfEmpty();
     this.initCurrentDateLabel();
 
-    // Instant cache render
-    this.renderHomeRevenueKPIs();
-    this.renderTests();
-    this.renderPackages();
-    this.renderBookingsTable();
-    this.renderCustomersTable();
-    this.renderTechnicians();
+    // Instant cached render
+    this.refreshAllViews();
 
-    // Cloud Sync from Google Sheets
-    await Promise.all([
-      this.loadAllBookings(),
-      this.loadAllCustomers(),
-      this.loadAllTests(),
-      this.loadAllPackages(),
-      this.loadAllTechnicians()
-    ]);
-
-    this.renderHomeRevenueKPIs();
-    this.renderRevenueChart(this.currentChartPeriod);
-    this.renderFinancialLedger();
-    this.renderBookingsTable();
-    this.renderCustomersTable();
-    this.renderTechnicians();
-    this.renderTests();
-    this.renderPackages();
-    this.renderCarousel();
-    this.populateReportBookingSelect();
-    this.initPackageMappingEngine();
-    this.populateSocialItemSelect();
+    // Full Backend Sync
+    await this.syncEverythingFromBackend();
+    this.refreshAllViews();
   },
 
   initCurrentDateLabel() {
@@ -69,23 +46,20 @@ const AdminApp = {
           name: 'Mohamed Adamkani',
           phone: '7010174890',
           mobile: '7010174890',
-          zone: 'Vettuvankeni, ECR & OMR (10 km)',
+          zone: 'Vettuvankeni, ECR & OMR',
           pass: 'Admin@123',
           password: 'Admin@123',
           upiId: '',
           status: 'Active',
-          active: true
+          active: true,
+          cashSettledTotal: 0,
+          cashSettlementStatus: 'Cash Settled'
         }
       ];
       this.syncDualStaffStorage(initialTechs);
     }
   },
 
-  /**
-   * Synchronizes Technician / Captain records across both keys so
-   * Technician Lab Desk (technician.html) & Home Collection App (home-collection.html)
-   * share the exact same ID, Password, Location & Details.
-   */
   syncDualStaffStorage(staffList) {
     const normalized = (staffList || []).map(t => ({
       id: String(t.id || t.captainId || '').trim(),
@@ -98,71 +72,103 @@ const AdminApp = {
       password: String(t.pass || t.password || '').trim(),
       upiId: String(t.upiId || '').trim(),
       status: t.status || 'Active',
-      active: (t.status || 'Active') === 'Active'
+      active: (t.status || 'Active') === 'Active',
+      cashSettledTotal: Number(t.cashSettledTotal || 0),
+      cashSettlementStatus: t.cashSettlementStatus || 'Cash Settled',
+      lastSettledAt: t.lastSettledAt || ''
     }));
     localStorage.setItem('selfcare_technicians', JSON.stringify(normalized));
     localStorage.setItem('selfcare_admin_captains', JSON.stringify(normalized));
   },
 
   /* =========================================================
-     CLOUD DATA LOADERS (BOOKINGS, CUSTOMERS, STAFF, CATALOG)
+     BACKEND SYNC (BOOKINGS, CUSTOMERS, TECHS, WITHDRAWALS, CATALOG)
      ========================================================= */
-  async loadAllBookings() {
-    let allBookings = [];
+  async syncEverythingFromBackend() {
+    await Promise.all([
+      this.loadAllBookings(),
+      this.loadAllCustomers(),
+      this.loadAllTechnicians(),
+      this.loadWithdrawRequests(),
+      this.loadAllTests(),
+      this.loadAllPackages()
+    ]);
+  },
 
+  async loadAllBookings() {
+    let cloudList = [];
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       try {
         const res = await Api.request('getAllBookings', {}, false);
         const list = res?.bookings || res?.data || (Array.isArray(res) ? res : []);
-        if (Array.isArray(list) && list.length > 0) {
-          allBookings = list;
-        }
-      } catch (err) {}
+        if (Array.isArray(list)) cloudList = list;
+      } catch (e) {}
     }
 
-    try {
-      const sources = [
-        'selfcare_bookings_db',
-        'selfcare_recent_bookings',
-        'selfcare_user_bookings',
-        'selfcare_pending_sync'
-      ];
-      const mergedMap = new Map();
-      allBookings.forEach(b => {
-        const id = b.bookingId || b.id;
-        if (id) mergedMap.set(id, b);
-      });
+    const sources = [
+      'selfcare_bookings_db',
+      'selfcare_recent_bookings',
+      'selfcare_all_bookings',
+      'selfcare_user_bookings'
+    ];
+    const mergedMap = new Map();
 
-      sources.forEach(key => {
+    cloudList.forEach(b => {
+      const id = b.bookingId || b.id;
+      if (id) mergedMap.set(id, b);
+    });
+
+    sources.forEach(key => {
+      try {
         const arr = JSON.parse(localStorage.getItem(key) || '[]');
         if (Array.isArray(arr)) {
           arr.forEach(b => {
             const id = b.bookingId || b.id;
             if (id && !mergedMap.has(id)) {
-              mergedMap.set(id, {
-                ...b,
-                id: id,
-                bookingId: id,
-                patientName: b.patientName || 'Customer',
-                patientPhone: b.patientPhone || '-',
-                location: b.address || b.location || 'Chennai',
-                mode: b.collectionType === 'lab' ? 'Lab Walk-in' : 'Home Collection',
-                slot: `${b.collectionDate || 'Today'} (${b.timeSlot || 'Slot'})`,
-                totalAmount: Number(b.finalAmount || b.totalAmount || 0),
-                paymentStatus: b.paymentStatus || b.paymentMode || 'CONFIRMED',
-                techStatus: b.assignedTechName ? `Assigned to ${b.assignedTechName}` : (b.techStatus || 'Unassigned'),
-                date: b.createdAt || b.updatedAt || b.collectionDate || new Date().toISOString()
-              });
+              mergedMap.set(id, b);
             }
           });
         }
-      });
+      } catch (e) {}
+    });
 
-      allBookings = Array.from(mergedMap.values());
-      localStorage.setItem('selfcare_bookings_db', JSON.stringify(allBookings));
-    } catch (e) {}
+    // Ensure Automatic Technician Assignment reflection if unassigned
+    const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
+    const activeTechs = techs.filter(t => t.status === 'Active');
 
-    return allBookings;
+    const finalBookings = Array.from(mergedMap.values()).map((b, idx) => {
+      const id = b.bookingId || b.id;
+      let assignedName = b.assignedTechName || b.captainName || '';
+      let assignedId = b.assignedTechId || b.captainId || '';
+
+      if (!assignedName && activeTechs.length > 0) {
+        const autoTech = activeTechs[idx % activeTechs.length];
+        assignedName = `${autoTech.name} (Auto)`;
+        assignedId = autoTech.id;
+      }
+
+      return {
+        ...b,
+        id,
+        bookingId: id,
+        patientName: b.patientName || 'Customer',
+        patientPhone: String(b.patientPhone || b.mobile || '').replace(/\D/g, '').slice(-10),
+        location: b.address || b.location?.link || b.location || 'Chennai',
+        mode: b.collectionType === 'lab' ? 'Lab Walk-in' : 'Home Collection',
+        slot: b.timeSlot || b.slot || 'Scheduled',
+        totalAmount: Number(b.finalAmount || b.totalAmount || 0),
+        paymentMode: b.paymentMode || 'CASH',
+        paymentStatus: b.paymentStatus || 'CONFIRMED',
+        assignedTechId: assignedId,
+        assignedTechName: assignedName || 'Auto-Dispatched',
+        date: b.createdAt || b.collectionDate || b.date || new Date().toISOString()
+      };
+    });
+
+    // Latest first
+    finalBookings.sort((a, b) => new Date(b.date) - new Date(a.date));
+    localStorage.setItem('selfcare_bookings_db', JSON.stringify(finalBookings));
+    return finalBookings;
   },
 
   async loadAllCustomers() {
@@ -176,23 +182,19 @@ const AdminApp = {
     }
 
     const custMap = new Map();
-
-    // 1. Merge from Backend Customers / Users sheet
     cloudCustomers.forEach(u => {
       const phone = String(u.phone || u.mobile || u.userId || '').replace(/\D/g, '').slice(-10);
-      const key = phone || u.email || u.userId;
-      if (!key) return;
-      custMap.set(key, {
-        customerId: u.userId || u.customerId || `CUST${phone.slice(-4) || '01'}`,
+      if (!phone) return;
+      custMap.set(phone, {
+        customerId: u.userId || u.customerId || `SCD_${phone}`,
         name: u.name || u.fullName || 'Customer',
-        phone: phone || u.userId || '-',
+        phone,
         password: u.password || u.pass || '—',
         address: u.address || u.city || 'Chennai',
-        lastActive: u.lastLogin || u.updatedAt || u.createdAt || 'Active'
+        registeredDate: (u.createdAt || u.registeredDate || new Date().toISOString()).slice(0, 10)
       });
     });
 
-    // 2. Merge from Local User Auth & Registered Users Storage
     try {
       const localUsers = JSON.parse(localStorage.getItem('selfcare_users_db') || localStorage.getItem('selfcare_registered_users') || '[]');
       if (Array.isArray(localUsers)) {
@@ -201,47 +203,29 @@ const AdminApp = {
           if (!phone) return;
           const prev = custMap.get(phone) || {};
           custMap.set(phone, {
-            customerId: u.userId || prev.customerId || `CUST${phone.slice(-4)}`,
+            customerId: u.userId || prev.customerId || `SCD_${phone}`,
             name: u.name || prev.name || 'Customer',
             phone,
             password: u.password || u.pass || prev.password || '—',
             address: u.address || prev.address || 'Chennai',
-            lastActive: u.lastLogin || prev.lastActive || 'Active'
+            registeredDate: (u.createdAt || prev.registeredDate || new Date().toISOString()).slice(0, 10)
           });
         });
       }
-
-      const activeUserRaw = localStorage.getItem('selfcare_active_user');
-      if (activeUserRaw) {
-        const au = JSON.parse(activeUserRaw);
-        const phone = String(au.phone || au.mobile || '').replace(/\D/g, '').slice(-10);
-        if (phone) {
-          const prev = custMap.get(phone) || {};
-          custMap.set(phone, {
-            customerId: au.userId || prev.customerId || `CUST${phone.slice(-4)}`,
-            name: au.name || prev.name || 'Customer',
-            phone,
-            password: au.password || prev.password || '—',
-            address: au.address || prev.address || 'Chennai',
-            lastActive: 'Online Now'
-          });
-        }
-      }
     } catch (e) {}
 
-    // 3. Cross-reference Bookings to attach Customer booking counts & any guest bookers
     const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
     bookings.forEach(b => {
       const phone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
       if (!phone) return;
       if (!custMap.has(phone)) {
         custMap.set(phone, {
-          customerId: b.userId || `CUST${phone.slice(-4)}`,
+          customerId: b.userId || `SCD_${phone}`,
           name: b.patientName || 'Customer',
           phone,
-          password: b.userPassword || 'OTP / Guest',
-          address: b.address || b.location || 'Chennai',
-          lastActive: (b.date || '').slice(0, 10)
+          password: b.userPassword || 'OTP Login',
+          address: b.location || 'Chennai',
+          registeredDate: (b.date || new Date().toISOString()).slice(0, 10)
         });
       }
     });
@@ -249,14 +233,6 @@ const AdminApp = {
     const list = Array.from(custMap.values());
     localStorage.setItem('selfcare_admin_customers_cache', JSON.stringify(list));
     return list;
-  },
-
-  async syncCustomersFromCloud() {
-    this.showToast('Syncing customer logins & bookings...');
-    await Promise.all([this.loadAllCustomers(), this.loadAllBookings()]);
-    this.renderCustomersTable();
-    this.renderHomeRevenueKPIs();
-    this.showToast('Customer IDs & Passwords updated ✓');
   },
 
   async loadAllTechnicians() {
@@ -269,6 +245,27 @@ const AdminApp = {
         }
       } catch (e) {}
     }
+  },
+
+  async loadWithdrawRequests() {
+    let cloudReqs = [];
+    if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
+      try {
+        const res = await Api.request('getWithdrawRequests', {}, false);
+        const list = res?.requests || res?.data || (Array.isArray(res) ? res : []);
+        if (Array.isArray(list)) cloudReqs = list;
+      } catch (e) {}
+    }
+
+    const localReqs = JSON.parse(localStorage.getItem('selfcare_captain_withdraw_requests') || '[]');
+    const mergedMap = new Map();
+    [...cloudReqs, ...localReqs].forEach(r => {
+      if (r && r.id) mergedMap.set(r.id, r);
+    });
+
+    const allReqs = Array.from(mergedMap.values());
+    localStorage.setItem('selfcare_captain_withdraw_requests', JSON.stringify(allReqs));
+    return allReqs;
   },
 
   async loadAllTests() {
@@ -338,7 +335,7 @@ const AdminApp = {
   },
 
   /* =========================================================
-     FINANCIAL CALCULATOR HELPER (MRP, B2B & NET PROFIT)
+     FINANCIAL ENGINE (BILL, B2B COST & NET PROFIT)
      ========================================================= */
   computeBookingFinancials(b, adminTests, adminPackages) {
     const rev = Number(b.totalAmount || b.finalAmount || 0);
@@ -378,157 +375,351 @@ const AdminApp = {
     if (orderB2b === 0 && rev > 0) orderB2b = Math.round(rev * 0.35);
 
     const netProfit = Math.max(0, rev - orderB2b);
-    return { mrp: orderMrp, revenue: rev, b2b: orderB2b, profit: netProfit, itemCount: items.length || 1 };
+    return { mrp: orderMrp, revenue: rev, b2b: orderB2b, profit: netProfit, items };
   },
 
   /* =========================================================
-     DASHBOARD KPIs & SVG CHART
+     HOME DASHBOARD (4 FRONT OPTIONS)
      ========================================================= */
-  renderHomeRevenueKPIs() {
+  refreshAllViews() {
+    this.renderHomeFourCards();
+    this.renderTodayCollections();
+    this.renderTechnicianAnalytics();
+    this.renderFinancialLedger();
+    this.renderTopBooked('all');
+    this.renderCustomersList();
+    this.renderTechniciansList();
+    this.renderTests();
+    this.renderPackages();
+    this.renderCarousel();
+    this.populateReportBookingSelect();
+    this.initPackageMappingEngine();
+    this.populateSocialItemSelect();
+  },
+
+  renderHomeFourCards() {
     const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const customers = JSON.parse(localStorage.getItem('selfcare_admin_customers_cache') || '[]');
+    const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
     const adminTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
     const adminPackages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
+    const withdrawReqs = JSON.parse(localStorage.getItem('selfcare_captain_withdraw_requests') || '[]');
 
-    const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
-    const curYear = now.getFullYear();
-    const curMonth = now.getMonth();
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayBookings = bookings.filter(b => (b.date || '').slice(0, 10) === todayStr);
 
-    let allMrp = 0, allRev = 0, allB2b = 0;
-    let todayRev = 0, todayMrp = 0, todayOrders = 0;
-    let monthRev = 0, monthB2b = 0;
-    let pendingPayments = 0, pendingOrders = 0;
+    // 1. Today Collections & Notifications
+    this.safeSetText('card-today-count', `${todayBookings.length} Orders`);
+    this.safeSetText('card-today-notif-badge', `🔔 ${todayBookings.length} Today`);
+    this.safeSetText('topbar-notif-count', todayBookings.length);
 
-    bookings.forEach(b => {
-      const bDate = new Date(b.date || Date.now());
-      const bDateStr = isNaN(bDate.getTime()) ? todayStr : bDate.toISOString().slice(0, 10);
-      const fin = this.computeBookingFinancials(b, adminTests, adminPackages);
-
-      allMrp += fin.mrp;
-      allRev += fin.revenue;
-      allB2b += fin.b2b;
-
-      if (bDateStr === todayStr) {
-        todayRev += fin.revenue;
-        todayMrp += fin.mrp;
-        todayOrders++;
-      }
-
-      if (!isNaN(bDate.getTime()) && bDate.getFullYear() === curYear && bDate.getMonth() === curMonth) {
-        monthRev += fin.revenue;
-        monthB2b += fin.b2b;
-      }
-
-      if (String(b.paymentStatus || '').toUpperCase().includes('PENDING')) {
-        pendingPayments += fin.revenue;
-        pendingOrders++;
-      }
+    // 2. Technician Cash in Hand & Settled
+    let totalCashHand = 0;
+    let totalSettled = 0;
+    techs.forEach(t => {
+      const stats = this.computeTechStats(t, bookings);
+      totalCashHand += stats.cashInHand;
+      totalSettled += stats.settledAmount;
     });
 
-    const allProfit = Math.max(0, allRev - allB2b);
-    const monthProfit = Math.max(0, monthRev - monthB2b);
-    const margin = allRev > 0 ? ((allProfit / allRev) * 100).toFixed(1) : 0;
-
-    this.safeSetText('kpi-total-bookings-count', bookings.length.toLocaleString('en-IN'));
-    this.safeSetText('kpi-today-orders-count', `${todayOrders} Bookings Today`);
-    this.safeSetText('kpi-total-customers-count', customers.length.toLocaleString('en-IN'));
-    this.safeSetText('kpi-all-mrp', `₹${allMrp.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-today-mrp-sub', `Today MRP: ₹${todayMrp.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-all-revenue', `₹${allRev.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-today-revenue', `Today: ₹${todayRev.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-all-b2b', `₹${allB2b.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-month-b2b', `This Month: ₹${monthB2b.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-all-profit', `₹${allProfit.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-profit-margin', `Net Margin: ${margin}%`);
-    this.safeSetText('kpi-month-revenue', `₹${monthRev.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-month-profit', `Month Profit: ₹${monthProfit.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-pending-payments', `₹${pendingPayments.toLocaleString('en-IN')}`);
-    this.safeSetText('kpi-pending-orders-count', `${pendingOrders} Uncollected`);
-  },
-
-  renderRevenueChart(period) {
-    this.currentChartPeriod = period;
-    ['today', '7days', '30days'].forEach(p => {
-      document.getElementById(`chart-tab-${p}`)?.classList.toggle('active', p === period);
-    });
-
-    const container = document.getElementById('revenue-svg-chart-container');
-    if (!container) return;
-
-    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const now = new Date();
-    let labels = [];
-    let dataPoints = [];
-
-    if (period === 'today') {
-      labels = ['6-9 AM', '9-12 PM', '12-3 PM', '3-7 PM'];
-      dataPoints = [0, 0, 0, 0];
-      const todayStr = now.toISOString().slice(0, 10);
-      bookings.filter(b => (b.date || '').slice(0, 10) === todayStr).forEach((b, idx) => {
-        dataPoints[idx % 4] += Number(b.totalAmount || b.finalAmount || 0);
-      });
-    } else if (period === '7days') {
-      for (let i = 6; i >= 0; i--) {
-        const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-        labels.push(d.toLocaleDateString('en-IN', { weekday: 'short' }));
-        const iso = d.toISOString().slice(0, 10);
-        const sum = bookings
-          .filter(b => (b.date || '').slice(0, 10) === iso)
-          .reduce((acc, cur) => acc + Number(cur.totalAmount || cur.finalAmount || 0), 0);
-        dataPoints.push(sum);
+    const pendingWithdraws = withdrawReqs.filter(r => r.status === 'PENDING').length;
+    const wBadge = document.getElementById('card-withdraw-notif-badge');
+    if (wBadge) {
+      if (pendingWithdraws > 0) {
+        wBadge.style.display = 'inline-block';
+        wBadge.textContent = `💸 ${pendingWithdraws} Withdraw Req`;
+      } else {
+        wBadge.style.display = 'none';
       }
-    } else {
-      labels = ['Week 1', 'Week 2', 'Week 3', 'Week 4'];
-      dataPoints = [0, 0, 0, 0];
-      bookings.forEach((b, i) => {
-        dataPoints[i % 4] += Number(b.totalAmount || b.finalAmount || 0);
-      });
     }
 
-    const maxVal = Math.max(...dataPoints, 1000);
-    const svgWidth = 800;
-    const svgHeight = 220;
-    const barWidth = 45;
-    const spacing = svgWidth / labels.length;
+    this.safeSetText('card-tech-total-count', `${techs.length} Technicians`);
+    this.safeSetText('card-tech-cash-summary', `Cash in Hand: ₹${totalCashHand.toLocaleString('en-IN')} • Settled: ₹${totalSettled.toLocaleString('en-IN')}`);
 
-    const barsSvg = labels.map((label, i) => {
-      const val = dataPoints[i];
-      const barHeight = Math.max(12, (val / maxVal) * 140);
-      const x = (i * spacing) + (spacing / 2) - (barWidth / 2);
-      const y = svgHeight - 40 - barHeight;
-      return `
-        <g>
-          <rect x="${x}" y="${y}" width="${barWidth}" height="${barHeight}" rx="8" fill="url(#revGrad)" />
-          <text x="${x + barWidth / 2}" y="${y - 8}" text-anchor="middle" fill="#045D49" font-size="11" font-weight="800">₹${val.toLocaleString('en-IN')}</text>
-          <text x="${x + barWidth / 2}" y="${svgHeight - 15}" text-anchor="middle" fill="#64748B" font-size="11" font-weight="700">${label}</text>
-        </g>
-      `;
-    }).join('');
+    // 3. Today Bill, B2B & Profit
+    let todayBill = 0, todayB2b = 0, todayProfit = 0;
+    todayBookings.forEach(b => {
+      const fin = this.computeBookingFinancials(b, adminTests, adminPackages);
+      todayBill += fin.revenue;
+      todayB2b += fin.b2b;
+      todayProfit += fin.profit;
+    });
+    this.safeSetText('card-today-profit', `₹${todayProfit.toLocaleString('en-IN')} Profit`);
+    this.safeSetText('card-today-bill-b2b', `Today Bill: ₹${todayBill.toLocaleString('en-IN')} • B2B: ₹${todayB2b.toLocaleString('en-IN')}`);
 
-    container.innerHTML = `
-      <svg viewBox="0 0 ${svgWidth} ${svgHeight}" width="100%" height="100%">
-        <defs>
-          <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#35C39A" />
-            <stop offset="100%" stop-color="#078866" />
-          </linearGradient>
-        </defs>
-        <line x1="20" y1="${svgHeight - 35}" x2="${svgWidth - 20}" y2="${svgHeight - 35}" stroke="#E2E8F0" stroke-width="1.5" />
-        ${barsSvg}
-      </svg>
-    `;
+    // 4. Top Booked Test/Package
+    const rankings = this.computeItemRankings(bookings);
+    if (rankings.length > 0) {
+      this.safeSetText('card-top-item-name', rankings[0].name);
+      this.safeSetText('card-top-item-count', `Booked ${rankings[0].count} times • ₹${rankings[0].revenue.toLocaleString('en-IN')}`);
+    } else {
+      this.safeSetText('card-top-item-name', 'No Bookings Yet');
+      this.safeSetText('card-top-item-count', 'Tests & packages ranking');
+    }
   },
 
   /* =========================================================
-     FINANCIAL LEDGER (MRP vs CUSTOMER PRICE vs B2B vs PROFIT)
+     OPTION 1: TODAY COLLECTIONS (AUTO-ASSIGNED + NOTIFICATIONS)
+     ========================================================= */
+  renderTodayCollections(filterMode = 'today') {
+    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    // Notifications Feed
+    const notifBox = document.getElementById('today-notifications-list');
+    if (notifBox) {
+      const recent = bookings.slice(0, 8);
+      if (recent.length === 0) {
+        notifBox.innerHTML = `<div class="notif-row">No new collection notifications today.</div>`;
+      } else {
+        notifBox.innerHTML = recent.map(b => `
+          <div class="notif-row">
+            <strong>🆕 ${b.bookingId}</strong> • ${b.patientName} (₹${b.totalAmount})<br>
+            <span style="color:#045D49; font-weight:700;">🤖 Auto-Assigned: ${b.assignedTechName} • Slot: ${b.slot}</span>
+          </div>
+        `).join('');
+      }
+    }
+
+    let list = bookings;
+    if (filterMode === 'today') {
+      list = bookings.filter(b => (b.date || '').slice(0, 10) === todayStr);
+    } else if (filterMode === 'completed') {
+      list = bookings.filter(b => String(b.bookingStatus || '').toUpperCase().includes('COMPLETED') || b.reportUrl);
+    }
+
+    const container = document.getElementById('today-collections-cards');
+    if (!container) return;
+
+    if (list.length === 0) {
+      container.innerHTML = `<div class="item-mobile-card" style="text-align:center; color:#64748B;">No collections in this view.</div>`;
+      return;
+    }
+
+    container.innerHTML = list.map(b => `
+      <div class="item-mobile-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong style="color:#033F33; font-size:13px;">${b.bookingId}</strong>
+          <span class="status-pill status-assigned">🤖 ${b.assignedTechName}</span>
+        </div>
+        <div style="font-size:13px; font-weight:800;">👤 ${b.patientName} (${b.patientPhone})</div>
+        <div style="font-size:11.5px; color:#536E66; margin:3px 0;">📍 ${b.location}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:8px; border-top:1px solid #F1F5F9; font-size:11.5px;">
+          <span>⏰ ${b.slot}</span>
+          <strong class="green-text">₹${Number(b.totalAmount || 0).toLocaleString('en-IN')} (${b.paymentMode})</strong>
+        </div>
+      </div>
+    `).join('');
+  },
+
+  filterTodayCollections(mode, btn) {
+    document.querySelectorAll('#tab-today-collections .filter-pill').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    this.renderTodayCollections(mode);
+  },
+
+  markNotificationsRead() {
+    this.safeSetText('topbar-notif-count', '0');
+    this.safeSetText('card-today-notif-badge', '🔔 All Read');
+    this.showToast('Notifications marked as read ✓');
+  },
+
+  /* =========================================================
+     OPTION 2: TECHNICIAN DETAILS, CASH IN HAND -> 0 ("CASH SETTLED") & WITHDRAWALS
+     ========================================================= */
+  computeTechStats(tech, bookings) {
+    const tId = String(tech.id || '').toLowerCase();
+    const tName = String(tech.name || '').toLowerCase();
+
+    const techOrders = bookings.filter(b => {
+      const aId = String(b.assignedTechId || '').toLowerCase();
+      const aName = String(b.assignedTechName || '').toLowerCase();
+      return (tId && aId === tId) || (tName && aName.includes(tName));
+    });
+
+    const acceptedCount = techOrders.filter(b => !String(b.bookingStatus || '').toUpperCase().includes('REJECT')).length;
+    const rejectedCount = techOrders.filter(b => String(b.bookingStatus || '').toUpperCase().includes('REJECT')).length;
+
+    // Total Cash Collected by this technician (Cash orders)
+    const totalCashCollected = techOrders
+      .filter(b => String(b.paymentMode || '').toUpperCase().includes('CASH'))
+      .reduce((sum, b) => sum + Number(b.totalAmount || 0), 0);
+
+    const settledAmount = Number(tech.cashSettledTotal || 0);
+    const cashInHand = Math.max(0, totalCashCollected - settledAmount);
+
+    return {
+      acceptedCount,
+      rejectedCount,
+      totalCashCollected,
+      settledAmount,
+      cashInHand
+    };
+  },
+
+  renderTechnicianAnalytics() {
+    const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
+    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+    const withdrawReqs = JSON.parse(localStorage.getItem('selfcare_captain_withdraw_requests') || '[]');
+
+    let grandCashInHand = 0;
+    let grandSettled = 0;
+
+    const perfContainer = document.getElementById('tech-performance-cards');
+    if (perfContainer) {
+      perfContainer.innerHTML = techs.map((t, idx) => {
+        const st = this.computeTechStats(t, bookings);
+        grandCashInHand += st.cashInHand;
+        grandSettled += st.settledAmount;
+
+        const isSettled = st.cashInHand === 0;
+
+        return `
+          <div class="item-mobile-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <div>
+                <strong style="font-size:14px; color:#033F33;">🧑‍⚕️ ${t.name}</strong>
+                <span style="font-size:10.5px; color:#64748B; display:block;">ID: ${t.id} • 📱 ${t.phone}</span>
+              </div>
+              <span class="status-pill ${isSettled ? 'status-assigned' : 'status-pending'}">
+                ${isSettled ? '✅ Cash Settled' : '⏳ Cash Pending'}
+              </span>
+            </div>
+
+            <div style="font-size:11.5px; color:#078866; font-weight:800; margin-bottom:8px;">
+              📍 Area: ${t.zone}
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; background:#F8FAFC; padding:10px; border-radius:10px; font-size:11.5px; margin-bottom:10px;">
+              <div>✅ Collections Done: <strong>${st.acceptedCount}</strong></div>
+              <div>❌ Rejected: <strong class="pink-text">${st.rejectedCount}</strong></div>
+              <div>💵 Cash in Hand: <strong class="${st.cashInHand > 0 ? 'pink-text' : 'green-text'}">₹${st.cashInHand.toLocaleString('en-IN')}</strong></div>
+              <div>🏦 Total Settled: <strong class="green-text">₹${st.settledAmount.toLocaleString('en-IN')}</strong></div>
+            </div>
+
+            <button class="btn-emerald-solid" style="width:100%;" onclick="AdminApp.settleTechnicianCash(${idx}, ${st.totalCashCollected})">
+              ${isSettled ? '✓ Cash Settled (₹0 in Hand)' : `Settle ₹${st.cashInHand.toLocaleString('en-IN')} to ₹0 (Mark Cash Settled)`}
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    this.safeSetText('tech-stat-total', techs.length);
+    this.safeSetText('tech-stat-cash-hand', `₹${grandCashInHand.toLocaleString('en-IN')}`);
+    this.safeSetText('tech-stat-settled', `₹${grandSettled.toLocaleString('en-IN')}`);
+
+    // Withdraw Requests Render
+    const wContainer = document.getElementById('tech-withdraw-requests-list');
+    this.safeSetText('withdraw-req-count', withdrawReqs.length);
+    if (wContainer) {
+      if (withdrawReqs.length === 0) {
+        wContainer.innerHTML = `<p style="font-size:11.5px; color:#78350F;">No wallet withdraw requests from technicians yet.</p>`;
+      } else {
+        wContainer.innerHTML = withdrawReqs.map((r, rIdx) => `
+          <div style="background:#FFFFFF; padding:10px; border-radius:10px; border:1px solid #FDE68A; margin-bottom:8px; font-size:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong>${r.captainName || r.techName} (${r.captainId || r.techId})</strong>
+              <strong class="green-text" style="font-size:14px;">₹${Number(r.amount || 0).toLocaleString('en-IN')}</strong>
+            </div>
+            <div style="font-size:11px; color:#64748B; margin:3px 0;">UPI: ${r.upiId || 'Registered UPI'} • ${r.date || 'Today'}</div>
+            <div style="margin-top:6px;">
+              ${r.status === 'PAID'
+                ? `<span class="status-pill status-assigned">✅ Paid & Settled</span>`
+                : `<button class="btn-emerald-solid" style="padding:6px 12px; font-size:11px; width:100%;" onclick="AdminApp.approveWithdrawRequest(${rIdx})">Approve & Mark Paid ✓</button>`
+              }
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+  },
+
+  async settleTechnicianCash(techIdx, totalCashCollected) {
+    let techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
+    const tech = techs[techIdx];
+    if (!tech) return;
+
+    // Setting cashSettledTotal = totalCashCollected makes Cash in Hand = 0
+    tech.cashSettledTotal = totalCashCollected;
+    tech.cashSettlementStatus = 'Cash Settled';
+    tech.lastSettledAt = new Date().toISOString();
+
+    techs[techIdx] = tech;
+    this.syncDualStaffStorage(techs);
+
+    // Write settlement flag specifically for Technician / Captain Page reflection
+    const settlementMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
+    settlementMap[tech.id] = {
+      cashInHand: 0,
+      status: 'Cash Settled',
+      settledAt: tech.lastSettledAt
+    };
+    localStorage.setItem('selfcare_tech_cash_settlement_status', JSON.stringify(settlementMap));
+
+    if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
+      Api.request('settleTechnicianCash', {
+        techId: tech.id,
+        cashInHand: 0,
+        cashSettledTotal: totalCashCollected,
+        status: 'Cash Settled'
+      }, false).catch(() => {});
+    }
+
+    this.showToast(`${tech.name} Cash in Hand set to ₹0 ("Cash Settled") ✓`);
+    this.refreshAllViews();
+  },
+
+  async approveWithdrawRequest(reqIdx) {
+    let reqs = JSON.parse(localStorage.getItem('selfcare_captain_withdraw_requests') || '[]');
+    if (!reqs[reqIdx]) return;
+
+    reqs[reqIdx].status = 'PAID';
+    reqs[reqIdx].paidAt = new Date().toISOString();
+    localStorage.setItem('selfcare_captain_withdraw_requests', JSON.stringify(reqs));
+
+    if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
+      Api.request('approveWithdrawRequest', {
+        requestId: reqs[reqIdx].id,
+        techId: reqs[reqIdx].captainId || reqs[reqIdx].techId,
+        amount: reqs[reqIdx].amount,
+        status: 'PAID'
+      }, false).catch(() => {});
+    }
+
+    this.showToast('Withdraw request approved & synced ✓');
+    this.refreshAllViews();
+  },
+
+  /* =========================================================
+     OPTION 3: B2B & PROFIT (TODAY / WEEKLY / MONTHLY / YEARLY)
      ========================================================= */
   setFinancialPeriod(period) {
     this.currentFinancialPeriod = period;
-    document.getElementById('btn-period-month')?.classList.toggle('active', period === 'month');
-    document.getElementById('btn-period-all')?.classList.toggle('active', period === 'all');
-    this.safeSetText('fin-profit-period-label', period === 'month' ? '(This Month)' : '(All Time)');
+    ['today', 'weekly', 'monthly', 'yearly'].forEach(p => {
+      document.getElementById(`fin-btn-${p}`)?.classList.toggle('active', p === period);
+    });
     this.renderFinancialLedger();
+  },
+
+  isDateInPeriod(dateStr, period) {
+    const d = new Date(dateStr || Date.now());
+    if (isNaN(d.getTime())) return true;
+    const now = new Date();
+
+    if (period === 'today') {
+      return d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10);
+    }
+    if (period === 'weekly') {
+      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      return d >= weekAgo;
+    }
+    if (period === 'monthly') {
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }
+    if (period === 'yearly') {
+      return d.getFullYear() === now.getFullYear();
+    }
+    return true;
   },
 
   renderFinancialLedger() {
@@ -536,287 +727,279 @@ const AdminApp = {
     const adminTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
     const adminPackages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
 
-    const now = new Date();
-    let totalMrp = 0, totalRevenue = 0, totalB2bCost = 0;
-    const ledgerRows = [];
+    let totalBill = 0, totalB2b = 0, orderCount = 0;
+    const customerGroup = new Map();
 
     bookings.forEach(b => {
-      const bookingDate = new Date(b.date || Date.now());
-      if (this.currentFinancialPeriod === 'month') {
-        if (bookingDate.getFullYear() !== now.getFullYear() || bookingDate.getMonth() !== now.getMonth()) return;
-      }
-
+      if (!this.isDateInPeriod(b.date, this.currentFinancialPeriod)) return;
+      orderCount++;
       const fin = this.computeBookingFinancials(b, adminTests, adminPackages);
-      totalMrp += fin.mrp;
-      totalRevenue += fin.revenue;
-      totalB2bCost += fin.b2b;
+      totalBill += fin.revenue;
+      totalB2b += fin.b2b;
 
-      ledgerRows.push({
-        id: b.id || b.bookingId,
-        date: isNaN(bookingDate.getTime()) ? 'Today' : bookingDate.toLocaleDateString('en-GB'),
-        patient: b.patientName || 'Customer',
-        itemCount: `${fin.itemCount} Items`,
-        mrp: fin.mrp,
-        revenue: fin.revenue,
-        b2b: fin.b2b,
-        profit: fin.profit,
-        status: b.techStatus || b.bookingStatus || 'Confirmed'
-      });
+      const key = b.patientPhone || b.patientName || b.bookingId;
+      const prev = customerGroup.get(key) || {
+        name: b.patientName || 'Customer',
+        phone: b.patientPhone || '',
+        billsCount: 0,
+        billAmount: 0,
+        b2bAmount: 0,
+        profitAmount: 0
+      };
+      prev.billsCount += 1;
+      prev.billAmount += fin.revenue;
+      prev.b2bAmount += fin.b2b;
+      prev.profitAmount += fin.profit;
+      customerGroup.set(key, prev);
     });
 
-    const actualProfit = Math.max(0, totalRevenue - totalB2bCost);
-    const profitMargin = totalRevenue > 0 ? ((actualProfit / totalRevenue) * 100).toFixed(1) : 0;
+    const totalProfit = Math.max(0, totalBill - totalB2b);
+    const margin = totalBill > 0 ? ((totalProfit / totalBill) * 100).toFixed(1) : 0;
 
-    this.safeSetText('fin-total-mrp', `₹${totalMrp.toLocaleString('en-IN')}`);
-    this.safeSetText('fin-total-revenue', `₹${totalRevenue.toLocaleString('en-IN')}`);
-    this.safeSetText('fin-total-b2b', `₹${totalB2bCost.toLocaleString('en-IN')}`);
-    this.safeSetText('fin-actual-profit', `₹${actualProfit.toLocaleString('en-IN')}`);
-    this.safeSetText('fin-margin-percentage', `Profit Margin: ${profitMargin}%`);
+    this.safeSetText('fin-total-revenue', `₹${totalBill.toLocaleString('en-IN')}`);
+    this.safeSetText('fin-total-b2b', `₹${totalB2b.toLocaleString('en-IN')}`);
+    this.safeSetText('fin-actual-profit', `₹${totalProfit.toLocaleString('en-IN')}`);
+    this.safeSetText('fin-margin-percentage', `Profit Margin: ${margin}% • ${orderCount} Bills (${this.currentFinancialPeriod.toUpperCase()})`);
 
-    const tbody = document.getElementById('finance-ledger-table-body');
-    if (!tbody) return;
+    const container = document.getElementById('finance-customer-cards');
+    if (!container) return;
 
-    if (ledgerRows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:20px; color:#64748B;">No financial records found.</td></tr>`;
+    const list = Array.from(customerGroup.values());
+    if (list.length === 0) {
+      container.innerHTML = `<div class="item-mobile-card" style="text-align:center; color:#64748B;">No bills recorded for ${this.currentFinancialPeriod}.</div>`;
       return;
     }
 
-    tbody.innerHTML = ledgerRows.map(r => `
-      <tr>
-        <td>${r.date}</td>
-        <td><strong>${r.id}</strong></td>
-        <td>${r.patient}</td>
-        <td><span class="status-pill status-assigned">${r.itemCount}</span></td>
-        <td class="strikethrough">₹${r.mrp.toLocaleString('en-IN')}</td>
-        <td><strong class="green-text">₹${r.revenue.toLocaleString('en-IN')}</strong></td>
-        <td><span class="b2b-cell-text">₹${r.b2b.toLocaleString('en-IN')}</span></td>
-        <td><strong style="color:#045D49; font-size:13px;">+ ₹${r.profit.toLocaleString('en-IN')}</strong></td>
-        <td><span class="status-pill status-assigned">${r.status}</span></td>
-      </tr>
+    container.innerHTML = list.map(c => `
+      <div class="item-mobile-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong>👤 ${c.name} <small style="color:#64748B;">(${c.phone})</small></strong>
+          <span class="status-pill status-assigned">${c.billsCount} Bills</span>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; background:#F8FAFC; padding:8px; border-radius:9px; text-align:center; font-size:11.5px;">
+          <div><span>Bill</span><br><strong>₹${c.billAmount.toLocaleString('en-IN')}</strong></div>
+          <div><span>B2B Cost</span><br><strong class="b2b-color">₹${c.b2bAmount.toLocaleString('en-IN')}</strong></div>
+          <div><span>Profit</span><br><strong class="green-text">+₹${c.profitAmount.toLocaleString('en-IN')}</strong></div>
+        </div>
+      </div>
     `).join('');
   },
 
   /* =========================================================
-     ALL BOOKINGS TABLE (WITH MRP, B2B & PROFIT PER ROW)
+     OPTION 4: MOST BOOKED TESTS & PACKAGES
      ========================================================= */
-  renderBookingsTable(filteredList = null) {
-    const tableBody = document.getElementById('bookings-table-body');
-    if (!tableBody) return;
+  computeItemRankings(bookings) {
+    const map = new Map();
+    bookings.forEach(b => {
+      let items = b.items;
+      if (typeof items === 'string') {
+        try { items = JSON.parse(items); } catch (e) { items = []; }
+      }
+      if (!Array.isArray(items)) return;
 
-    const allBookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const adminTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
-    const adminPackages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
-    const bookings = filteredList || allBookings;
+      items.forEach(it => {
+        const name = (it.name || it.TestName || it.PackageName || '').trim();
+        if (!name) return;
+        const isPkg = it.type === 'package' || String(it.code || it.PackageID || '').toUpperCase().startsWith('PKG') || name.toLowerCase().includes('package');
+        const prev = map.get(name.toLowerCase()) || {
+          name,
+          type: isPkg ? 'package' : 'test',
+          count: 0,
+          revenue: 0
+        };
+        prev.count += 1;
+        prev.revenue += Number(it.price || it.OfferPrice || 0);
+        map.set(name.toLowerCase(), prev);
+      });
+    });
 
-    this.safeSetText('bookings-total-badge', bookings.length);
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  },
 
-    if (bookings.length === 0) {
-      tableBody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:24px; color:#64748B;">No bookings found.</td></tr>`;
+  renderTopBooked(typeFilter = 'all') {
+    ['all', 'test', 'package'].forEach(t => {
+      const btnId = t === 'package' ? 'top-filter-pkg' : `top-filter-${t}`;
+      document.getElementById(btnId)?.classList.toggle('active', t === typeFilter);
+    });
+
+    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+    let rankings = this.computeItemRankings(bookings);
+
+    if (typeFilter !== 'all') {
+      rankings = rankings.filter(r => r.type === typeFilter);
+    }
+
+    const container = document.getElementById('top-booked-list');
+    if (!container) return;
+
+    if (rankings.length === 0) {
+      container.innerHTML = `<div class="item-mobile-card" style="text-align:center; color:#64748B;">No booked tests/packages data yet.</div>`;
       return;
     }
 
-    tableBody.innerHTML = bookings.map(b => {
-      const bId = b.id || b.bookingId;
-      const fin = this.computeBookingFinancials(b, adminTests, adminPackages);
-      const statusText = b.techStatus || 'Unassigned';
-      let statusClass = 'status-pending';
-      if (statusText.includes('Broadcasted')) statusClass = 'status-broadcast';
-      if (statusText.includes('Assigned')) statusClass = 'status-assigned';
+    container.innerHTML = rankings.map((r, i) => `
+      <div class="item-mobile-card" style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <span class="status-pill ${r.type === 'package' ? 'status-pending' : 'status-assigned'}" style="margin-bottom:4px;">
+            #${i + 1} • ${r.type === 'package' ? 'PACKAGE' : 'TEST'}
+          </span>
+          <strong style="display:block; font-size:13px;">${r.name}</strong>
+          <small style="color:#64748B;">Total Revenue: ₹${r.revenue.toLocaleString('en-IN')}</small>
+        </div>
+        <div style="text-align:right;">
+          <strong style="font-size:18px; color:#078866;">${r.count}</strong>
+          <small style="display:block; font-size:10px; color:#64748B;">Bookings</small>
+        </div>
+      </div>
+    `).join('');
+  },
+
+  /* =========================================================
+     SIDEBAR: CUSTOMERS (ID, PASSWORD, DATE FILTER & TAP FOR PROFIT)
+     ========================================================= */
+  renderCustomersList() {
+    const container = document.getElementById('customers-cards-list');
+    if (!container) return;
+
+    const customers = JSON.parse(localStorage.getItem('selfcare_admin_customers_cache') || '[]');
+    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+    const adminTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
+    const adminPackages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
+
+    const query = (document.getElementById('customer-search-input')?.value || '').toLowerCase();
+    const dateFilter = document.getElementById('customer-date-filter')?.value || '';
+
+    this.safeSetText('customers-total-badge', customers.length);
+
+    let filtered = customers.filter(c => {
+      const matchQuery = !query || `${c.customerId} ${c.name} ${c.phone} ${c.address}`.toLowerCase().includes(query);
+      const matchDate = !dateFilter || (c.registeredDate || '').startsWith(dateFilter);
+      return matchQuery && matchDate;
+    });
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="item-mobile-card" style="text-align:center; color:#64748B;">No customers found for selected filter.</div>`;
+      return;
+    }
+
+    container.innerHTML = filtered.map(c => {
+      const userBills = bookings.filter(b => String(b.patientPhone || '').slice(-10) === c.phone);
+      let totalBilled = 0, totalB2b = 0, totalProfit = 0;
+      userBills.forEach(b => {
+        const fin = this.computeBookingFinancials(b, adminTests, adminPackages);
+        totalBilled += fin.revenue;
+        totalB2b += fin.b2b;
+        totalProfit += fin.profit;
+      });
 
       return `
-        <tr>
-          <td><strong>${bId}</strong></td>
-          <td>
-            <strong>${b.patientName || 'Customer'}</strong><br>
-            <span style="font-size:11px; color:#536E66;">${b.patientPhone || '-'}</span>
-          </td>
-          <td>
-            <span style="font-size:11.5px;">${b.location || b.address || 'Chennai'}</span><br>
-            <span class="status-pill status-broadcast" style="margin-top:3px;">${b.mode || 'Home Collection'}</span>
-          </td>
-          <td><span style="font-size:11.5px; font-weight:700;">${b.slot || b.timeSlot || 'Scheduled'}</span></td>
-          <td>
-            <div style="font-size:11px; line-height:1.45;">
-              <span class="strikethrough">MRP: ₹${fin.mrp}</span> • <strong class="green-text">Price: ₹${fin.revenue}</strong><br>
-              <span class="b2b-cell-text">B2B: ₹${fin.b2b}</span> • <strong style="color:#045D49;">Profit: +₹${fin.profit}</strong>
-            </div>
-          </td>
-          <td><span style="font-size:11px; font-weight:800;">${b.paymentStatus || b.paymentMode || 'Confirmed'}</span></td>
-          <td><span class="status-pill ${statusClass}">${statusText}</span></td>
-          <td>
-            ${b.reportUrl ? `<a href="${b.reportUrl}" target="_blank" style="color:#078866; font-weight:800; text-decoration:none;">📄 View PDF</a>` : `<span style="color:#94A3B8; font-size:11px;">Pending</span>`}
-          </td>
-          <td>
-            <button class="btn-emerald-solid" style="padding:6px 10px; font-size:11px;" onclick="AdminApp.openAssignModal('${bId}')">
-              📍 Assign
-            </button>
-          </td>
-        </tr>
+        <div class="item-mobile-card clickable" onclick="AdminApp.openCustomerFinancialProfile('${c.phone}')">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <strong style="font-size:13.5px; color:#033F33;">👤 ${c.name}</strong>
+            <span class="status-pill status-assigned">${userBills.length} Bills</span>
+          </div>
+          <div style="font-size:11.5px; color:#334155;">
+            ID: <code>${c.customerId}</code> • Pass: <code style="background:#FEF3C7; padding:1px 5px; border-radius:4px;">${c.password}</code>
+          </div>
+          <div style="font-size:11px; color:#64748B; margin-top:3px;">
+            📱 ${c.phone} • 📅 Reg: ${c.registeredDate}
+          </div>
+          <div style="margin-top:8px; padding-top:6px; border-top:1px dashed #CBD5E1; display:flex; justify-content:space-between; font-size:11.5px;">
+            <span>Total Bill: <strong>₹${totalBilled.toLocaleString('en-IN')}</strong></span>
+            <span class="green-text"><strong>Profit: +₹${totalProfit.toLocaleString('en-IN')} ➔</strong></span>
+          </div>
+        </div>
       `;
     }).join('');
   },
 
-  filterBookingsByStatus(statusKey, btnEl) {
-    document.querySelectorAll('.status-filter-scroll .filter-pill').forEach(b => b.classList.remove('active'));
-    if (btnEl) btnEl.classList.add('active');
-
-    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const todayStr = new Date().toISOString().slice(0, 10);
-
-    let filtered = bookings;
-    if (statusKey === 'home') {
-      filtered = bookings.filter(b => (b.mode || '').toLowerCase().includes('home') || b.collectionType === 'home');
-    } else if (statusKey === 'today') {
-      filtered = bookings.filter(b => (b.date || '').slice(0, 10) === todayStr);
-    } else if (statusKey === 'pending') {
-      filtered = bookings.filter(b => (b.techStatus || '').includes('Unassigned'));
-    } else if (statusKey === 'payment_pending') {
-      filtered = bookings.filter(b => String(b.paymentStatus || '').toUpperCase().includes('PENDING') || String(b.paymentStatus || '').toUpperCase().includes('CASH'));
-    } else if (statusKey === 'completed') {
-      filtered = bookings.filter(b => (b.techStatus || '').toUpperCase() === 'COMPLETED' || b.reportUrl);
-    }
-
-    this.renderBookingsTable(filtered);
+  clearCustomerDateFilter() {
+    const el = document.getElementById('customer-date-filter');
+    if (el) el.value = '';
+    this.renderCustomersList();
   },
 
-  filterBookings() {
-    const query = (document.getElementById('booking-search-input')?.value || '').toLowerCase();
-    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const filtered = bookings.filter(b => `${b.id} ${b.bookingId} ${b.patientName} ${b.patientPhone}`.toLowerCase().includes(query));
-    this.renderBookingsTable(filtered);
-  },
-
-  /* =========================================================
-     CUSTOMERS DIRECTORY (ID, PASSWORD & BOOKING COUNT)
-     ========================================================= */
-  renderCustomersTable(query = '') {
-    const tbody = document.getElementById('customers-table-body');
-    if (!tbody) return;
-
+  openCustomerFinancialProfile(phone) {
     const customers = JSON.parse(localStorage.getItem('selfcare_admin_customers_cache') || '[]');
     const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+    const adminTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
+    const adminPackages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
 
-    const enriched = customers.map(c => {
-      const phoneClean = String(c.phone || '').replace(/\D/g, '').slice(-10);
-      const userBookings = bookings.filter(b => String(b.patientPhone || '').replace(/\D/g, '').slice(-10) === phoneClean);
-      const totalSpent = userBookings.reduce((sum, b) => sum + Number(b.totalAmount || b.finalAmount || 0), 0);
-      return {
-        ...c,
-        bookingCount: userBookings.length,
-        totalSpent
-      };
-    }).filter(c => {
-      if (!query) return true;
-      return `${c.customerId} ${c.name} ${c.phone} ${c.address}`.toLowerCase().includes(query.toLowerCase());
-    });
+    const cust = customers.find(c => c.phone === phone) || { name: 'Customer', phone, customerId: `SCD_${phone}`, password: '—' };
+    const userBills = bookings.filter(b => String(b.patientPhone || '').slice(-10) === phone);
 
-    this.safeSetText('customers-total-badge', enriched.length);
+    let totalBill = 0, totalB2b = 0, totalProfit = 0;
+    const billsHtml = userBills.map(b => {
+      const fin = this.computeBookingFinancials(b, adminTests, adminPackages);
+      totalBill += fin.revenue;
+      totalB2b += fin.b2b;
+      totalProfit += fin.profit;
 
-    if (enriched.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:20px; color:#64748B;">No customer logins recorded yet.</td></tr>`;
-      return;
-    }
+      return `
+        <div style="background:#F8FAFC; padding:9px; border-radius:9px; border:1px solid #E2E8F0; margin-bottom:7px; font-size:11.5px;">
+          <div style="display:flex; justify-content:space-between;">
+            <strong>${b.bookingId}</strong>
+            <span>${(b.date || '').slice(0, 10)}</span>
+          </div>
+          <div style="margin-top:4px; display:flex; justify-content:space-between;">
+            <span>Bill: <strong>₹${fin.revenue}</strong></span>
+            <span class="b2b-color">B2B: ₹${fin.b2b}</span>
+            <span class="green-text">Profit: +₹${fin.profit}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
 
-    tbody.innerHTML = enriched.map(c => `
-      <tr>
-        <td><code>${c.customerId}</code></td>
-        <td><strong>${c.name}</strong></td>
-        <td><strong>${c.phone}</strong></td>
-        <td><code style="background:#FEF3C7; color:#92400E; padding:3px 8px; border-radius:6px; font-weight:800;">${c.password}</code></td>
-        <td>${c.address}</td>
-        <td><span class="status-pill status-assigned">${c.bookingCount} Bookings</span></td>
-        <td><strong class="green-text">₹${c.totalSpent.toLocaleString('en-IN')}</strong></td>
-        <td><span style="font-size:11px; color:#64748B;">${c.lastActive}</span></td>
-      </tr>
-    `).join('');
-  },
+    this.safeSetText('cust-modal-title', `${cust.name} (${cust.phone})`);
+    document.getElementById('cust-modal-body').innerHTML = `
+      <div style="background:#F0FDF9; padding:10px; border-radius:10px; margin-bottom:12px; font-size:12px;">
+        <div>Login ID: <strong>${cust.customerId}</strong> • Password: <strong>${cust.password}</strong></div>
+        <div style="margin-top:4px;">Address: ${cust.address || 'Chennai'}</div>
+      </div>
 
-  filterCustomers(val) {
-    this.renderCustomersTable(val);
+      <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; text-align:center; margin-bottom:14px;">
+        <div style="background:#F8FAFC; padding:10px; border-radius:10px; border:1px solid #CBD5E1;">
+          <span style="font-size:10px; color:#64748B;">Total Billed</span><br>
+          <strong style="font-size:15px;">₹${totalBill.toLocaleString('en-IN')}</strong>
+        </div>
+        <div style="background:#FAF5FF; padding:10px; border-radius:10px; border:1px solid #DDD6FE;">
+          <span style="font-size:10px; color:#6B21A8;">Total B2B</span><br>
+          <strong class="b2b-color" style="font-size:15px;">₹${totalB2b.toLocaleString('en-IN')}</strong>
+        </div>
+        <div style="background:#ECFDF5; padding:10px; border-radius:10px; border:1px solid #A7F3D0;">
+          <span style="font-size:10px; color:#045D49;">Net Profit</span><br>
+          <strong class="green-text" style="font-size:15px;">+₹${totalProfit.toLocaleString('en-IN')}</strong>
+        </div>
+      </div>
+
+      <h4 style="font-size:12px; margin-bottom:8px;">Order-Wise History (${userBills.length})</h4>
+      ${billsHtml || '<p style="font-size:12px; color:#64748B;">No orders yet.</p>'}
+    `;
+
+    document.getElementById('customer-detail-modal').style.display = 'flex';
   },
 
   /* =========================================================
-     UNIFIED TECHNICIAN & CAPTAIN MANAGEMENT
+     STAFFS & CAPTAINS CRUD
      ========================================================= */
-  openAssignModal(bookingId) {
-    this.currentAssignBookingId = bookingId;
-    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const b = bookings.find(item => (item.id === bookingId || item.bookingId === bookingId));
-    if (!b) return;
-
-    document.getElementById('assign-booking-details').innerHTML = `
-      <strong>Booking ID: ${b.id || b.bookingId}</strong> | Patient: <strong>${b.patientName}</strong> (${b.patientPhone})<br>
-      📍 Address: ${b.location || b.address}
-    `;
-
-    const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-    const select = document.getElementById('modal-select-particular-tech');
-    select.innerHTML = techs.map(t => `<option value="${t.id}">${t.name} [ID: ${t.id}] - ${t.zone}</option>`).join('');
-
-    this.toggleAssignMode('particular');
-    document.querySelector('input[name="assign_type"][value="particular"]').checked = true;
-    document.getElementById('assign-tech-modal').style.display = 'flex';
-  },
-
-  toggleAssignMode(mode) {
-    document.getElementById('particular-tech-select-wrap').style.display = mode === 'particular' ? 'block' : 'none';
-    document.getElementById('nearby-broadcast-notice').style.display = mode === 'particular' ? 'none' : 'flex';
-  },
-
-  async executeTechnicianAssignment() {
-    const mode = document.querySelector('input[name="assign_type"]:checked').value;
-    let bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const idx = bookings.findIndex(b => (b.id === this.currentAssignBookingId || b.bookingId === this.currentAssignBookingId));
-    if (idx === -1) return;
-
-    let payload = {};
-    if (mode === 'particular') {
-      const techId = document.getElementById('modal-select-particular-tech').value;
-      const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-      const tech = techs.find(t => t.id === techId);
-
-      bookings[idx].techStatus = `Assigned to ${tech ? tech.name : techId}`;
-      bookings[idx].assignedTechId = techId;
-      bookings[idx].assignedTechName = tech ? tech.name : techId;
-      payload = { bookingId: this.currentAssignBookingId, type: 'particular', techId, techName: tech?.name };
-      this.showToast(`Assigned to ${tech?.name}`);
-    } else {
-      bookings[idx].techStatus = `Broadcasted to All Captains 📡`;
-      bookings[idx].assignedTechId = '';
-      bookings[idx].assignedTechName = 'All Captains';
-      payload = { bookingId: this.currentAssignBookingId, type: 'broadcast' };
-      this.showToast('Broadcasted to all active Captains!');
-    }
-
-    if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('assignTechnician', payload, false).catch(() => {});
-    }
-
-    localStorage.setItem('selfcare_bookings_db', JSON.stringify(bookings));
-    this.closeModal('assign-tech-modal');
-    this.renderBookingsTable();
-  },
-
-  renderTechnicians() {
+  renderTechniciansList() {
     const container = document.getElementById('technicians-card-container');
     if (!container) return;
 
     const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-    if (techs.length === 0) {
-      container.innerHTML = '<p style="font-size:12px; color:#64748B;">No Technician / Captain IDs created yet.</p>';
-      return;
-    }
-
     container.innerHTML = techs.map((t, idx) => `
-      <div class="tech-row-item" style="display:flex; justify-content:space-between; align-items:center; padding:12px; border:1px solid #E2E8F0; border-radius:12px; margin-bottom:10px; background:#FFFFFF;">
-        <div>
-          <strong>${t.name} <span class="status-pill status-assigned" style="font-size:9.5px;">${t.status}</span></strong><br>
-          <span style="font-size:11.5px;">ID: <code>${t.id}</code> • Pass: <code style="background:#FEF3C7; padding:1px 5px; border-radius:4px;">${t.pass}</code> • 📱 ${t.phone}</span><br>
-          <span style="color:#078866; font-weight:700; font-size:11.5px;">📍 Location: ${t.zone} ${t.upiId ? `• UPI: ${t.upiId}` : ''}</span>
+      <div class="item-mobile-card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong>${t.name}</strong>
+          <span class="status-pill status-assigned">${t.status}</span>
         </div>
-        <div style="display:flex; gap:6px;">
-          <button class="btn-cancel" style="padding:5px 10px; font-size:11px;" onclick="AdminApp.openEditTechModal(${idx})">Edit</button>
-          <button class="btn-cancel" style="padding:5px 10px; font-size:11px; color:#DC2626;" onclick="AdminApp.deleteTechnician(${idx})">Del</button>
+        <div style="font-size:11.5px; margin:4px 0;">
+          ID: <code>${t.id}</code> • Pass: <code style="background:#FEF3C7; padding:1px 5px; border-radius:4px;">${t.pass}</code>
+        </div>
+        <div style="font-size:11px; color:#078866; font-weight:700;">📍 ${t.zone} • 📱 ${t.phone}</div>
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <button class="btn-cancel" style="flex:1;" onclick="AdminApp.openEditTechModal(${idx})">✏️ Edit</button>
+          <button class="btn-cancel" style="color:#DC2626;" onclick="AdminApp.deleteTechnician(${idx})">🗑️</button>
         </div>
       </div>
     `).join('');
@@ -834,11 +1017,11 @@ const AdminApp = {
 
     let techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
     if (techs.some(t => t.id.toLowerCase() === id.toLowerCase())) {
-      alert('This ID already exists! Use a unique Technician/Captain ID.');
+      this.showToast('ID already exists!');
       return;
     }
 
-    const staffObj = { id, captainId: id, name, phone, mobile: phone, zone, pass, password: pass, upiId, status, active: status === 'Active' };
+    const staffObj = { id, captainId: id, name, phone, mobile: phone, zone, pass, password: pass, upiId, status, active: status === 'Active', cashSettledTotal: 0 };
     techs.push(staffObj);
     this.syncDualStaffStorage(techs);
 
@@ -847,8 +1030,8 @@ const AdminApp = {
     }
 
     document.getElementById('tech-create-form').reset();
-    this.showToast(`Created ID "${id}" for both Technician Desk & Home Collection!`);
-    this.renderTechnicians();
+    this.showToast(`Created Staff ID "${id}" ✓`);
+    this.refreshAllViews();
   },
 
   openEditTechModal(idx) {
@@ -857,7 +1040,7 @@ const AdminApp = {
     if (!t) return;
     document.getElementById('edit-tech-index').value = idx;
     document.getElementById('edit-tech-id').value = t.id;
-    document.getElementById('edit-tech-pass').value = t.pass || t.password || '';
+    document.getElementById('edit-tech-pass').value = t.pass || '';
     document.getElementById('edit-tech-name').value = t.name;
     document.getElementById('edit-tech-phone').value = t.phone;
     document.getElementById('edit-tech-zone').value = t.zone;
@@ -887,30 +1070,28 @@ const AdminApp = {
 
     techs[idx] = updated;
     this.syncDualStaffStorage(techs);
-
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       Api.request('saveTechnician', updated, false).catch(() => {});
     }
 
     this.closeModal('edit-tech-modal');
-    this.renderTechnicians();
-    this.showToast(`Updated ${updated.name} (${updated.id}) ✓`);
+    this.refreshAllViews();
+    this.showToast('Staff details updated ✓');
   },
 
   deleteTechnician(idx) {
-    if (!confirm('Remove this Technician / Captain ID?')) return;
+    if (!confirm('Delete this Staff / Captain ID?')) return;
     let techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
     const removed = techs.splice(idx, 1);
     this.syncDualStaffStorage(techs);
-
     if (removed[0] && navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       Api.request('deleteTechnician', { id: removed[0].id }, false).catch(() => {});
     }
-    this.renderTechnicians();
+    this.refreshAllViews();
   },
 
   /* =========================================================
-     CATALOG, PACKAGES, MAPPING, REPORTS & BANNERS
+     LAB CATALOG (TESTS & PACKAGES REFLECTING BACKEND)
      ========================================================= */
   syncPublicTestsCache(adminTests) {
     const publicTests = adminTests.map(({ B2BCost, ...rest }) => rest);
@@ -925,52 +1106,49 @@ const AdminApp = {
   },
 
   renderTests() {
-    const tbody = document.getElementById('tests-table-body');
-    if (!tbody) return;
+    const container = document.getElementById('tests-mobile-cards');
+    if (!container) return;
 
     let tests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
-    const query = (document.getElementById('test-search-filter')?.value || '').toLowerCase();
-    const cat = document.getElementById('test-category-filter')?.value || '';
+    this.safeSetText('tests-count-badge', tests.length);
 
-    if (query) tests = tests.filter(t => (t.TestName + t.TestCode + t.TestID).toLowerCase().includes(query));
-    if (cat) tests = tests.filter(t => t.Category === cat);
+    const query = (document.getElementById('test-search-filter')?.value || '').toLowerCase();
+    if (query) tests = tests.filter(t => `${t.TestName} ${t.TestCode} ${t.TestID}`.toLowerCase().includes(query));
 
     if (tests.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="12" style="text-align:center; padding:20px; color:#64748B;">No tests found.</td></tr>`;
+      container.innerHTML = `<div class="item-mobile-card" style="text-align:center; color:#64748B;">No tests found in backend.</div>`;
       return;
     }
 
-    tbody.innerHTML = tests.map(t => {
+    container.innerHTML = tests.map(t => {
       const profit = Math.max(0, Number(t.OfferPrice || 0) - Number(t.B2BCost || 0));
       return `
-        <tr>
-          <td><strong>${t.TestID}</strong></td>
-          <td><code>${t.TestCode}</code></td>
-          <td><strong>${t.TestName}</strong></td>
-          <td>${t.Category || '-'}</td>
-          <td>${t.SampleType || '-'}</td>
-          <td>${t.FastingRequired || '-'}</td>
-          <td class="strikethrough">₹${t.MRP}</td>
-          <td><strong class="green-text">₹${t.OfferPrice}</strong></td>
-          <td><span class="b2b-cell-text">₹${t.B2BCost || 0}</span></td>
-          <td><strong style="color:#045D49;">₹${profit}</strong></td>
-          <td><span class="status-pill status-assigned">${t.Status || 'Active'}</span></td>
-          <td>
-            <button class="btn-cancel" style="padding:4px 8px; font-size:11px;" onclick="AdminApp.openTestModal('edit', '${t.TestID}')">Edit</button>
-            <button class="btn-cancel" style="padding:4px 8px; font-size:11px; color:#DC2626;" onclick="AdminApp.deleteTest('${t.TestID}')">Del</button>
-          </td>
-        </tr>
+        <div class="item-mobile-card">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <code>${t.TestID} • ${t.TestCode}</code>
+            <span class="status-pill status-assigned">${t.Status || 'Active'}</span>
+          </div>
+          <strong style="display:block; font-size:13.5px; margin:4px 0;">🧪 ${t.TestName}</strong>
+          <div style="font-size:11.5px; display:flex; justify-content:space-between; background:#F8FAFC; padding:7px; border-radius:8px; margin:6px 0;">
+            <span>MRP: <s class="strikethrough">₹${t.MRP}</s></span>
+            <span>Price: <strong class="green-text">₹${t.OfferPrice}</strong></span>
+            <span>B2B: <strong class="b2b-color">₹${t.B2BCost}</strong></span>
+            <span>Profit: <strong class="green-text">+₹${profit}</strong></span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn-cancel" style="flex:1;" onclick="AdminApp.openTestModal('edit', '${t.TestID}')">✏️ Edit</button>
+            <button class="btn-cancel" style="color:#DC2626;" onclick="AdminApp.deleteTest('${t.TestID}')">🗑️</button>
+          </div>
+        </div>
       `;
     }).join('');
   },
 
   openTestModal(action, testId = null) {
-    const modal = document.getElementById('test-edit-modal');
     document.getElementById('test-backend-form').reset();
-
     if (action === 'add') {
       this.editingTestId = null;
-      document.getElementById('test-modal-title').innerText = '+ Add New Diagnostic Test';
+      document.getElementById('test-modal-title').innerText = '+ Add Diagnostic Test';
       document.getElementById('t-TestID').value = 'T' + Date.now().toString().slice(-4);
       document.getElementById('t-TestID').readOnly = false;
     } else {
@@ -979,25 +1157,20 @@ const AdminApp = {
       const tests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
       const t = tests.find(item => item.TestID === testId);
       if (!t) return;
-
       document.getElementById('t-TestID').value = t.TestID;
       document.getElementById('t-TestID').readOnly = true;
       document.getElementById('t-TestCode').value = t.TestCode || '';
       document.getElementById('t-TestName').value = t.TestName || '';
       document.getElementById('t-Category').value = t.Category || '';
-      document.getElementById('t-SampleType').value = t.SampleType || '';
+      document.getElementById('t-SampleType').value = t.SampleType || 'Blood';
       document.getElementById('t-FastingRequired').value = t.FastingRequired || 'No';
-      document.getElementById('t-Preparation').value = t.Preparation || '';
-      document.getElementById('t-Parameters').value = t.Parameters || '';
-      document.getElementById('t-TAT').value = t.TAT || '';
+      document.getElementById('t-TAT').value = t.TAT || 'Same Day';
       document.getElementById('t-MRP').value = t.MRP || 0;
       document.getElementById('t-OfferPrice').value = t.OfferPrice || 0;
       document.getElementById('t-B2BCost').value = t.B2BCost || 0;
       document.getElementById('t-Status').value = t.Status || 'Active';
-      document.getElementById('t-WhyDone').value = t.WhyDone || '';
-      document.getElementById('t-SearchKeywords').value = t.SearchKeywords || '';
     }
-    modal.style.display = 'flex';
+    document.getElementById('test-edit-modal').style.display = 'flex';
   },
 
   saveTestRecord(e) {
@@ -1010,15 +1183,11 @@ const AdminApp = {
       Category: document.getElementById('t-Category').value.trim(),
       SampleType: document.getElementById('t-SampleType').value.trim(),
       FastingRequired: document.getElementById('t-FastingRequired').value,
-      Preparation: document.getElementById('t-Preparation').value.trim(),
-      Parameters: document.getElementById('t-Parameters').value.trim(),
       TAT: document.getElementById('t-TAT').value.trim(),
       MRP: Number(document.getElementById('t-MRP').value),
       OfferPrice: Number(document.getElementById('t-OfferPrice').value),
       B2BCost: Number(document.getElementById('t-B2BCost').value),
-      Status: document.getElementById('t-Status').value,
-      WhyDone: document.getElementById('t-WhyDone').value.trim(),
-      SearchKeywords: document.getElementById('t-SearchKeywords').value.trim()
+      Status: document.getElementById('t-Status').value
     };
 
     if (this.editingTestId) {
@@ -1036,7 +1205,7 @@ const AdminApp = {
 
     this.closeModal('test-edit-modal');
     this.renderTests();
-    this.showToast(`Test "${record.TestName}" saved!`);
+    this.showToast(`Test "${record.TestName}" saved to Backend ✓`);
   },
 
   deleteTest(testId) {
@@ -1051,49 +1220,50 @@ const AdminApp = {
   },
 
   renderPackages() {
-    const tbody = document.getElementById('packages-table-body');
-    if (!tbody) return;
+    const container = document.getElementById('packages-mobile-cards');
+    if (!container) return;
 
     let packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
+    this.safeSetText('packages-count-badge', packages.length);
+
     const query = (document.getElementById('package-search-filter')?.value || '').toLowerCase();
-    if (query) packages = packages.filter(p => (p.PackageName + p.PackageCode + p.PackageID).toLowerCase().includes(query));
+    if (query) packages = packages.filter(p => `${p.PackageName} ${p.PackageCode} ${p.PackageID}`.toLowerCase().includes(query));
 
     if (packages.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="12" style="text-align:center; padding:20px; color:#64748B;">No packages found.</td></tr>`;
+      container.innerHTML = `<div class="item-mobile-card" style="text-align:center; color:#64748B;">No packages found in backend.</div>`;
       return;
     }
 
-    tbody.innerHTML = packages.map(p => {
+    container.innerHTML = packages.map(p => {
       const profit = Math.max(0, Number(p.OfferPrice || 0) - Number(p.B2BCost || 0));
       return `
-        <tr>
-          <td><strong>${p.PackageID}</strong></td>
-          <td><code>${p.PackageCode}</code></td>
-          <td><strong>${p.PackageName}</strong></td>
-          <td>${p.Category || '-'}</td>
-          <td><span class="status-pill status-assigned">${p.Parameters || '-'}</span></td>
-          <td class="strikethrough">₹${p.MRP}</td>
-          <td><strong class="green-text">₹${p.OfferPrice}</strong></td>
-          <td><span class="b2b-cell-text">₹${p.B2BCost || 0}</span></td>
-          <td><strong style="color:#045D49;">₹${profit}</strong></td>
-          <td><strong>${p.Featured === 'TRUE' ? '⭐ YES' : 'NO'}</strong></td>
-          <td><span class="status-pill status-assigned">${p.Status}</span></td>
-          <td>
-            <button class="btn-cancel" style="padding:4px 8px; font-size:11px;" onclick="AdminApp.openPackageModal('edit', '${p.PackageID}')">Edit</button>
-            <button class="btn-cancel" style="padding:4px 8px; font-size:11px; color:#DC2626;" onclick="AdminApp.deletePackage('${p.PackageID}')">Del</button>
-          </td>
-        </tr>
+        <div class="item-mobile-card">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <code>${p.PackageID} • ${p.PackageCode}</code>
+            <span class="status-pill status-assigned">${p.Featured === 'TRUE' ? '⭐ FEATURED' : p.Status}</span>
+          </div>
+          <strong style="display:block; font-size:13.5px; margin:4px 0;">📦 ${p.PackageName}</strong>
+          <div style="font-size:11px; color:#64748B;">${p.Parameters || ''}</div>
+          <div style="font-size:11.5px; display:flex; justify-content:space-between; background:#F8FAFC; padding:7px; border-radius:8px; margin:6px 0;">
+            <span>MRP: <s class="strikethrough">₹${p.MRP}</s></span>
+            <span>Price: <strong class="green-text">₹${p.OfferPrice}</strong></span>
+            <span>B2B: <strong class="b2b-color">₹${p.B2BCost}</strong></span>
+            <span>Profit: <strong class="green-text">+₹${profit}</strong></span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn-cancel" style="flex:1;" onclick="AdminApp.openPackageModal('edit', '${p.PackageID}')">✏️ Edit</button>
+            <button class="btn-cancel" style="color:#DC2626;" onclick="AdminApp.deletePackage('${p.PackageID}')">🗑️</button>
+          </div>
+        </div>
       `;
     }).join('');
   },
 
   openPackageModal(action, packageId = null) {
-    const modal = document.getElementById('package-edit-modal');
     document.getElementById('package-backend-form').reset();
-
     if (action === 'add') {
       this.editingPackageId = null;
-      document.getElementById('package-modal-title').innerText = '+ Add New Health Package';
+      document.getElementById('package-modal-title').innerText = '+ Add Health Package';
       document.getElementById('p-PackageID').value = 'PKG_' + Date.now().toString().slice(-4);
       document.getElementById('p-PackageID').readOnly = false;
     } else {
@@ -1102,26 +1272,20 @@ const AdminApp = {
       const packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
       const p = packages.find(item => item.PackageID === packageId);
       if (!p) return;
-
       document.getElementById('p-PackageID').value = p.PackageID;
       document.getElementById('p-PackageID').readOnly = true;
       document.getElementById('p-PackageCode').value = p.PackageCode || '';
       document.getElementById('p-PackageName').value = p.PackageName || '';
       document.getElementById('p-Category').value = p.Category || '';
-      document.getElementById('p-Description').value = p.Description || '';
-      document.getElementById('p-TestIDs').value = p.TestIDs || '';
       document.getElementById('p-Parameters').value = p.Parameters || '';
-      document.getElementById('p-Preparation').value = p.Preparation || '';
-      document.getElementById('p-FastingRequired').value = p.FastingRequired || 'No Fasting Required';
-      document.getElementById('p-SampleType').value = p.SampleType || '';
-      document.getElementById('p-TAT').value = p.TAT || '';
+      document.getElementById('p-TestIDs').value = p.TestIDs || '';
       document.getElementById('p-MRP').value = p.MRP || 0;
       document.getElementById('p-OfferPrice').value = p.OfferPrice || 0;
       document.getElementById('p-B2BCost').value = p.B2BCost || 0;
-      document.getElementById('p-Status').value = p.Status || 'Active';
       document.getElementById('p-Featured').value = p.Featured || 'FALSE';
+      document.getElementById('p-Status').value = p.Status || 'Active';
     }
-    modal.style.display = 'flex';
+    document.getElementById('package-edit-modal').style.display = 'flex';
   },
 
   savePackageRecord(e) {
@@ -1132,18 +1296,13 @@ const AdminApp = {
       PackageCode: document.getElementById('p-PackageCode').value.trim(),
       PackageName: document.getElementById('p-PackageName').value.trim(),
       Category: document.getElementById('p-Category').value.trim(),
-      Description: document.getElementById('p-Description').value.trim(),
-      TestIDs: document.getElementById('p-TestIDs').value.trim(),
       Parameters: document.getElementById('p-Parameters').value.trim(),
-      Preparation: document.getElementById('p-Preparation').value.trim(),
-      FastingRequired: document.getElementById('p-FastingRequired').value,
-      SampleType: document.getElementById('p-SampleType').value.trim(),
-      TAT: document.getElementById('p-TAT').value.trim(),
+      TestIDs: document.getElementById('p-TestIDs').value.trim(),
       MRP: Number(document.getElementById('p-MRP').value),
       OfferPrice: Number(document.getElementById('p-OfferPrice').value),
       B2BCost: Number(document.getElementById('p-B2BCost').value),
-      Status: document.getElementById('p-Status').value,
-      Featured: document.getElementById('p-Featured').value
+      Featured: document.getElementById('p-Featured').value,
+      Status: document.getElementById('p-Status').value
     };
 
     if (this.editingPackageId) {
@@ -1161,7 +1320,7 @@ const AdminApp = {
 
     this.closeModal('package-edit-modal');
     this.renderPackages();
-    this.showToast(`Package "${record.PackageName}" saved!`);
+    this.showToast(`Package "${record.PackageName}" saved to Backend ✓`);
   },
 
   deletePackage(packageId) {
@@ -1175,61 +1334,51 @@ const AdminApp = {
     this.renderPackages();
   },
 
+  /* =========================================================
+     PACKAGE MAPPING, REPORTS, CAROUSEL & SOCIAL
+     ========================================================= */
   initPackageMappingEngine() {
     const select = document.getElementById('map-target-package-select');
     if (!select) return;
     const packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
-    select.innerHTML = '<option value="">-- Choose Health Package --</option>' +
-      packages.map(p => `<option value="${p.PackageID}">${p.PackageName} (${p.PackageID})</option>`).join('');
-    if (packages.length > 0 && !this.currentPackageMappingId) {
+    select.innerHTML = packages.map(p => `<option value="${p.PackageID}">${p.PackageName}</option>`).join('');
+    if (packages.length > 0) {
       this.currentPackageMappingId = packages[0].PackageID;
-      select.value = packages[0].PackageID;
       this.handlePackageMappingSelection(packages[0].PackageID);
     }
   },
 
   handlePackageMappingSelection(pkgId) {
     this.currentPackageMappingId = pkgId;
-    if (!pkgId) return;
     const packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
     const tests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
     const pkg = packages.find(p => p.PackageID === pkgId);
     if (!pkg) return;
 
     const bundledIds = (pkg.TestIDs || '').split(',').map(s => s.trim()).filter(Boolean);
-    const availContainer = document.getElementById('map-available-tests-list');
-    if (availContainer) {
-      availContainer.innerHTML = tests.filter(t => !bundledIds.includes(t.TestID)).map(t => `
-        <label class="mapping-item">
-          <input type="checkbox" value="${t.TestID}" class="map-avail-chk">
-          <span><strong>${t.TestCode}</strong> - ${t.TestName} (₹${t.OfferPrice})</span>
-        </label>
-      `).join('');
-    }
+    document.getElementById('map-available-tests-list').innerHTML = tests.filter(t => !bundledIds.includes(t.TestID)).map(t => `
+      <label class="mapping-item">
+        <input type="checkbox" value="${t.TestID}" class="map-avail-chk">
+        <span>${t.TestName} (₹${t.OfferPrice})</span>
+      </label>
+    `).join('');
 
-    const bundledContainer = document.getElementById('map-bundled-tests-list');
     let totalMrp = 0, totalB2b = 0;
-    if (bundledContainer) {
-      bundledContainer.innerHTML = bundledIds.map(tid => {
-        const match = tests.find(t => t.TestID === tid);
-        if (match) { totalMrp += Number(match.MRP || 0); totalB2b += Number(match.B2BCost || 0); }
-        return `
-          <div class="mapping-item" style="justify-content:space-between;">
-            <span><strong>${tid}</strong>: ${match ? match.TestName : 'Test'}</span>
-            <button class="btn-cancel" style="padding:2px 8px; font-size:10px; color:#DC2626;" onclick="AdminApp.removeSingleTestFromPackage('${tid}')">✕</button>
-          </div>
-        `;
-      }).join('');
-    }
+    document.getElementById('map-bundled-tests-list').innerHTML = bundledIds.map(tid => {
+      const m = tests.find(t => t.TestID === tid);
+      if (m) { totalMrp += Number(m.MRP || 0); totalB2b += Number(m.B2BCost || 0); }
+      return `
+        <div class="mapping-item" style="justify-content:space-between;">
+          <span>${m ? m.TestName : tid}</span>
+          <button class="btn-cancel" style="padding:2px 6px; color:#DC2626;" onclick="AdminApp.removeSingleTestFromPackage('${tid}')">✕</button>
+        </div>
+      `;
+    }).join('');
 
-    const summaryEl = document.getElementById('map-selection-summary');
-    if (summaryEl) {
-      summaryEl.innerHTML = `<span>Tests: <strong>${bundledIds.length}</strong></span> | <span>Total MRP: <strong>₹${totalMrp}</strong></span> | <span>B2B Cost: <strong>₹${totalB2b}</strong></span>`;
-    }
+    document.getElementById('map-selection-summary').innerHTML = `Tests: <strong>${bundledIds.length}</strong> | MRP: <strong>₹${totalMrp}</strong> | B2B: <strong>₹${totalB2b}</strong>`;
   },
 
   addSelectedTestsToPackage() {
-    if (!this.currentPackageMappingId) return;
     const newIds = Array.from(document.querySelectorAll('.map-avail-chk:checked')).map(c => c.value);
     let packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
     const idx = packages.findIndex(p => p.PackageID === this.currentPackageMappingId);
@@ -1249,15 +1398,6 @@ const AdminApp = {
     this.handlePackageMappingSelection(this.currentPackageMappingId);
   },
 
-  removeAllTestsFromPackage() {
-    let packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
-    const idx = packages.findIndex(p => p.PackageID === this.currentPackageMappingId);
-    if (idx === -1) return;
-    packages[idx].TestIDs = '';
-    localStorage.setItem('selfcare_packages_admin_db', JSON.stringify(packages));
-    this.handlePackageMappingSelection(this.currentPackageMappingId);
-  },
-
   savePackageTestMapping() {
     const packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
     const pkg = packages.find(p => p.PackageID === this.currentPackageMappingId);
@@ -1266,7 +1406,7 @@ const AdminApp = {
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       Api.request('savePackage', pkg, false).catch(() => {});
     }
-    this.showToast(`Mapping saved for ${pkg.PackageName}!`);
+    this.showToast('Package mapping saved to Backend ✓');
   },
 
   populateReportBookingSelect() {
@@ -1274,16 +1414,14 @@ const AdminApp = {
     if (!select) return;
     const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
     select.innerHTML = '<option value="">-- Choose Booking ID --</option>' +
-      bookings.map(b => `<option value="${b.id || b.bookingId}">${b.id || b.bookingId} - ${b.patientName}</option>`).join('');
+      bookings.map(b => `<option value="${b.bookingId}">${b.bookingId} - ${b.patientName}</option>`).join('');
   },
 
   autofillReportPatient(bookingId) {
     const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const b = bookings.find(item => (item.id === bookingId || item.bookingId === bookingId));
+    const b = bookings.find(item => item.bookingId === bookingId);
     if (b) {
       document.getElementById('report-patient-info').value = `${b.patientName} (${b.patientPhone})`;
-      const cleanName = (b.patientName || 'PATIENT').toUpperCase().replace(/[^A-Z]/g, '');
-      document.getElementById('report-naming-tag').textContent = `${b.id || b.bookingId}_${cleanName}.pdf`;
     }
   },
 
@@ -1318,7 +1456,7 @@ const AdminApp = {
     if (!reportUrl) return;
 
     let bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const idx = bookings.findIndex(b => (b.id === bookingId || b.bookingId === bookingId));
+    const idx = bookings.findIndex(b => b.bookingId === bookingId);
     if (idx !== -1) {
       bookings[idx].reportUrl = reportUrl;
       bookings[idx].reportStatus = 'Report Ready';
@@ -1326,9 +1464,8 @@ const AdminApp = {
       if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
         Api.request('uploadReport', { bookingId, reportUrl, doctor, clinicalStatus }, false).catch(() => {});
       }
-      this.showToast(`Report for ${bookingId} published!`);
+      this.showToast(`Report for ${bookingId} published ✓`);
       document.getElementById('report-upload-form').reset();
-      this.renderBookingsTable();
     }
   },
 
@@ -1336,20 +1473,13 @@ const AdminApp = {
     const container = document.getElementById('carousel-cards-list');
     if (!container) return;
     const banners = JSON.parse(localStorage.getItem('selfcare_carousel_db') || '[]');
-    if (banners.length === 0) {
-      container.innerHTML = '<p style="color:#64748B;">No banners added yet.</p>';
-      return;
-    }
     container.innerHTML = banners.map((b, idx) => `
-      <div class="banner-admin-card">
-        <img src="${b.image}" alt="Banner" class="banner-preview-img" onerror="this.src='assets/images/logo.png'">
-        <div class="banner-card-info">
-          <h4>${b.title}</h4>
-          <p>${b.subtitle || ''}</p>
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
-            <span class="status-pill status-assigned">${b.status}</span>
-            <button class="btn-cancel" style="padding:4px 8px; font-size:11px; color:#DC2626;" onclick="AdminApp.deleteCarouselBanner(${idx})">Del</button>
-          </div>
+      <div class="item-mobile-card">
+        <strong>${b.title}</strong>
+        <p style="font-size:11px; color:#64748B;">${b.subtitle || ''}</p>
+        <div style="display:flex; justify-content:space-between; margin-top:8px;">
+          <span class="status-pill status-assigned">${b.status}</span>
+          <button class="btn-cancel" style="color:#DC2626;" onclick="AdminApp.deleteCarouselBanner(${idx})">Delete</button>
         </div>
       </div>
     `).join('');
@@ -1404,9 +1534,8 @@ const AdminApp = {
     if (!item) return;
 
     const title = item.TestName || item.PackageName;
-    const msg = `🌟 Selfcare Diagnostics - Special Offer!\n\nGet ${title} at just ₹${item.OfferPrice} (MRP: ₹${item.MRP}).\nBook home sample pickup: https://selfcarediagnostics.in?ref=${id}`;
-    document.getElementById('social-share-msg').value = msg;
-    document.getElementById('social-preview-box').innerHTML = msg.replace(/\n/g, '<br>');
+    document.getElementById('social-share-msg').value =
+      `🌟 Selfcare Diagnostics Offer!\n\nGet ${title} at just ₹${item.OfferPrice} (MRP: ₹${item.MRP}).\nBook home pickup: https://selfcarediagnostics.in?ref=${id}`;
   },
 
   shareOnWhatsApp() {
@@ -1414,17 +1543,13 @@ const AdminApp = {
     window.open(`https://wa.me/917010174890?text=${text}`, '_blank');
   },
 
-  shareOnFacebook() {
-    window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent('https://selfcarediagnostics.in')}`, '_blank');
-  },
-
   copyInstagramCaption() {
     navigator.clipboard.writeText(document.getElementById('social-share-msg').value);
-    this.showToast('Caption copied to clipboard!');
+    this.showToast('Caption copied ✓');
   },
 
   /* =========================================================
-     NAVIGATION, GLOBAL SEARCH & HELPERS
+     NAVIGATION & HELPERS
      ========================================================= */
   toggleDrawer() {
     document.getElementById('admin-drawer')?.classList.toggle('open');
@@ -1442,53 +1567,8 @@ const AdminApp = {
     document.getElementById(tabId)?.classList.add('active');
     document.querySelector(`.nav-item[data-tab="${tabId}"]`)?.classList.add('active');
 
-    if (tabId === 'tab-home') { this.renderHomeRevenueKPIs(); this.renderRevenueChart(this.currentChartPeriod); }
-    if (tabId === 'tab-finance') this.renderFinancialLedger();
-    if (tabId === 'tab-bookings') this.renderBookingsTable();
-    if (tabId === 'tab-customers') this.renderCustomersTable();
-    if (tabId === 'tab-technicians') this.renderTechnicians();
-
     this.closeDrawer();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  },
-
-  handleGlobalSearch(query) {
-    const q = (query || '').trim().toLowerCase();
-    const dropdown = document.getElementById('global-search-results-dropdown');
-    const clearBtn = document.getElementById('btn-clear-search');
-    if (!q) { dropdown.style.display = 'none'; clearBtn.style.display = 'none'; return; }
-    clearBtn.style.display = 'block';
-
-    const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const customers = JSON.parse(localStorage.getItem('selfcare_admin_customers_cache') || '[]');
-    const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-
-    const mBookings = bookings.filter(b => `${b.id} ${b.bookingId} ${b.patientName} ${b.patientPhone}`.toLowerCase().includes(q));
-    const mCust = customers.filter(c => `${c.name} ${c.phone} ${c.customerId}`.toLowerCase().includes(q));
-    const mTechs = techs.filter(t => `${t.name} ${t.id} ${t.zone}`.toLowerCase().includes(q));
-
-    let html = '';
-    if (mBookings.length) {
-      html += `<div class="search-result-group-title">Bookings (${mBookings.length})</div>` +
-        mBookings.slice(0, 3).map(b => `<div class="search-result-row" onclick="AdminApp.switchTab('tab-bookings')"><strong>${b.id || b.bookingId} - ${b.patientName}</strong><small>₹${b.totalAmount || 0}</small></div>`).join('');
-    }
-    if (mCust.length) {
-      html += `<div class="search-result-group-title">Customers (${mCust.length})</div>` +
-        mCust.slice(0, 3).map(c => `<div class="search-result-row" onclick="AdminApp.switchTab('tab-customers')"><strong>${c.name} (${c.phone})</strong><small>Pass: ${c.password}</small></div>`).join('');
-    }
-    if (mTechs.length) {
-      html += `<div class="search-result-group-title">Technicians / Captains (${mTechs.length})</div>` +
-        mTechs.slice(0, 3).map(t => `<div class="search-result-row" onclick="AdminApp.switchTab('tab-technicians')"><strong>${t.name} [${t.id}]</strong><small>${t.zone}</small></div>`).join('');
-    }
-
-    dropdown.innerHTML = html || `<div style="padding:14px; text-align:center; font-size:12px; color:#64748B;">No matches found</div>`;
-    dropdown.style.display = 'block';
-  },
-
-  clearGlobalSearch() {
-    document.getElementById('admin-global-search-input').value = '';
-    document.getElementById('global-search-results-dropdown').style.display = 'none';
-    document.getElementById('btn-clear-search').style.display = 'none';
   },
 
   safeSetText(id, text) {
@@ -1503,7 +1583,7 @@ const AdminApp = {
     toast.className = 'admin-toast';
     toast.textContent = message;
     container.appendChild(toast);
-    setTimeout(() => toast.remove(), 3200);
+    setTimeout(() => toast.remove(), 3000);
   },
 
   closeModal(id) {
@@ -1512,22 +1592,10 @@ const AdminApp = {
   },
 
   async forceSyncCloud() {
-    this.showToast('Syncing Bookings, Customers, Staff & Catalog...');
-    await Promise.all([
-      this.loadAllBookings(),
-      this.loadAllCustomers(),
-      this.loadAllTechnicians(),
-      this.loadAllTests(),
-      this.loadAllPackages()
-    ]);
-    this.renderHomeRevenueKPIs();
-    this.renderFinancialLedger();
-    this.renderBookingsTable();
-    this.renderCustomersTable();
-    this.renderTechnicians();
-    this.renderTests();
-    this.renderPackages();
-    this.showToast('All Data Synchronized ✓');
+    this.showToast('Syncing all data with Backend...');
+    await this.syncEverythingFromBackend();
+    this.refreshAllViews();
+    this.showToast('Backend Sync Complete ✓');
   },
 
   logout() {
