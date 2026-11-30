@@ -102,13 +102,22 @@ const WalletApp = {
     this.render();
   },
 
+  getTotalLifetimeCashCollected() {
+    return (this.completedTrips || []).reduce((sum, t) => {
+      if (t && t.isCash) {
+        return sum + Number(t.finalAmount || t.totalAmount || 0);
+      }
+      return sum;
+    }, 0);
+  },
+
   /**
    * STRICT SETTLEMENT RULE:
-   * Cash NEVER resets automatically. It clears ONLY when:
+   * Cash clears ONLY when:
    * 1. Technician pays via Razorpay (valid razorpay_payment_id), OR
-   * 2. Admin explicitly pushes "Cash Settled" with adminPushToken / timestamp newer than pending cash.
+   * 2. Admin explicitly clicks "Settle to ₹0" in Admin OS (updates CashSettledTotal in Technicians sheet).
    */
-  applyVerifiedSettlement({ refId, sourceLabel, amountSettled }) {
+  applyVerifiedSettlement({ refId, sourceLabel, amountSettled, settledAt }) {
     const clearedAmt = Number(amountSettled || this.wallet.codCashHeld || 0);
     if (clearedAmt <= 0 && Number(this.wallet.codCashHeld || 0) <= 0) return;
 
@@ -116,7 +125,7 @@ const WalletApp = {
     this.wallet.codPendingSinceDate = '';
     this.wallet.cashSettlementStatus = 'SETTLED';
     this.wallet.lastSettlementRef = refId;
-    this.wallet.lastSettledAt = new Date().toISOString();
+    this.wallet.lastSettledAt = settledAt || new Date().toISOString();
 
     this.wallet.ledger.unshift({
       id: refId,
@@ -124,7 +133,7 @@ const WalletApp = {
       title: `SETTLED • ${sourceLabel}`,
       sub: `Ref: ${refId} • Bookings & Wallet Unlocked`,
       amount: clearedAmt,
-      date: new Date().toISOString()
+      date: this.wallet.lastSettledAt
     });
 
     this.saveWalletData();
@@ -135,41 +144,51 @@ const WalletApp = {
     if (due <= 0) return;
 
     try {
-      // Check explicit Admin Push flag in localStorage (only when admin explicitly pushed)
+      // 1. Check same-device Admin Push flag in localStorage
       const settleMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
       const localAdminEntry = settleMap[this.currentCaptain.id];
-      if (
-        localAdminEntry &&
-        localAdminEntry.adminPushed === true &&
-        localAdminEntry.status === 'CASH_SETTLED' &&
-        localAdminEntry.settlementId &&
-        localAdminEntry.settlementId !== this.wallet.lastSettlementRef
-      ) {
-        this.applyVerifiedSettlement({
-          refId: localAdminEntry.settlementId,
-          sourceLabel: 'Cash Settled by Admin',
-          amountSettled: due
-        });
-        return;
+      if (localAdminEntry && Number(localAdminEntry.cashInHand) === 0 && localAdminEntry.settledAt) {
+        const settleRef = `ADMIN_${localAdminEntry.settledAt}`;
+        const isNewerThanLast = !this.wallet.lastSettledAt || new Date(localAdminEntry.settledAt) > new Date(this.wallet.lastSettledAt);
+        if (isNewerThanLast && settleRef !== this.wallet.lastSettlementRef) {
+          this.applyVerifiedSettlement({
+            refId: settleRef,
+            sourceLabel: 'Cash Settled by Admin',
+            amountSettled: due,
+            settledAt: localAdminEntry.settledAt
+          });
+          return;
+        }
       }
 
-      // Check backend API ONLY for explicit Admin Cash Settlement Push
+      // 2. Check Google Sheet Technicians row via backend API
       if (navigator.onLine && typeof Api !== 'undefined') {
         const res = await Api.request('getCaptainProfileAndRatings', { captainId: this.currentCaptain.id });
         const cap = res?.captain;
-        if (
-          cap &&
-          cap.adminCashSettledPush === true &&
-          cap.cashSettlementStatus === 'CASH_SETTLED' &&
-          cap.settlementPushId &&
-          cap.settlementPushId !== this.wallet.lastSettlementRef
-        ) {
-          this.applyVerifiedSettlement({
-            refId: cap.settlementPushId,
-            sourceLabel: 'Cash Settled by Admin',
-            amountSettled: due
-          });
-          Utils.showToast('Admin confirmed your cash settlement! Bookings unlocked.', 'success');
+        if (cap) {
+          const sheetSettledTotal = Number(cap.cashSettledTotal || 0);
+          const sheetSettledAt = String(cap.lastSettledAt || '').trim();
+          const sheetStatus = String(cap.cashSettlementStatus || '').trim().toLowerCase();
+          const lifetimeCash = this.getTotalLifetimeCashCollected();
+
+          const isSettledInSheet =
+            (sheetStatus === 'cash settled' || sheetStatus === 'cash_settled' || sheetStatus === 'settled') &&
+            sheetSettledAt !== '' &&
+            (!this.wallet.lastSettledAt || new Date(sheetSettledAt) > new Date(this.wallet.lastSettledAt)) &&
+            (lifetimeCash === 0 || sheetSettledTotal >= lifetimeCash);
+
+          if (isSettledInSheet) {
+            const settleRef = `ADMIN_${sheetSettledAt}`;
+            this.applyVerifiedSettlement({
+              refId: settleRef,
+              sourceLabel: 'Cash Settled by Admin',
+              amountSettled: due,
+              settledAt: sheetSettledAt
+            });
+            if (typeof Utils !== 'undefined' && Utils.showToast) {
+              Utils.showToast('Admin confirmed your cash settlement! Bookings unlocked.', 'success');
+            }
+          }
         }
       }
     } catch (e) {}
@@ -493,6 +512,16 @@ const WalletApp = {
               status: 'CASH_SETTLED',
               settledVia: 'RAZORPAY',
               razorpayPaymentId: response.razorpay_payment_id
+            }).catch(() => {});
+
+            // Also update Technicians sheet CashSettledTotal so Admin OS sees ₹0 Cash in Hand
+            const lifetimeCash = this.getTotalLifetimeCashCollected();
+            Api.request('settleTechnicianCash', {
+              techId: this.currentCaptain.id,
+              techName: this.currentCaptain.name,
+              cashInHand: 0,
+              cashSettledTotal: Math.max(lifetimeCash, fullDue),
+              status: 'Cash Settled'
             }).catch(() => {});
           }
           Utils.showToast(`₹${fullDue} Cash Settled! Bookings & Wallet unlocked.`, 'success');

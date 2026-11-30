@@ -1,10 +1,10 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.5.0
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.6.0
  * Features:
  * - Foreground & Background Firebase FCM Live Notification Pop-Up Handler
  * - Same-Day Household / Same-Person Add-On Fee Rule (₹50) + Regular ₹150 / ₹250
- * - Strict Cash Settlement Lock (Blocks bookings whenever COD cash > 0)
+ * - Strict Cash Settlement Lock (Blocks bookings whenever COD cash > 0, auto-unlocks when Admin settles in Sheet)
  * - Routes Wallet -> wallet.html, ILD -> ild.html, New Booking -> newbookings.html
  */
 
@@ -62,6 +62,8 @@ const HomeCollectionApp = {
     codCashHeld: 0,
     codPendingSinceDate: '',
     cashSettlementStatus: '',
+    lastSettlementRef: '',
+    lastSettledAt: '',
     bank: { holderName: '', upiId: '', accountNo: '', ifsc: '' },
     ledger: []
   },
@@ -271,8 +273,9 @@ const HomeCollectionApp = {
       if (['selfcare_admin_delivery_lab', 'selfcare_delivery_lab_config', 'selfcare_default_delivery_lab', 'selfcare_app_settings'].includes(ev.key)) {
         this.loadAdminDeliveryLabFromStorage();
       }
-      if (ev.key === `selfcare_hc_wallet_${this.currentCaptain.id}`) {
+      if (ev.key === `selfcare_hc_wallet_${this.currentCaptain.id}` || ev.key === 'selfcare_tech_cash_settlement_status') {
         this.loadWalletData();
+        this.syncAdminCashSettlementStatus();
         this.updateHeaderWalletBadge();
         this.updateCashSettlementLockBanner();
       }
@@ -282,6 +285,7 @@ const HomeCollectionApp = {
       if (document.visibilityState === 'visible') {
         this.loadWalletData();
         this.loadTripsData();
+        this.syncAdminCashSettlementStatus();
         this.updateHeaderWalletBadge();
         this.updateCashSettlementLockBanner();
         this.renderPerformanceStats();
@@ -682,6 +686,78 @@ const HomeCollectionApp = {
     Utils.showToast('Profile, Location & UPI details saved!', 'success');
   },
 
+  async syncAdminCashSettlementStatus() {
+    if (!this.currentCaptain) return;
+    const due = Math.max(0, Number(this.wallet.codCashHeld || 0));
+    if (due <= 0) return;
+
+    try {
+      // 1. Local storage check
+      const settleMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
+      const localEntry = settleMap[this.currentCaptain.id];
+      if (localEntry && Number(localEntry.cashInHand) === 0 && localEntry.settledAt) {
+        const refId = `ADMIN_${localEntry.settledAt}`;
+        const isNewer = !this.wallet.lastSettledAt || new Date(localEntry.settledAt) > new Date(this.wallet.lastSettledAt);
+        if (isNewer && refId !== this.wallet.lastSettlementRef) {
+          this.wallet.codCashHeld = 0;
+          this.wallet.codPendingSinceDate = '';
+          this.wallet.cashSettlementStatus = 'SETTLED';
+          this.wallet.lastSettlementRef = refId;
+          this.wallet.lastSettledAt = localEntry.settledAt;
+          this.wallet.ledger.unshift({
+            id: refId,
+            type: 'SETTLED',
+            title: 'SETTLED • Cash Settled by Admin',
+            sub: `Ref: ${refId} • Bookings & Wallet Unlocked`,
+            amount: due,
+            date: localEntry.settledAt
+          });
+          this.saveWalletData();
+          this.updateDashboardBoxCounts();
+          return;
+        }
+      }
+
+      // 2. Backend Sheet check
+      if (navigator.onLine && typeof Api !== 'undefined') {
+        const res = await Api.request('getCaptainProfileAndRatings', { captainId: this.currentCaptain.id });
+        const cap = res?.captain;
+        if (cap) {
+          const sheetSettledTotal = Number(cap.cashSettledTotal || 0);
+          const sheetSettledAt = String(cap.lastSettledAt || '').trim();
+          const sheetStatus = String(cap.cashSettlementStatus || '').trim().toLowerCase();
+          const lifetimeCash = (this.completedTrips || []).reduce((s, t) => s + (t?.isCash ? Number(t.finalAmount || t.totalAmount || 0) : 0), 0);
+
+          const isSettledInSheet =
+            (sheetStatus === 'cash settled' || sheetStatus === 'cash_settled' || sheetStatus === 'settled') &&
+            sheetSettledAt !== '' &&
+            (!this.wallet.lastSettledAt || new Date(sheetSettledAt) > new Date(this.wallet.lastSettledAt)) &&
+            (lifetimeCash === 0 || sheetSettledTotal >= lifetimeCash);
+
+          if (isSettledInSheet) {
+            const refId = `ADMIN_${sheetSettledAt}`;
+            this.wallet.codCashHeld = 0;
+            this.wallet.codPendingSinceDate = '';
+            this.wallet.cashSettlementStatus = 'SETTLED';
+            this.wallet.lastSettlementRef = refId;
+            this.wallet.lastSettledAt = sheetSettledAt;
+            this.wallet.ledger.unshift({
+              id: refId,
+              type: 'SETTLED',
+              title: 'SETTLED • Cash Settled by Admin',
+              sub: `Ref: ${refId} • Bookings & Wallet Unlocked`,
+              amount: due,
+              date: sheetSettledAt
+            });
+            this.saveWalletData();
+            this.updateDashboardBoxCounts();
+            this.syncStateToServiceWorker();
+          }
+        }
+      }
+    } catch (e) {}
+  },
+
   async syncCaptainProfileAndRatings() {
     if (!this.currentCaptain) return;
     if (navigator.onLine && typeof Api !== 'undefined') {
@@ -695,6 +771,7 @@ const HomeCollectionApp = {
             reviews: Array.isArray(res.ratings.reviews) ? res.ratings.reviews : []
           };
         }
+        await this.syncAdminCashSettlementStatus();
       } catch (e) {}
     }
     this.renderProfileView();
@@ -849,10 +926,6 @@ const HomeCollectionApp = {
     if (this.selectedDashboardBox === 'ACTIVE') this.renderActiveTrips();
   },
 
-  /* =========================================================
-     SAME-DAY HOUSEHOLD / SAME-PERSON ADD-ON DETECTOR (₹50)
-     - Checks active, completed & earlier incoming orders for same date + mobile/address
-     ========================================================= */
   hasEarlierSameDayHouseholdBooking(b, allKnownBookings = []) {
     const targetDate = this.normalizeBookingDateYmd(b.collectionDate || b.date || b.appointmentDate) || this.getLocalYmd(new Date());
     const targetPhone = String(b.patientPhone || b.PatientPhone || '').replace(/\D/g, '').slice(-10);
@@ -889,7 +962,6 @@ const HomeCollectionApp = {
 
       if (!sameMobile && !sameAddress) continue;
 
-      // Completed or Active booking always counts as the primary visit
       const isAlreadyDoneOrActive = (
         this.completedTrips.some(c => c.bookingId === otherId) ||
         this.activeTrips.some(a => a.bookingId === otherId) ||
@@ -899,7 +971,6 @@ const HomeCollectionApp = {
       );
       if (isAlreadyDoneOrActive) return true;
 
-      // If both are pending, whichever was created earlier is primary; later one is ₹50 add-on
       const otherCreated = new Date(other.createdAt || other.CreatedAt || 0).getTime();
       if (otherCreated > 0 && targetCreated > 0 && otherCreated < targetCreated) {
         return true;
@@ -951,6 +1022,7 @@ const HomeCollectionApp = {
 
   async syncBookings(showToast = false) {
     this.loadAdminDeliveryLabFromStorage();
+    await this.syncAdminCashSettlementStatus();
     this.updateCashSettlementLockBanner();
 
     if (this.isCashSettlementBlocked()) {
