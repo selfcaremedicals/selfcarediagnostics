@@ -78,7 +78,6 @@ const WalletApp = {
     } catch (e) {}
   },
 
-  // Keeps global booking lock synchronized for live orders screen
   syncBookingLockFlag() {
     const due = Math.max(0, Number(this.wallet.codCashHeld || 0));
     const isLocked = due > 0;
@@ -111,12 +110,6 @@ const WalletApp = {
     }, 0);
   },
 
-  /**
-   * STRICT SETTLEMENT RULE:
-   * Cash clears ONLY when:
-   * 1. Technician pays via Razorpay (valid razorpay_payment_id), OR
-   * 2. Admin explicitly clicks "Settle to ₹0" in Admin OS (updates CashSettledTotal in Technicians sheet).
-   */
   applyVerifiedSettlement({ refId, sourceLabel, amountSettled, settledAt }) {
     const clearedAmt = Number(amountSettled || this.wallet.codCashHeld || 0);
     if (clearedAmt <= 0 && Number(this.wallet.codCashHeld || 0) <= 0) return;
@@ -144,7 +137,6 @@ const WalletApp = {
     if (due <= 0) return;
 
     try {
-      // 1. Check same-device Admin Push flag in localStorage
       const settleMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
       const localAdminEntry = settleMap[this.currentCaptain.id];
       if (localAdminEntry && Number(localAdminEntry.cashInHand) === 0 && localAdminEntry.settledAt) {
@@ -161,7 +153,6 @@ const WalletApp = {
         }
       }
 
-      // 2. Check Google Sheet Technicians row via backend API
       if (navigator.onLine && typeof Api !== 'undefined') {
         const res = await Api.request('getCaptainProfileAndRatings', { captainId: this.currentCaptain.id });
         const cap = res?.captain;
@@ -244,26 +235,29 @@ const WalletApp = {
 
   render() {
     const w = this.wallet;
-    const withdrawable = Math.max(0, Math.floor(Number(w.availableBalance || 0)));
+    const rawBal = Math.floor(Number(w.availableBalance || 0));
+    const withdrawable = Math.max(0, rawBal);
+    const balDisplay = rawBal < 0 ? `-₹${Math.abs(rawBal)}` : `₹${rawBal}`;
     const codDue = Math.max(0, Number(w.codCashHeld || 0));
     const hasPendingCash = codDue > 0;
     const todayEarned = this.getTodayEarnedAmount();
     const inWindow = this.isWithinWithdrawalWindow();
 
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('w-header-bal', `₹${withdrawable}`);
-    set('hc-wallet-avail', `₹${withdrawable}`);
+    set('w-header-bal', balDisplay);
+    set('hc-wallet-avail', balDisplay);
+    const availEl = document.getElementById('hc-wallet-avail');
+    if (availEl) availEl.style.color = rawBal < 0 ? '#DC2626' : '';
+
     set('hc-wallet-total', `₹${w.totalEarned || 0}`);
     set('hc-wallet-today-hold', `₹${todayEarned}`);
 
-    // Top Booking Lock Alert
     const lockBanner = document.getElementById('hc-booking-lock-alert');
     if (lockBanner) {
       lockBanner.style.display = hasPendingCash ? 'flex' : 'none';
       set('hc-lock-cash-amt', `₹${codDue}`);
     }
 
-    // Cash to Settle Tile
     const codEl = document.getElementById('hc-wallet-cod');
     if (codEl) {
       codEl.innerHTML = hasPendingCash
@@ -271,10 +265,12 @@ const WalletApp = {
         : `<span style="color:#059669; font-weight:900;">₹0 • ✅ Settled</span>`;
     }
 
-    // Withdrawal Window Pill
     const noteEl = document.getElementById('hc-withdraw-window-note');
     if (noteEl) {
-      if (hasPendingCash) {
+      if (rawBal < 0) {
+        noteEl.style.color = '#DC2626';
+        noteEl.textContent = `⚠️ Penalty Due (${balDisplay}) • Auto-adjusted on next trip`;
+      } else if (hasPendingCash) {
         noteEl.style.color = '#DC2626';
         noteEl.textContent = `🔒 Locked • Settle ₹${codDue} Cash First`;
       } else if (inWindow) {
@@ -286,12 +282,10 @@ const WalletApp = {
       }
     }
 
-    // Razorpay Settle Cash Box
     const codBox = document.getElementById('hc-cod-settle-box');
     set('hc-cod-due-inline', `₹${codDue}`);
     if (codBox) codBox.style.display = hasPendingCash ? 'flex' : 'none';
 
-    // Withdraw Button State
     const btn = document.getElementById('hc-withdraw-main-btn');
     if (btn) {
       if (hasPendingCash) {
@@ -326,7 +320,7 @@ const WalletApp = {
     }
 
     ledgerBox.innerHTML = w.ledger.map(item => {
-      const color = item.type === 'CREDIT' ? '#059669' : (item.type === 'SETTLED' ? '#0284C7' : '#0F172A');
+      const color = item.type === 'CREDIT' ? '#059669' : (item.type === 'SETTLED' ? '#0284C7' : '#DC2626');
       const prefix = item.type === 'CREDIT' ? '+' : (item.type === 'SETTLED' ? '✓ ' : '- ');
       return `
         <div class="hc-ledger-row">
@@ -514,7 +508,6 @@ const WalletApp = {
               razorpayPaymentId: response.razorpay_payment_id
             }).catch(() => {});
 
-            // Also update Technicians sheet CashSettledTotal so Admin OS sees ₹0 Cash in Hand
             const lifetimeCash = this.getTotalLifetimeCashCollected();
             Api.request('settleTechnicianCash', {
               techId: this.currentCaptain.id,

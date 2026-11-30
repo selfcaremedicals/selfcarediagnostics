@@ -1,12 +1,11 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.7.0
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.8.0
  * Features:
+ * - Endless Rapido-Style Alert (Stays visible & rings until Accept, Decline, or Another Tech Accepts)
+ * - Post-Accept Trip Cancellation with Time-Based Wallet Penalty (₹50 / ₹100 / ₹125 / ₹150) & Warning Modal
+ * - Supports Negative Wallet Balance when Balance < Penalty
  * - First-Time Login Permission Wizard (Notification + GPS + Battery Settings)
- * - Rapido-Style Continuous Sound, Vibration & Heads-Up Loop until Accept/Decline
- * - Auto-Detect "You missed that order!" when another technician accepts first
- * - Same-Day Household / Same-Person Add-On Fee Rule (₹50) + Regular ₹150 / ₹250
- * - Strict Cash Settlement Lock & Live 10 km Dispatch
  */
 
 const HomeCollectionApp = {
@@ -33,6 +32,7 @@ const HomeCollectionApp = {
   selectedDashboardBox: 'ACTIVE',
   _fcmOnMessageBound: false,
   _audioCtx: null,
+  _pendingCancelBookingId: null,
 
   historyPeriodFilter: 'DAY',
   historyTypeFilter: 'ALL',
@@ -286,11 +286,8 @@ const HomeCollectionApp = {
     this.toggleDuty(savedOnline, true);
 
     if (savedNotif) this.initFcmPushNotifications();
-
-    // First-time login permission & battery setup wizard
     this.checkFirstTimeCaptainPermissions();
 
-    // Unlock Web Audio on first user touch anywhere
     const unlockAudioOnce = () => {
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -303,7 +300,6 @@ const HomeCollectionApp = {
     document.addEventListener('touchstart', unlockAudioOnce, { once: true });
     document.addEventListener('click', unlockAudioOnce, { once: true });
 
-    // Listen to Service Worker actions (Accept / Decline from lock screen notification)
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (event) => {
         const msg = event.data || {};
@@ -345,7 +341,7 @@ const HomeCollectionApp = {
   },
 
   /* ==========================================================================
-     FIRST-TIME CAPTAIN PERMISSION SETUP (NOTIFICATION + GPS + BATTERY GUIDE)
+     FIRST-TIME CAPTAIN PERMISSION SETUP
      ========================================================================== */
   checkFirstTimeCaptainPermissions() {
     try {
@@ -455,7 +451,10 @@ const HomeCollectionApp = {
 
   updateHeaderWalletBadge() {
     const el = document.getElementById('hc-header-wallet');
-    if (el) el.textContent = `₹${Number(this.wallet.availableBalance || 0)}`;
+    if (!el) return;
+    const bal = Number(this.wallet.availableBalance || 0);
+    el.textContent = bal < 0 ? `-₹${Math.abs(bal)}` : `₹${bal}`;
+    el.style.color = bal < 0 ? '#DC2626' : '';
   },
 
   isCashSettlementBlocked() {
@@ -691,7 +690,6 @@ const HomeCollectionApp = {
     } else {
       this.notificationsEnabled = false;
       localStorage.setItem('selfcare_hc_notif_enabled', 'false');
-      this.stopContinuousAlertLoop();
       this.syncStateToServiceWorker();
     }
     this.updateNotifUiState();
@@ -1251,9 +1249,11 @@ const HomeCollectionApp = {
       } else return;
 
       const custCoords = this.extractCustomerCoordinates(b);
-      if (!custCoords || !hasTechGps) return;
-      const distanceKm = Number(this.calculateDistanceKm(techLat, techLng, custCoords.lat, custCoords.lng).toFixed(2));
-      if (distanceKm > this.MAX_DISPATCH_RADIUS_KM) return;
+      let distanceKm = 0.5;
+      if (custCoords && hasTechGps) {
+        distanceKm = Number(this.calculateDistanceKm(techLat, techLng, custCoords.lat, custCoords.lng).toFixed(2));
+        if (distanceKm > this.MAX_DISPATCH_RADIUS_KM) return;
+      }
 
       const deliveryLab = this.extractDeliveryLabDetails(b);
       const feeInfo = this.evaluateVisitFee(b, rawBookings);
@@ -1285,8 +1285,8 @@ const HomeCollectionApp = {
     this.updateDashboardBoxCounts();
     if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
 
-    // Keep triggering Rapido popup for any pending order until accepted or declined
-    if (this.isOnline && this.notificationsEnabled && !this.popupOrder && this.incomingOrders.length > 0) {
+    // Endless Rapido popup until Accept, Decline, or Another Tech Accepts
+    if (this.isOnline && !this.popupOrder && this.incomingOrders.length > 0) {
       const pendingOrder = this.incomingOrders.find(o => !this.declinedIds.has(o.bookingId));
       if (pendingOrder) {
         this.seenAlertIds.add(pendingOrder.bookingId);
@@ -1388,6 +1388,7 @@ const HomeCollectionApp = {
     setTxt('hc-rap-address', order.address || 'Saved GPS Location');
     setTxt('hc-rap-slot', `Drop Lab: ${labInfo.name} • ${order.timeSlot || 'Scheduled'}`);
     setTxt('hc-rap-tests', `Tests: ${testSummary}`);
+    setTxt('hc-rapido-ring-badge', 'LIVE');
 
     const payBadge = document.getElementById('hc-rap-payment-badge');
     if (payBadge) {
@@ -1405,7 +1406,7 @@ const HomeCollectionApp = {
       }
       this.playRapidoAlertTone();
 
-      if ('serviceWorker' in navigator && Notification.permission === 'granted') {
+      if (this.notificationsEnabled && 'serviceWorker' in navigator && Notification.permission === 'granted') {
         navigator.serviceWorker.ready.then(swReg => {
           swReg.showNotification(`🛵 NEW PICKUP • ₹${order.techEarning} (${order.distanceKm} km)`, {
             body: `${order.patientName || 'Customer'} • ${order.address || 'Home Visit'}\nTap Accept or Decline now!`,
@@ -1488,6 +1489,182 @@ const HomeCollectionApp = {
         });
       }).catch(() => {});
     }
+  },
+
+  /* ==========================================================================
+     POST-ACCEPT TRIP CANCELLATION & TIERED WALLET PENALTY CALCULATOR
+     - > 10 hrs before slot: ₹0 (Free)
+     - 5 to 10 hrs before slot: ₹50
+     - 2 to 5 hrs before slot: ₹100
+     - 1 to 2 hrs before slot: ₹125
+     - <= 1 hr before slot (or past): ₹150
+     ========================================================================== */
+  parseCollectionDateTime(trip) {
+    const ymd = this.normalizeBookingDateYmd(trip.collectionDate || trip.date || trip.appointmentDate) || this.getLocalYmd(new Date());
+    const parts = ymd.split('-').map(Number);
+    const dt = new Date(parts[0], parts[1] - 1, parts[2], 8, 0, 0, 0);
+
+    const slotStr = String(trip.timeSlot || '').trim();
+    const startPart = slotStr.split(/[-–to]/i)[0].trim();
+    const match = startPart.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/i);
+    if (match) {
+      let hrs = parseInt(match[1], 10);
+      const mins = parseInt(match[2] || '0', 10);
+      const ampm = match[3] ? match[3].toUpperCase() : '';
+      if (ampm === 'PM' && hrs < 12) hrs += 12;
+      if (ampm === 'AM' && hrs === 12) hrs = 0;
+      dt.setHours(hrs, mins, 0, 0);
+    }
+    return dt;
+  },
+
+  calculateCancellationPenalty(trip) {
+    const slotDt = this.parseCollectionDateTime(trip);
+    const now = new Date();
+    const diffHours = (slotDt.getTime() - now.getTime()) / (1000 * 60 * 60);
+
+    let penalty = 0;
+    let slabLabel = 'More than 10 hours before slot (Free Cancellation)';
+
+    if (diffHours <= 1) {
+      penalty = 150;
+      slabLabel = 'Within 1 hour of collection time';
+    } else if (diffHours <= 2) {
+      penalty = 125;
+      slabLabel = 'Within 2 hours of collection time';
+    } else if (diffHours <= 5) {
+      penalty = 100;
+      slabLabel = 'Within 5 hours of collection time';
+    } else if (diffHours <= 10) {
+      penalty = 50;
+      slabLabel = 'Within 10 hours of collection time';
+    }
+
+    const formattedSlot = `${this.normalizeBookingDateYmd(trip.collectionDate)} • ${trip.timeSlot || 'Scheduled'}`;
+    const hrsText = diffHours > 0 ? `${diffHours.toFixed(1)} hrs remaining` : 'Slot time started/passed';
+    return { penalty, diffHours, slabLabel, formattedSlot, hrsText };
+  },
+
+  openCancelTripWarningModal(bookingId) {
+    const trip = this.activeTrips.find(t => t.bookingId === bookingId);
+    if (!trip) return;
+    this._pendingCancelBookingId = bookingId;
+
+    const info = this.calculateCancellationPenalty(trip);
+    const currentBal = Number(this.wallet.availableBalance || 0);
+    const projectedBal = currentBal - info.penalty;
+    const projectedText = projectedBal < 0 ? `-₹${Math.abs(projectedBal)}` : `₹${projectedBal}`;
+    const currentText = currentBal < 0 ? `-₹${Math.abs(currentBal)}` : `₹${currentBal}`;
+
+    let modal = document.getElementById('hc-cancel-trip-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'hc-cancel-trip-modal';
+      modal.className = 'hc-modal-overlay';
+      modal.style.zIndex = '99995';
+      document.body.appendChild(modal);
+    }
+
+    modal.innerHTML = `
+      <div class="hc-modal-card" style="max-width:410px; border:2px solid #DC2626;">
+        <div style="font-size:30px; text-align:center; margin-bottom:4px;">⚠️</div>
+        <h3 style="text-align:center; color:#DC2626; margin-bottom:4px;">Cancel Accepted Order?</h3>
+        <p style="text-align:center; font-size:12px; color:#475569; margin-bottom:12px;">
+          Booking <strong>${Utils.escapeHtml(trip.bookingId)}</strong> • ${Utils.escapeHtml(trip.patientName)}
+        </p>
+
+        <div style="background:#FEF2F2; border:1.5px solid #FCA5A5; border-radius:14px; padding:12px; margin-bottom:12px; font-size:12px; color:#7F1D1D;">
+          <div style="margin-bottom:4px;">⏰ <strong>Collection Slot:</strong> ${Utils.escapeHtml(info.formattedSlot)}</div>
+          <div style="margin-bottom:8px;">⏳ <strong>Time Left:</strong> ${Utils.escapeHtml(info.hrsText)} (${Utils.escapeHtml(info.slabLabel)})</div>
+          <div style="padding-top:8px; border-top:1px dashed #F87171; display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-weight:800;">Cancellation Penalty:</span>
+            <strong style="font-size:18px; color:#DC2626;">- ₹${info.penalty}</strong>
+          </div>
+          <div style="margin-top:6px; font-size:11px; display:flex; justify-content:space-between;">
+            <span>Current Wallet: <b>${currentText}</b></span>
+            <span>After Cancel: <b style="color:${projectedBal < 0 ? '#DC2626' : '#0F172A'};">${projectedText}</b></span>
+          </div>
+        </div>
+
+        <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:9px 10px; font-size:10.5px; color:#475569; line-height:1.45; margin-bottom:14px;">
+          <strong>Cancellation Deduction Rules:</strong><br>
+          • 10 hrs before slot: <b>₹50</b> &nbsp;|&nbsp; 5 hrs before: <b>₹100</b><br>
+          • 2 hrs before slot: <b>₹125</b> &nbsp;|&nbsp; 1 hr before: <b>₹150</b>
+        </div>
+
+        <div class="hc-modal-actions">
+          <button type="button" class="hc-btn-secondary" style="flex:1;" onclick="HomeCollectionApp.closeModal('hc-cancel-trip-modal')">Keep Order</button>
+          <button type="button" style="flex:1.4; background:#DC2626; color:#FFFFFF; border:none; padding:11px 14px; border-radius:12px; font-size:12.5px; font-weight:900; cursor:pointer;" onclick="HomeCollectionApp.confirmCancelAcceptedTrip()">
+            Yes, Cancel ${info.penalty > 0 ? `(-₹${info.penalty})` : ''}
+          </button>
+        </div>
+      </div>
+    `;
+    modal.style.display = 'flex';
+  },
+
+  async confirmCancelAcceptedTrip() {
+    const bookingId = this._pendingCancelBookingId;
+    if (!bookingId) return;
+    const trip = this.activeTrips.find(t => t.bookingId === bookingId);
+    if (!trip) {
+      this.closeModal('hc-cancel-trip-modal');
+      return;
+    }
+
+    const info = this.calculateCancellationPenalty(trip);
+    const penalty = Number(info.penalty || 0);
+
+    // Deduct from wallet (supports negative balance if current balance < penalty)
+    this.wallet.availableBalance = Number(this.wallet.availableBalance || 0) - penalty;
+    if (penalty > 0) {
+      this.wallet.ledger.unshift({
+        id: `PEN_${Date.now()}`,
+        type: 'DEBIT',
+        title: `Cancellation Penalty (-₹${penalty}) • ${trip.bookingId}`,
+        sub: `${info.slabLabel} • ${trip.patientName}`,
+        amount: penalty,
+        date: new Date().toISOString()
+      });
+    }
+
+    // Move to rejected/cancelled history & remove from activeTrips
+    this.rejectedTrips.unshift({
+      bookingId: trip.bookingId,
+      patientName: trip.patientName || 'Customer',
+      address: trip.address || 'Saved Location',
+      timeSlot: trip.timeSlot || '',
+      collectionDate: trip.collectionDate || this.getLocalYmd(new Date()),
+      techEarning: Number(trip.techEarning || this.SINGLE_VISIT_FEE),
+      visitLabel: `Cancelled (-₹${penalty} Penalty)`,
+      rejectedAt: new Date().toISOString()
+    });
+
+    this.declinedIds.add(bookingId);
+    this.activeTrips = this.activeTrips.filter(t => t.bookingId !== bookingId);
+
+    this.saveWalletData();
+    this.saveAlertMemory();
+    this.saveTripsData();
+    this.closeModal('hc-cancel-trip-modal');
+    this.renderActiveTrips();
+
+    if (navigator.onLine && typeof Api !== 'undefined') {
+      Api.request('cancelAssignedHomeCollection', {
+        bookingId: trip.bookingId,
+        captainId: this.currentCaptain.id,
+        captainName: this.currentCaptain.name,
+        penaltyAmount: penalty,
+        reason: info.slabLabel
+      }).catch(() => {});
+    }
+
+    Utils.showToast(
+      penalty > 0
+        ? `Order cancelled. ₹${penalty} deducted from Wallet.`
+        : 'Order cancelled (No penalty).',
+      penalty > 0 ? 'error' : 'info'
+    );
   },
 
   renderIncomingList() {
@@ -1636,6 +1813,10 @@ const HomeCollectionApp = {
           : `<button type="button" class="hc-btn-3d-primary" disabled>🔒 Drop Sample at Lab (${labDistMeters ?? 'No GPS'}m away)</button>`;
       }
 
+      const cancelBtn = (t.stage === 1 || t.stage === 2)
+        ? `<button type="button" class="hc-btn-cancel-trip" onclick="HomeCollectionApp.openCancelTripWarningModal('${t.bookingId}')">✕ Cancel Order</button>`
+        : '';
+
       return `
         <div class="hc-active-card">
           <div class="hc-order-top">
@@ -1643,6 +1824,9 @@ const HomeCollectionApp = {
             <span class="hc-fee-tag">Fee: ₹${t.techEarning}</span>
           </div>
           <strong class="hc-order-title">${Utils.escapeHtml(t.patientName)} (+91 ${Utils.escapeHtml(t.patientPhone || '')})</strong>
+          <div style="font-size:11px; color:#0F172A; font-weight:700; margin-bottom:6px;">
+            🗓️ ${Utils.escapeHtml(t.collectionDate || '')} • ⏰ ${Utils.escapeHtml(t.timeSlot || 'Scheduled')}
+          </div>
           <div class="hc-dual-loc-box">
             <div class="hc-loc-row-item">
               <div style="font-size:12px;"><strong>🏠 Pickup:</strong> ${Utils.escapeHtml(t.address || '')}</div>
@@ -1663,6 +1847,7 @@ const HomeCollectionApp = {
             <a href="ild.html" class="hc-btn-secondary" style="flex:1;">📞 Call Delivery Lab</a>
           </div>
           ${stepBtn}
+          ${cancelBtn}
         </div>
       `;
     }).join('');
@@ -1716,7 +1901,7 @@ const HomeCollectionApp = {
     const codAmt = trip.isCash ? Number(trip.finalAmount || 0) : 0;
     const todayYmd = this.getLocalYmd(new Date());
 
-    this.wallet.availableBalance += fee;
+    this.wallet.availableBalance = Number(this.wallet.availableBalance || 0) + fee;
     this.wallet.totalEarned += fee;
     if (codAmt > 0) {
       this.wallet.codCashHeld += codAmt;
@@ -1867,7 +2052,7 @@ const HomeCollectionApp = {
           <div class="hc-order-card hc-rejected-card">
             <div class="hc-order-top">
               <strong>${Utils.escapeHtml(item.bookingId)} • ${Utils.escapeHtml(item.patientName || 'Customer')}</strong>
-              <span class="hc-badge-rejected">✕ REJECTED</span>
+              <span class="hc-badge-rejected">✕ ${Utils.escapeHtml(item.visitLabel || 'REJECTED')}</span>
             </div>
             <div style="font-size:11.5px; color:#7F1D1D;">🏠 ${Utils.escapeHtml(item.address || '')}</div>
           </div>
