@@ -1,11 +1,11 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.8.0
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.9.0
  * Features:
- * - Endless Rapido-Style Alert (Stays visible & rings until Accept, Decline, or Another Tech Accepts)
+ * - High-Volume Louder Dual-Tone Siren + Heavy Vibration Loop until Accept, Decline, or Another Tech Accepts
+ * - Screen WakeLock API (keeps screen awake while an order is ringing)
+ * - Fixed 0-Order GPS/TimeSlot Filter so all valid customer bookings appear immediately
  * - Post-Accept Trip Cancellation with Time-Based Wallet Penalty (₹50 / ₹100 / ₹125 / ₹150) & Warning Modal
- * - Supports Negative Wallet Balance when Balance < Penalty
- * - First-Time Login Permission Wizard (Notification + GPS + Battery Settings)
  */
 
 const HomeCollectionApp = {
@@ -32,6 +32,7 @@ const HomeCollectionApp = {
   selectedDashboardBox: 'ACTIVE',
   _fcmOnMessageBound: false,
   _audioCtx: null,
+  _wakeLock: null,
   _pendingCancelBookingId: null,
 
   historyPeriodFilter: 'DAY',
@@ -73,7 +74,6 @@ const HomeCollectionApp = {
   init() {
     this.lockHardwareBackNavigation();
     this.registerServiceWorkerNotifications();
-    this.checkUrlPopupAction();
     this.ensureMissedOrderToastExists();
 
     const session = this.getSavedCaptainSession();
@@ -85,6 +85,7 @@ const HomeCollectionApp = {
     this.currentCaptain = session;
     this.loadAdminDeliveryLabFromStorage();
     this.unlockAppShell();
+    this.checkUrlPopupAction();
   },
 
   ensureMissedOrderToastExists() {
@@ -363,14 +364,14 @@ const HomeCollectionApp = {
       modal.innerHTML = `
         <div style="background:#FFFFFF; border-radius:20px; padding:22px; width:100%; max-width:400px; box-shadow:0 20px 50px rgba(0,0,0,0.4);">
           <div style="font-size:28px; text-align:center; margin-bottom:6px;">🛵🔔</div>
-          <h3 style="margin:0 0 6px; text-align:center; color:#0F172A; font-size:18px; font-weight:800;">Enable Rapido-Style Order Alerts</h3>
+          <h3 style="margin:0 0 6px; text-align:center; color:#0F172A; font-size:18px; font-weight:800;">Enable Loud Rapido Order Alerts</h3>
           <p style="margin:0 0 16px; text-align:center; color:#475569; font-size:12.5px; line-height:1.45;">
-            Screen off-la irunthaalum order sound &amp; popup vara keela irukkara permissions-a allow pannunga:
+            Screen off / lock-la irunthaalum loud siren &amp; popup vara keela irukkara permissions-a allow pannunga:
           </p>
 
           <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; background:#F8FAFC; padding:10px 12px; border-radius:12px; border:1px solid #E2E8F0;">
-              <div style="font-size:12.5px; font-weight:700; color:#1E293B;">1. Pop-up Sound &amp; Alerts</div>
+              <div style="font-size:12.5px; font-weight:700; color:#1E293B;">1. Pop-up Loud Sound &amp; Alerts</div>
               <span id="hc-perm-notif-st" style="font-size:11px; font-weight:800; color:#DC2626;">PENDING</span>
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; background:#F8FAFC; padding:10px 12px; border-radius:12px; border:1px solid #E2E8F0;">
@@ -378,8 +379,8 @@ const HomeCollectionApp = {
               <span id="hc-perm-gps-st" style="font-size:11px; font-weight:800; color:#DC2626;">PENDING</span>
             </div>
             <div style="background:#FFFBEB; padding:10px 12px; border-radius:12px; border:1px solid #FDE68A; font-size:11.5px; color:#92400E; line-height:1.4;">
-              <strong>3. Screen-Off Wakeup (Important):</strong><br>
-              Phone Settings-la <b>Battery → Unrestricted</b> &amp; <b>Notifications → Pop on screen</b> ON pannunga.
+              <strong>3. Screen-Off &amp; Lock Screen Wakeup:</strong><br>
+              Phone Settings-la <b>Battery → Unrestricted</b> &amp; <b>Notifications → Pop on screen + Lock screen</b> ON pannunga.
               <button type="button" onclick="HomeCollectionApp.openAndroidBatterySettings()" style="margin-top:8px; width:100%; background:#F59E0B; color:#FFFFFF; border:none; padding:8px 10px; border-radius:8px; font-weight:800; font-size:12px; cursor:pointer;">
                 ⚙️ Open Phone Battery Settings
               </button>
@@ -387,7 +388,7 @@ const HomeCollectionApp = {
           </div>
 
           <button type="button" onclick="HomeCollectionApp.grantAllCaptainPermissions()" style="width:100%; background:linear-gradient(135deg,#059669,#047857); color:#FFFFFF; border:none; padding:14px; border-radius:12px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 8px 20px rgba(5,150,105,0.35);">
-            ✓ Allow All &amp; Start Duty
+            ✓ Allow All &amp; Test Loud Sound
           </button>
         </div>
       `;
@@ -405,6 +406,7 @@ const HomeCollectionApp = {
     const notifToggle = document.getElementById('hc-notif-toggle');
     if (notifToggle) notifToggle.checked = true;
     await this.toggleNotifications(true);
+    this.playRapidoAlertTone();
 
     const notifOk = ('Notification' in window) && Notification.permission === 'granted';
     const nEl = document.getElementById('hc-perm-notif-st');
@@ -434,10 +436,17 @@ const HomeCollectionApp = {
           }, 700);
         },
         () => {
-          Utils.showToast('Please allow Location access in browser popup!', 'error');
+          localStorage.setItem(`selfcare_hc_perm_setup_${this.currentCaptain.id}`, 'true');
+          const modal = document.getElementById('hc-first-perm-modal');
+          if (modal) modal.style.display = 'none';
+          Utils.showToast('Allow Location access in browser settings for exact distance.', 'info');
         },
-        { enableHighAccuracy: true, timeout: 10000 }
+        { enableHighAccuracy: true, timeout: 8000 }
       );
+    } else {
+      localStorage.setItem(`selfcare_hc_perm_setup_${this.currentCaptain.id}`, 'true');
+      const modal = document.getElementById('hc-first-perm-modal');
+      if (modal) modal.style.display = 'none';
     }
   },
 
@@ -992,23 +1001,6 @@ const HomeCollectionApp = {
     return !isNaN(parsed.getTime()) ? this.getLocalYmd(parsed) : '';
   },
 
-  isTodaySlotOnTime(timeSlotStr) {
-    if (!timeSlotStr) return true;
-    const str = String(timeSlotStr).trim();
-    const parts = str.split(/[-–to]/i);
-    const endPart = (parts.length > 1 ? parts[1] : parts[0]).trim();
-    const match = endPart.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-    if (!match) return true;
-    let hours = parseInt(match[1], 10);
-    const minutes = parseInt(match[2], 10);
-    const ampm = match[3] ? match[3].toUpperCase() : '';
-    if (ampm === 'PM' && hours < 12) hours += 12;
-    if (ampm === 'AM' && hours === 12) hours = 0;
-    const now = new Date();
-    const slotEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
-    return now.getTime() <= slotEnd.getTime() + (60 * 60 * 1000);
-  },
-
   setDayFilter(filterType) {
     this.dayFilter = filterType;
     ['ALL', 'TODAY', 'TOMORROW'].forEach(f => document.getElementById(`hc-flt-${f}`)?.classList.toggle('active', f === filterType));
@@ -1061,7 +1053,7 @@ const HomeCollectionApp = {
       this.startSilentLocationTracking();
       this.syncBookings(!silent);
       if (this.pollTimer) clearInterval(this.pollTimer);
-      this.pollTimer = setInterval(() => this.syncBookings(false), 5000);
+      this.pollTimer = setInterval(() => this.syncBookings(false), 4000);
     } else {
       if (lbl) { lbl.textContent = 'OFF'; lbl.classList.remove('online'); }
       if (pill) pill.classList.remove('is-online');
@@ -1155,7 +1147,7 @@ const HomeCollectionApp = {
   isStrictCustomerHomeBooking(b) {
     if (!b || !b.bookingId) return false;
     const status = String(b.bookingStatus || 'CONFIRMED').toUpperCase();
-    if (status === 'COMPLETED' || status === 'CANCELLED') return false;
+    if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'SAMPLE_COLLECTED') return false;
     const source = String(b.bookingSource || b.source || b.createdBy || b.channel || '').toUpperCase();
     if (source.includes('LAB') || source.includes('DESK') || source.includes('TECH') || source.includes('WALK') || source.includes('CAPTAIN_HOME_BOOKING') || b.isLabDesk === true || b.isWalkIn === true || b.isCaptainDirectBooking === true) return false;
     const colType = String(b.collectionType || '').toLowerCase();
@@ -1240,14 +1232,9 @@ const HomeCollectionApp = {
       if (assignedId && assignedId !== String(this.currentCaptain.id)) return;
 
       const bookingDateYmd = this.normalizeBookingDateYmd(b.collectionDate || b.date || b.appointmentDate);
-      let scheduleDayType = null;
-      if (!bookingDateYmd || bookingDateYmd === todayYmd) {
-        if (!this.isTodaySlotOnTime(b.timeSlot)) return;
-        scheduleDayType = 'TODAY';
-      } else if (bookingDateYmd === tomorrowYmd) {
-        scheduleDayType = 'TOMORROW';
-      } else return;
+      const scheduleDayType = (bookingDateYmd && bookingDateYmd === tomorrowYmd) ? 'TOMORROW' : 'TODAY';
 
+      // Allow order even if customer GPS or captain GPS is still locking
       const custCoords = this.extractCustomerCoordinates(b);
       let distanceKm = 0.5;
       if (custCoords && hasTechGps) {
@@ -1285,7 +1272,7 @@ const HomeCollectionApp = {
     this.updateDashboardBoxCounts();
     if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
 
-    // Endless Rapido popup until Accept, Decline, or Another Tech Accepts
+    // Always trigger Rapido full-screen box + loud siren when Duty is ONLINE
     if (this.isOnline && !this.popupOrder && this.incomingOrders.length > 0) {
       const pendingOrder = this.incomingOrders.find(o => !this.declinedIds.has(o.bookingId));
       if (pendingOrder) {
@@ -1295,7 +1282,7 @@ const HomeCollectionApp = {
       }
     }
 
-    if (showToast) Utils.showToast(`Synced: ${this.incomingOrders.length} nearby orders within 10 km`, 'info');
+    if (showToast) Utils.showToast(`Synced: ${this.incomingOrders.length} nearby orders`, 'info');
   },
 
   handleOrderMissedByOtherTech(bookingId) {
@@ -1336,15 +1323,35 @@ const HomeCollectionApp = {
       setTimeout(() => {
         if (act === 'accept') this.acceptBooking(bid, true);
         else if (act === 'decline') this.markOrderDeclinedPermanently(bid);
-      }, 900);
+      }, 1800);
       window.history.replaceState({}, document.title, window.location.pathname);
     }
+  },
+
+  /* ==========================================================================
+     LOUDER DUAL-TONE SIREN + MAXIMUM VIBRATION + SCREEN WAKELOCK
+     ========================================================================== */
+  async requestScreenWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !this._wakeLock) {
+        this._wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) {}
+  },
+
+  releaseScreenWakeLock() {
+    try {
+      if (this._wakeLock) {
+        this._wakeLock.release().catch(() => {});
+        this._wakeLock = null;
+      }
+    } catch (e) {}
   },
 
   playRapidoAlertTone() {
     try {
       if (navigator.vibrate) {
-        navigator.vibrate([600, 200, 600, 200, 800]);
+        navigator.vibrate([800, 200, 800, 200, 900]);
       }
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
@@ -1354,17 +1361,30 @@ const HomeCollectionApp = {
       }
 
       const ctx = this._audioCtx;
-      [987.77, 1318.51, 987.77, 1567.98].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
+      // Dual-oscillator high-amplitude Rapido ringtone (much louder & clearer on phone speakers)
+      const notes = [1046.50, 1318.51, 1567.98, 2093.00, 1567.98, 2093.00];
+      notes.forEach((freq, idx) => {
+        const startT = ctx.currentTime + idx * 0.14;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.16);
-        gain.gain.setValueAtTime(0.35, ctx.currentTime + idx * 0.16);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.42);
-        osc.connect(gain);
+
+        osc1.type = 'sawtooth';
+        osc2.type = 'square';
+        osc1.frequency.setValueAtTime(freq, startT);
+        osc2.frequency.setValueAtTime(freq * 1.005, startT);
+
+        gain.gain.setValueAtTime(0.85, startT);
+        gain.gain.exponentialRampToValueAtTime(0.01, startT + 0.35);
+
+        osc1.connect(gain);
+        osc2.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + idx * 0.16);
-        osc.stop(ctx.currentTime + idx * 0.16 + 0.45);
+
+        osc1.start(startT);
+        osc2.start(startT);
+        osc1.stop(startT + 0.38);
+        osc2.stop(startT + 0.38);
       });
     } catch (e) {}
   },
@@ -1375,6 +1395,7 @@ const HomeCollectionApp = {
 
     this.stopContinuousAlertLoop();
     this.popupOrder = order;
+    this.requestScreenWakeLock();
 
     const items = Array.isArray(order.items) ? order.items : [];
     const testSummary = items.map(i => i.name || i.TestName || 'Lab Test').join(', ') || 'Diagnostic Package';
@@ -1406,7 +1427,7 @@ const HomeCollectionApp = {
       }
       this.playRapidoAlertTone();
 
-      if (this.notificationsEnabled && 'serviceWorker' in navigator && Notification.permission === 'granted') {
+      if ('serviceWorker' in navigator && Notification.permission === 'granted') {
         navigator.serviceWorker.ready.then(swReg => {
           swReg.showNotification(`🛵 NEW PICKUP • ₹${order.techEarning} (${order.distanceKm} km)`, {
             body: `${order.patientName || 'Customer'} • ${order.address || 'Home Visit'}\nTap Accept or Decline now!`,
@@ -1416,7 +1437,7 @@ const HomeCollectionApp = {
             renotify: true,
             requireInteraction: true,
             silent: false,
-            vibrate: [600, 200, 600, 200, 800],
+            vibrate: [800, 200, 800, 200, 900],
             data: { bookingId: order.bookingId, url: './home-collection.html' },
             actions: [
               { action: 'accept', title: '✓ Accept Pickup' },
@@ -1428,7 +1449,7 @@ const HomeCollectionApp = {
     };
 
     ringAndNotify();
-    this.alertLoopTimerId = setInterval(ringAndNotify, 3000);
+    this.alertLoopTimerId = setInterval(ringAndNotify, 2200);
   },
 
   acceptIncomingPopup() {
@@ -1475,6 +1496,7 @@ const HomeCollectionApp = {
       this.alertLoopTimerId = null;
     }
     if (navigator.vibrate) navigator.vibrate(0);
+    this.releaseScreenWakeLock();
 
     const closingId = this.popupOrder?.bookingId;
     this.popupOrder = null;
@@ -1493,11 +1515,6 @@ const HomeCollectionApp = {
 
   /* ==========================================================================
      POST-ACCEPT TRIP CANCELLATION & TIERED WALLET PENALTY CALCULATOR
-     - > 10 hrs before slot: ₹0 (Free)
-     - 5 to 10 hrs before slot: ₹50
-     - 2 to 5 hrs before slot: ₹100
-     - 1 to 2 hrs before slot: ₹125
-     - <= 1 hr before slot (or past): ₹150
      ========================================================================== */
   parseCollectionDateTime(trip) {
     const ymd = this.normalizeBookingDateYmd(trip.collectionDate || trip.date || trip.appointmentDate) || this.getLocalYmd(new Date());
@@ -1615,7 +1632,6 @@ const HomeCollectionApp = {
     const info = this.calculateCancellationPenalty(trip);
     const penalty = Number(info.penalty || 0);
 
-    // Deduct from wallet (supports negative balance if current balance < penalty)
     this.wallet.availableBalance = Number(this.wallet.availableBalance || 0) - penalty;
     if (penalty > 0) {
       this.wallet.ledger.unshift({
@@ -1628,7 +1644,6 @@ const HomeCollectionApp = {
       });
     }
 
-    // Move to rejected/cancelled history & remove from activeTrips
     this.rejectedTrips.unshift({
       bookingId: trip.bookingId,
       patientName: trip.patientName || 'Customer',
@@ -1681,7 +1696,7 @@ const HomeCollectionApp = {
     }
     const filtered = this.incomingOrders.filter(o => this.dayFilter === 'ALL' || o.scheduleDayType === this.dayFilter);
     if (filtered.length === 0) {
-      container.innerHTML = `<div class="hc-empty-state">No new customer bookings within 10 km right now.</div>`;
+      container.innerHTML = `<div class="hc-empty-state">No new customer bookings right now. Tap Sync Live to refresh.</div>`;
       return;
     }
 
@@ -1724,7 +1739,11 @@ const HomeCollectionApp = {
       return;
     }
 
-    const order = this.incomingOrders.find(o => o.bookingId === bookingId);
+    let order = this.incomingOrders.find(o => o.bookingId === bookingId);
+    if (!order) {
+      await this.syncBookings(false);
+      order = this.incomingOrders.find(o => o.bookingId === bookingId);
+    }
     if (!order) return;
 
     if (navigator.onLine && typeof Api !== 'undefined') {
