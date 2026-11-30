@@ -1,9 +1,9 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Mobile-First Master Admin OS v10.0.0
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.1.0
  * Features:
  * 1. Today Collections (Automatic Technician Assign + Live Notifications)
- * 2. Technician Details (Area, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" on Tech App, Wallet Withdraw Requests)
+ * 2. Technician Details (Area, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
  * 3. B2B & Profit (Customer-wise & Total across Today / Weekly / Monthly / Yearly)
  * 4. Most Booked Tests & Health Packages
  * 5. Complete Backend Lab Catalog, Staffs/Captains & Customer Lifetime Financial Profile
@@ -41,8 +41,8 @@ const AdminApp = {
     if (!localStorage.getItem('selfcare_technicians')) {
       const initialTechs = [
         {
-          id: 'TechlabDesk',
-          captainId: 'TechlabDesk',
+          id: 'SCDTECH001',
+          captainId: 'SCDTECH001',
           name: 'Mohamed Adamkani',
           phone: '7010174890',
           mobile: '7010174890',
@@ -61,22 +61,33 @@ const AdminApp = {
   },
 
   syncDualStaffStorage(staffList) {
-    const normalized = (staffList || []).map(t => ({
-      id: String(t.id || t.captainId || '').trim(),
-      captainId: String(t.id || t.captainId || '').trim(),
-      name: String(t.name || t.captainName || '').trim(),
-      phone: String(t.phone || t.mobile || '').trim(),
-      mobile: String(t.phone || t.mobile || '').trim(),
-      zone: String(t.zone || 'Vettuvankeni, ECR & OMR').trim(),
-      pass: String(t.pass || t.password || '').trim(),
-      password: String(t.pass || t.password || '').trim(),
-      upiId: String(t.upiId || '').trim(),
-      status: t.status || 'Active',
-      active: (t.status || 'Active') === 'Active',
-      cashSettledTotal: Number(t.cashSettledTotal || 0),
-      cashSettlementStatus: t.cashSettlementStatus || 'Cash Settled',
-      lastSettledAt: t.lastSettledAt || ''
-    }));
+    const localSettlementMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
+
+    const normalized = (staffList || []).map(t => {
+      const id = String(t.id || t.captainId || '').trim();
+      const cloudSettled = Number(t.cashSettledTotal || 0);
+      const localEntry = localSettlementMap[id];
+      const effectiveSettled = (localEntry && Number(localEntry.cashSettledTotal || 0) > cloudSettled)
+        ? Number(localEntry.cashSettledTotal)
+        : cloudSettled;
+
+      return {
+        id,
+        captainId: id,
+        name: String(t.name || t.captainName || '').trim(),
+        phone: String(t.phone || t.mobile || '').trim(),
+        mobile: String(t.phone || t.mobile || '').trim(),
+        zone: String(t.zone || 'Vettuvankeni, ECR & OMR').trim(),
+        pass: String(t.pass || t.password || '').trim(),
+        password: String(t.pass || t.password || '').trim(),
+        upiId: String(t.upiId || '').trim(),
+        status: t.status || 'Active',
+        active: (t.status || 'Active') === 'Active',
+        cashSettledTotal: effectiveSettled,
+        cashSettlementStatus: t.cashSettlementStatus || 'Cash Settled',
+        lastSettledAt: t.lastSettledAt || (localEntry ? localEntry.settledAt : '')
+      };
+    });
     localStorage.setItem('selfcare_technicians', JSON.stringify(normalized));
     localStorage.setItem('selfcare_admin_captains', JSON.stringify(normalized));
   },
@@ -259,7 +270,7 @@ const AdminApp = {
 
     const localReqs = JSON.parse(localStorage.getItem('selfcare_captain_withdraw_requests') || '[]');
     const mergedMap = new Map();
-    [...cloudReqs, ...localReqs].forEach(r => {
+    [...localReqs, ...cloudReqs].forEach(r => {
       if (r && r.id) mergedMap.set(r.id, r);
     });
 
@@ -578,7 +589,7 @@ const AdminApp = {
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
               <div>
                 <strong style="font-size:14px; color:#033F33;">🧑‍⚕️ ${t.name}</strong>
-                <span style="font-size:10.5px; color:#64748B; display:block;">ID: ${t.id} • 📱 ${t.phone}</span>
+                <span style="font-size:10.5px; color:#64748B; display:block;">ID: ${t.id} • 📱 ${t.phone || '—'}</span>
               </div>
               <span class="status-pill ${isSettled ? 'status-assigned' : 'status-pending'}">
                 ${isSettled ? '✅ Cash Settled' : '⏳ Cash Pending'}
@@ -596,7 +607,7 @@ const AdminApp = {
               <div>🏦 Total Settled: <strong class="green-text">₹${st.settledAmount.toLocaleString('en-IN')}</strong></div>
             </div>
 
-            <button class="btn-emerald-solid" style="width:100%;" onclick="AdminApp.settleTechnicianCash(${idx}, ${st.totalCashCollected})">
+            <button class="btn-emerald-solid" id="settle-btn-${idx}" style="width:100%;" onclick="AdminApp.settleTechnicianCash(${idx}, ${st.totalCashCollected})">
               ${isSettled ? '✓ Cash Settled (₹0 in Hand)' : `Settle ₹${st.cashInHand.toLocaleString('en-IN')} to ₹0 (Mark Cash Settled)`}
             </button>
           </div>
@@ -639,34 +650,55 @@ const AdminApp = {
     const tech = techs[techIdx];
     if (!tech) return;
 
-    // Setting cashSettledTotal = totalCashCollected makes Cash in Hand = 0
+    const btn = document.getElementById(`settle-btn-${techIdx}`);
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Saving Settlement to Sheet...';
+    }
+
+    const nowIso = new Date().toISOString();
+
+    // 1. Update local storage immediately so UI shows ₹0 right away
     tech.cashSettledTotal = totalCashCollected;
     tech.cashSettlementStatus = 'Cash Settled';
-    tech.lastSettledAt = new Date().toISOString();
+    tech.lastSettledAt = nowIso;
 
     techs[techIdx] = tech;
-    this.syncDualStaffStorage(techs);
 
-    // Write settlement flag specifically for Technician / Captain Page reflection
     const settlementMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
     settlementMap[tech.id] = {
       cashInHand: 0,
+      cashSettledTotal: totalCashCollected,
       status: 'Cash Settled',
-      settledAt: tech.lastSettledAt
+      settledAt: nowIso
     };
     localStorage.setItem('selfcare_tech_cash_settlement_status', JSON.stringify(settlementMap));
 
-    if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('settleTechnicianCash', {
-        techId: tech.id,
-        cashInHand: 0,
-        cashSettledTotal: totalCashCollected,
-        status: 'Cash Settled'
-      }, false).catch(() => {});
-    }
-
-    this.showToast(`${tech.name} Cash in Hand set to ₹0 ("Cash Settled") ✓`);
+    this.syncDualStaffStorage(techs);
     this.refreshAllViews();
+
+    // 2. Persist to Google Sheet via Apps Script & wait for confirmation
+    if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
+      try {
+        const res = await Api.request('settleTechnicianCash', {
+          techId: tech.id,
+          techName: tech.name,
+          cashInHand: 0,
+          cashSettledTotal: totalCashCollected,
+          status: 'Cash Settled'
+        }, false);
+
+        if (res && (res.success || res.status === 'success')) {
+          this.showToast(`${tech.name} Cash Settled (₹0) saved to Sheet ✓`);
+        } else {
+          this.showToast(`⚠️ Backend warning: ${res?.message || 'Check Sheet sync'}`);
+        }
+      } catch (err) {
+        this.showToast('⚠️ Network error while saving settlement to Sheet.');
+      }
+    } else {
+      this.showToast(`${tech.name} Cash Settled locally (Offline) ✓`);
+    }
   },
 
   async approveWithdrawRequest(reqIdx) {
@@ -676,18 +708,21 @@ const AdminApp = {
     reqs[reqIdx].status = 'PAID';
     reqs[reqIdx].paidAt = new Date().toISOString();
     localStorage.setItem('selfcare_captain_withdraw_requests', JSON.stringify(reqs));
+    this.refreshAllViews();
 
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('approveWithdrawRequest', {
-        requestId: reqs[reqIdx].id,
-        techId: reqs[reqIdx].captainId || reqs[reqIdx].techId,
-        amount: reqs[reqIdx].amount,
-        status: 'PAID'
-      }, false).catch(() => {});
+      try {
+        await Api.request('approveWithdrawRequest', {
+          requestId: reqs[reqIdx].id,
+          techId: reqs[reqIdx].captainId || reqs[reqIdx].techId,
+          amount: reqs[reqIdx].amount,
+          status: 'PAID'
+        }, false);
+        this.showToast('Withdraw request approved & saved to Sheet ✓');
+      } catch (e) {
+        this.showToast('⚠️ Saved locally; Sheet sync failed.');
+      }
     }
-
-    this.showToast('Withdraw request approved & synced ✓');
-    this.refreshAllViews();
   },
 
   /* =========================================================
@@ -1005,7 +1040,7 @@ const AdminApp = {
     `).join('');
   },
 
-  handleCreateTechnician(e) {
+  async handleCreateTechnician(e) {
     e.preventDefault();
     const id = document.getElementById('tech-id-input').value.trim();
     const pass = document.getElementById('tech-pass-input').value.trim();
@@ -1026,7 +1061,7 @@ const AdminApp = {
     this.syncDualStaffStorage(techs);
 
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('saveTechnician', staffObj, false).catch(() => {});
+      await Api.request('saveTechnician', staffObj, false).catch(() => {});
     }
 
     document.getElementById('tech-create-form').reset();
@@ -1049,7 +1084,7 @@ const AdminApp = {
     document.getElementById('edit-tech-modal').style.display = 'flex';
   },
 
-  saveEditedTechnician(e) {
+  async saveEditedTechnician(e) {
     e.preventDefault();
     const idx = Number(document.getElementById('edit-tech-index').value);
     let techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
@@ -1071,7 +1106,7 @@ const AdminApp = {
     techs[idx] = updated;
     this.syncDualStaffStorage(techs);
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('saveTechnician', updated, false).catch(() => {});
+      await Api.request('saveTechnician', updated, false).catch(() => {});
     }
 
     this.closeModal('edit-tech-modal');
@@ -1079,13 +1114,13 @@ const AdminApp = {
     this.showToast('Staff details updated ✓');
   },
 
-  deleteTechnician(idx) {
+  async deleteTechnician(idx) {
     if (!confirm('Delete this Staff / Captain ID?')) return;
     let techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
     const removed = techs.splice(idx, 1);
     this.syncDualStaffStorage(techs);
     if (removed[0] && navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('deleteTechnician', { id: removed[0].id }, false).catch(() => {});
+      await Api.request('deleteTechnician', { id: removed[0].id }, false).catch(() => {});
     }
     this.refreshAllViews();
   },
@@ -1173,7 +1208,7 @@ const AdminApp = {
     document.getElementById('test-edit-modal').style.display = 'flex';
   },
 
-  saveTestRecord(e) {
+  async saveTestRecord(e) {
     e.preventDefault();
     let tests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]');
     const record = {
@@ -1200,7 +1235,7 @@ const AdminApp = {
     localStorage.setItem('selfcare_tests_admin_db', JSON.stringify(tests));
     this.syncPublicTestsCache(tests);
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('saveTest', record, false).catch(() => {});
+      await Api.request('saveTest', record, false).catch(() => {});
     }
 
     this.closeModal('test-edit-modal');
@@ -1208,13 +1243,13 @@ const AdminApp = {
     this.showToast(`Test "${record.TestName}" saved to Backend ✓`);
   },
 
-  deleteTest(testId) {
+  async deleteTest(testId) {
     if (!confirm(`Delete test ${testId}?`)) return;
     let tests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || '[]').filter(t => t.TestID !== testId);
     localStorage.setItem('selfcare_tests_admin_db', JSON.stringify(tests));
     this.syncPublicTestsCache(tests);
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('deleteTest', { testId }, false).catch(() => {});
+      await Api.request('deleteTest', { testId }, false).catch(() => {});
     }
     this.renderTests();
   },
@@ -1288,7 +1323,7 @@ const AdminApp = {
     document.getElementById('package-edit-modal').style.display = 'flex';
   },
 
-  savePackageRecord(e) {
+  async savePackageRecord(e) {
     e.preventDefault();
     let packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
     const record = {
@@ -1315,7 +1350,7 @@ const AdminApp = {
     localStorage.setItem('selfcare_packages_admin_db', JSON.stringify(packages));
     this.syncPublicPackagesCache(packages);
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('savePackage', record, false).catch(() => {});
+      await Api.request('savePackage', record, false).catch(() => {});
     }
 
     this.closeModal('package-edit-modal');
@@ -1323,13 +1358,13 @@ const AdminApp = {
     this.showToast(`Package "${record.PackageName}" saved to Backend ✓`);
   },
 
-  deletePackage(packageId) {
+  async deletePackage(packageId) {
     if (!confirm(`Delete package ${packageId}?`)) return;
     let packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]').filter(p => p.PackageID !== packageId);
     localStorage.setItem('selfcare_packages_admin_db', JSON.stringify(packages));
     this.syncPublicPackagesCache(packages);
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('deletePackage', { packageId }, false).catch(() => {});
+      await Api.request('deletePackage', { packageId }, false).catch(() => {});
     }
     this.renderPackages();
   },
@@ -1398,13 +1433,13 @@ const AdminApp = {
     this.handlePackageMappingSelection(this.currentPackageMappingId);
   },
 
-  savePackageTestMapping() {
+  async savePackageTestMapping() {
     const packages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
     const pkg = packages.find(p => p.PackageID === this.currentPackageMappingId);
     if (!pkg) return;
     this.syncPublicPackagesCache(packages);
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-      Api.request('savePackage', pkg, false).catch(() => {});
+      await Api.request('savePackage', pkg, false).catch(() => {});
     }
     this.showToast('Package mapping saved to Backend ✓');
   },
@@ -1462,7 +1497,7 @@ const AdminApp = {
       bookings[idx].reportStatus = 'Report Ready';
       localStorage.setItem('selfcare_bookings_db', JSON.stringify(bookings));
       if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-        Api.request('uploadReport', { bookingId, reportUrl, doctor, clinicalStatus }, false).catch(() => {});
+        await Api.request('uploadReport', { bookingId, reportUrl, doctor, clinicalStatus }, false).catch(() => {});
       }
       this.showToast(`Report for ${bookingId} published ✓`);
       document.getElementById('report-upload-form').reset();
