@@ -114,7 +114,8 @@
         <!-- Home Collection Address & Mandatory Get Location -->
         <div class="form-field-unit" style="margin-top:10px;">
           <label>Home Collection Full Address *</label>
-          <input type="text" id="cust-address-input" placeholder="Door No, Street, Landmark, Area, Pincode" required>
+          <input type="text" id="cust-address-input" placeholder="Door No, Street, Landmark, Area, Pincode" required
+                 oninput="NewBookingsApp.renderInPageCart()">
         </div>
 
         <div class="form-field-unit" style="margin-top:10px;">
@@ -422,6 +423,6 @@
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/newbookings.js?v=1.1.0"></script>
+  <script src="assets/js/newbookings.js?v=1.2.0"></script>
 </body>
 </html>

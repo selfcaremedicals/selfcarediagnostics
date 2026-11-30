@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
   <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=6.7.0">
-  <link rel="stylesheet" href="assets/css/wallet.css?v=1.0.0">
+  <link rel="stylesheet" href="assets/css/wallet.css?v=2.0.0">
 
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 </head>
@@ -42,25 +42,39 @@
     </header>
 
     <main class="hc-main-wrapper">
-      <!-- Wallet Balance & Withdrawal Hero -->
-      <section class="hc-glass-card">
+      <!-- Booking Lock Alert Banner (Shown whenever COD cash > 0) -->
+      <div id="hc-booking-lock-alert" class="hc-lock-banner-3d" style="display:none;">
+        <div class="lock-icon-3d">🔒</div>
+        <div class="lock-copy">
+          <strong>New Bookings & Withdrawals Paused</strong>
+          <span>Settle <b id="hc-lock-cash-amt">₹0</b> collected customer cash via Razorpay or Admin approval to resume bookings.</span>
+        </div>
+      </div>
+
+      <!-- Primary 3D Glass Wallet Card -->
+      <section class="hc-glass-card hc-hero-glass">
         <div class="hc-card-header">
-          <h4>Captain Earnings Wallet</h4>
+          <div>
+            <span class="hc-eyebrow">CAPTAIN PAYOUT VAULT</span>
+            <h4>Captain Earnings Wallet</h4>
+          </div>
           <span class="hc-rate-badge">₹150 Single • ₹250 Multi</span>
         </div>
 
         <div class="wallet-balance-hero">
-          <div>
+          <div class="hero-left">
             <span class="wallet-sub-lbl">Withdrawable Balance (Same-Day Allowed)</span>
             <h2 id="hc-wallet-avail" class="wallet-hero-num">₹0</h2>
-            <span id="hc-withdraw-window-note" class="hc-locked-sub-note">⏰ Withdrawal Window: 7:00 PM – 9:00 PM Daily</span>
+            <div id="hc-withdraw-window-note" class="hc-window-pill">⏰ Withdrawal Window: 7:00 PM – 9:00 PM</div>
           </div>
-          <button type="button" class="hc-btn-3d-primary" id="hc-withdraw-main-btn" style="width:auto; padding:12px 20px;" onclick="WalletApp.openPayoutModal()">
-            Withdraw via WhatsApp ➔
+
+          <button type="button" class="hc-btn-3d-primary" id="hc-withdraw-main-btn" onclick="WalletApp.openPayoutModal()">
+            Withdraw ₹0 ➔
           </button>
         </div>
 
-        <div class="hc-stats-grid" style="margin-top:14px;">
+        <!-- 3D Glass Metrics Grid -->
+        <div class="hc-stats-grid" style="margin-top:16px;">
           <div class="hc-stat-tile hc-3d-tile">
             <span class="stat-period">Total Earned</span>
             <strong class="stat-visits" id="hc-wallet-total">₹0</strong>
@@ -69,28 +83,31 @@
             <span class="stat-period">Today's Earnings</span>
             <strong class="stat-visits" id="hc-wallet-today-hold" style="color:#059669;">₹0</strong>
           </div>
-          <div class="hc-stat-tile hc-3d-tile">
+          <div class="hc-stat-tile hc-3d-tile" id="hc-cod-metric-tile">
             <span class="stat-period">Cash to Settle</span>
             <strong class="stat-visits" id="hc-wallet-cod">₹0</strong>
           </div>
         </div>
 
-        <div class="hc-nextday-banner">
-          <strong>⏰ Mandatory Payout & Cash Settlement Rules</strong>
-          <span style="display:block; line-height:1.45; margin-top:3px;">
-            1. <b>5:00 PM Cash Cutoff:</b> Settle collected customer cash before <b>5:00 PM</b> daily. If unsettled after 5:00 PM, new bookings are blocked until settled.<br>
-            2. <b>Same-Day Withdrawal Window:</b> Withdrawals are open strictly between <b>7:00 PM and 9:00 PM</b> once pending cash is ₹0.
-          </span>
+        <!-- Razorpay Cash Settlement Action Box -->
+        <div id="hc-cod-settle-box" class="hc-cod-banner" style="display:none;">
+          <div class="cod-info">
+            <strong>⚠️ Pending Cash Settlement: <span id="hc-cod-due-inline">₹0</span></strong>
+            <span>Auto-settlement is disabled. Pay via Razorpay or get Admin Cash Settlement push.</span>
+          </div>
+          <button type="button" class="hc-btn-razorpay-3d" id="hc-rzp-settle-btn" onclick="WalletApp.payCodViaRazorpay()">
+            Pay via Razorpay
+          </button>
         </div>
 
-        <div id="hc-cod-settle-box" class="hc-cod-banner" style="display:none;">
-          <div>
-            <strong>⚠️ Pending Cash Settlement: <span id="hc-cod-due-inline">₹0</span></strong>
-            <span>Settle 100% collected customer cash before 5:00 PM via Razorpay.</span>
+        <!-- Mandatory Rules Box -->
+        <div class="hc-nextday-banner">
+          <strong>🛡️ Strict Settlement & Withdrawal Policy</strong>
+          <div class="rule-list">
+            <span>1. <b>Zero Auto-Settlement:</b> Cash clears <b>only</b> after Razorpay payment or Admin push.</span>
+            <span>2. <b>Booking & Wallet Lock:</b> Until cash is ₹0, withdrawals and new bookings stay blocked.</span>
+            <span>3. <b>7:00 PM – 9:00 PM Window:</b> Wallet withdrawal opens strictly between 7 PM and 9 PM.</span>
           </div>
-          <button type="button" class="hc-btn-outline-bold" onclick="WalletApp.payCodViaRazorpay()">
-            Settle Full Cash Now
-          </button>
         </div>
       </section>
 
@@ -190,6 +207,6 @@
   <script src="assets/js/config.js?v=8.4.0"></script>
   <script src="assets/js/utils.js?v=14.2.0"></script>
   <script src="assets/js/api.js?v=6.8.0"></script>
-  <script src="assets/js/wallet.js?v=1.0.0"></script>
+  <script src="assets/js/wallet.js?v=2.0.0"></script>
 </body>
 </html>
