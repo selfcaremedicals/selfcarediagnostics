@@ -1,11 +1,11 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v24.3.0
+ * Selfcare Diagnostics - Service Worker v24.4.0
  * Features:
- * - Instant Firebase Cloud Messaging (FCM) Background & Screen-Off Alerts
+ * - Instant Firebase Cloud Messaging (FCM) Background & Screen-Off Repeat Alerts
+ * - Auto-Dismiss & "You missed that order" when another technician accepts first
  * - Background 10 km Radius Home Collection Order Polling & Heads-Up Screen Alerts
  * - Direct Accept (opens app) & Silent Permanent Decline (stays outside app)
- * - Smart Network-First Caching for Dynamic Captain, Wallet, ILD, NewBookings & PDF Modules
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -22,7 +22,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '24.3.0';
+const CACHE_VERSION = '24.4.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -108,36 +108,78 @@ let captainState = {
   declinedIds: []
 };
 
+let bgRingTimers = new Map();
+
+function stopBgNotificationLoop(bookingId) {
+  if (!bookingId) return;
+  if (bgRingTimers.has(bookingId)) {
+    clearInterval(bgRingTimers.get(bookingId));
+    bgRingTimers.delete(bookingId);
+  }
+}
+
 /* =========================================================
-   FIREBASE BACKGROUND / SCREEN-OFF PUSH HANDLER
+   FIREBASE BACKGROUND / SCREEN-OFF PUSH HANDLER (REPEAT LOOP)
    ========================================================= */
 swMessaging.onBackgroundMessage((payload) => {
   const data = payload.data || {};
   const notif = payload.notification || {};
-  const bookingId = data.bookingId || '';
+  const bookingId = String(data.bookingId || 'LIVE_ORDER').trim();
 
-  if (bookingId && Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
+  if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
     return;
+  }
+
+  if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
+    stopBgNotificationLoop(bookingId);
+    self.registration.getNotifications({ tag: `hc-pickup-${bookingId}` }).then((list) => {
+      list.forEach((n) => n.close());
+    });
+    return self.registration.showNotification('⚠️ You missed that order', {
+      body: 'Another technician accepted this home collection order.',
+      icon: './assets/images/logo.png',
+      tag: `hc-missed-${bookingId}`
+    });
   }
 
   const title = data.title || notif.title || '🛵 NEW PICKUP • Selfcare Captain';
   const body = data.body || notif.body || 'New home collection booking near you. Tap Accept or Decline.';
 
-  return self.registration.showNotification(title, {
-    body,
-    icon: './assets/images/logo.png',
-    badge: './assets/images/logo.png',
-    tag: bookingId ? `hc-pickup-${bookingId}` : 'hc-pickup-alert',
-    renotify: true,
-    requireInteraction: true,
-    silent: false,
-    vibrate: [500, 200, 500, 200, 600],
-    data: { bookingId, url: './home-collection.html' },
-    actions: [
-      { action: 'accept', title: '✓ Accept Pickup' },
-      { action: 'decline', title: '✕ Decline' }
-    ]
-  });
+  const showHeadsUp = () => {
+    if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
+      stopBgNotificationLoop(bookingId);
+      return Promise.resolve();
+    }
+    return self.registration.showNotification(title, {
+      body,
+      icon: './assets/images/logo.png',
+      badge: './assets/images/logo.png',
+      tag: `hc-pickup-${bookingId}`,
+      renotify: true,
+      requireInteraction: true,
+      silent: false,
+      vibrate: [600, 200, 600, 200, 800],
+      data: { bookingId, url: './home-collection.html' },
+      actions: [
+        { action: 'accept', title: '✓ Accept Pickup' },
+        { action: 'decline', title: '✕ Decline' }
+      ]
+    });
+  };
+
+  stopBgNotificationLoop(bookingId);
+  let ringCount = 0;
+  const timer = setInterval(() => {
+    ringCount++;
+    if (ringCount > 11) {
+      stopBgNotificationLoop(bookingId);
+      return;
+    }
+    showHeadsUp();
+  }, 4000);
+  bgRingTimers.set(bookingId, timer);
+
+  return showHeadsUp();
 });
 
 /* =========================================================
@@ -258,7 +300,7 @@ async function checkNearbyOrdersInBackground() {
         renotify: true,
         requireInteraction: true,
         silent: false,
-        vibrate: [500, 200, 500, 200, 600],
+        vibrate: [600, 200, 600, 200, 800],
         data: { bookingId: b.bookingId, url: './home-collection.html' },
         actions: [
           { action: 'accept', title: '✓ Accept Pickup' },
@@ -331,13 +373,20 @@ self.addEventListener('sync', (event) => {
 });
 
 /* =========================================================
-   NOTIFICATION CLICK (ACCEPT -> OPEN APP | DECLINE -> STAY OUT)
+   NOTIFICATION CLOSE & CLICK
    ========================================================= */
+self.addEventListener('notificationclose', (event) => {
+  const bookingId = event.notification?.data?.bookingId;
+  if (bookingId) stopBgNotificationLoop(bookingId);
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const action = event.action || '';
   const bookingId = data.bookingId || '';
+
+  if (bookingId) stopBgNotificationLoop(bookingId);
 
   if (action === 'decline' && bookingId) {
     if (!captainState.declinedIds.includes(bookingId)) {
