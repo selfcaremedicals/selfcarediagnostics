@@ -1,43 +1,51 @@
 /* file: assets/css/wallet.css */
 /**
- * Selfcare Diagnostics - Standalone Captain Wallet & Payouts CSS v1.0.0
+ * Selfcare Diagnostics - Google-Grade 3D Glassmorphism Wallet CSS v2.0.0
  */
 
 :root {
-  --hc-glass: rgba(255, 255, 255, 0.80);
-  --hc-glass-border: rgba(255, 255, 255, 0.95);
-  --hc-border-subtle: rgba(15, 23, 42, 0.08);
-  --hc-border-strong: rgba(15, 23, 42, 0.16);
+  --hc-glass: rgba(255, 255, 255, 0.72);
+  --hc-glass-strong: rgba(255, 255, 255, 0.88);
+  --hc-glass-border: rgba(255, 255, 255, 0.96);
+  --hc-border-subtle: rgba(15, 23, 42, 0.07);
+  --hc-border-strong: rgba(15, 23, 42, 0.14);
   --hc-ink: #0F172A;
   --hc-sub: #334155;
   --hc-muted: #64748B;
   --hc-emerald: #059669;
-  --hc-emerald-dark: #047857;
+  --hc-emerald-glow: rgba(16, 185, 129, 0.28);
+  --hc-blue-glow: rgba(59, 130, 246, 0.25);
   --hc-danger: #DC2626;
   --hc-shadow-3d:
-    0 14px 32px -8px rgba(15, 23, 42, 0.10),
-    0 5px 12px -3px rgba(15, 23, 42, 0.05),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.98);
+    0 20px 40px -12px rgba(15, 23, 42, 0.11),
+    0 6px 16px -4px rgba(15, 23, 42, 0.05),
+    inset 0 2px 1.5px rgba(255, 255, 255, 1),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.04);
+  --hc-tile-3d:
+    0 10px 22px -6px rgba(15, 23, 42, 0.08),
+    inset 0 1.5px 1px rgba(255, 255, 255, 1);
 }
 
 *, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body.hc-body-bg {
   width: 100%;
   max-width: 100vw;
   overflow-x: hidden;
-  background: radial-gradient(circle at 12% 10%, #DCE8F8 0%, #EDF2F7 45%, #E2ECE9 100%);
+  background: linear-gradient(145deg, #E2ECF9 0%, #F1F5F9 48%, #E0F2FE 100%);
   color: var(--hc-ink);
   min-height: 100vh;
-  padding-bottom: 104px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  padding-bottom: 108px;
+  font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
+/* Floating Ambient Mesh Orbs */
 .hc-ambient-bg {
   position: fixed;
   inset: 0;
@@ -49,44 +57,65 @@ html, body.hc-body-bg {
 .hc-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(75px);
-  opacity: 0.65;
+  filter: blur(70px);
+  opacity: 0.75;
+  animation: orbFloat 14s ease-in-out infinite alternate;
 }
 
 .hc-orb-1 {
   width: 340px;
   height: 340px;
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.30), transparent 70%);
-  top: -70px;
-  right: -50px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.34), transparent 70%);
+  top: -80px;
+  right: -60px;
 }
 
 .hc-orb-2 {
   width: 380px;
   height: 380px;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.24), transparent 70%);
-  bottom: 8%;
-  left: -90px;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.28), transparent 70%);
+  bottom: 10%;
+  left: -100px;
+  animation-delay: -4s;
 }
 
 .hc-orb-3 {
   width: 280px;
   height: 280px;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.16), transparent 70%);
-  top: 40%;
-  right: 10%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.20), transparent 70%);
+  top: 42%;
+  right: 8%;
+  animation-delay: -8s;
 }
 
+@keyframes orbFloat {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(-18px, 24px, 0) scale(1.07); }
+}
+
+@keyframes cardRise {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Frosted Top App Bar */
 .hc-header {
   position: sticky;
   top: 0;
   z-index: 1000;
   width: 100%;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(24px);
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   border-bottom: 1px solid var(--hc-glass-border);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-  padding: 10px 14px;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.05);
+  padding: 10px 16px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -112,10 +141,11 @@ html, body.hc-body-bg {
 }
 
 .hc-wallet-chip {
-  background: linear-gradient(145deg, #FFFFFF, #F8FAFC);
-  border: 1.5px solid var(--hc-ink);
-  padding: 4px 10px;
-  border-radius: 12px;
+  background: linear-gradient(160deg, #FFFFFF 0%, #F1F5F9 100%);
+  border: 1.5px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.06), inset 0 1px 0 #FFFFFF;
+  padding: 4px 12px;
+  border-radius: 14px;
   text-align: right;
 }
 
@@ -123,11 +153,12 @@ html, body.hc-body-bg {
   display: block;
   font-size: 7.5px;
   font-weight: 800;
+  letter-spacing: 0.5px;
   color: var(--hc-muted);
 }
 
 .hc-wallet-chip strong {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 900;
   color: var(--hc-emerald);
 }
@@ -138,18 +169,79 @@ html, body.hc-body-bg {
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 12px;
+  padding: 14px;
 }
 
+/* Booking Lock Alert Banner */
+.hc-lock-banner-3d {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  margin-bottom: 14px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(254, 226, 226, 0.92), rgba(255, 255, 255, 0.88));
+  backdrop-filter: blur(20px);
+  border: 1.5px solid rgba(220, 38, 38, 0.45);
+  box-shadow: 0 14px 28px -8px rgba(220, 38, 38, 0.18), inset 0 1.5px 1px #FFFFFF;
+  animation: cardRise 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lock-icon-3d {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #EF4444, #B91C1C);
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex-shrink: 0;
+  box-shadow: 0 6px 14px rgba(220, 38, 38, 0.35);
+}
+
+.lock-copy strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #7F1D1D;
+}
+
+.lock-copy span {
+  display: block;
+  font-size: 11px;
+  color: #991B1B;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+/* 3D Glass Cards */
 .hc-glass-card {
   width: 100%;
   background: var(--hc-glass);
-  backdrop-filter: blur(24px);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1.5px solid var(--hc-glass-border);
-  border-radius: 22px;
-  padding: 16px;
-  margin-bottom: 14px;
+  border-radius: 26px;
+  padding: 18px;
+  margin-bottom: 15px;
   box-shadow: var(--hc-shadow-3d);
+  animation: cardRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+}
+
+.hc-hero-glass {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(248, 250, 252, 0.72) 100%);
+}
+
+.hc-eyebrow {
+  display: block;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: var(--hc-muted);
+  margin-bottom: 2px;
 }
 
 .hc-card-header {
@@ -157,12 +249,13 @@ html, body.hc-body-bg {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .hc-card-header h4 {
-  font-size: 14.5px;
-  font-weight: 800;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: -0.2px;
   color: var(--hc-ink);
 }
 
@@ -171,10 +264,11 @@ html, body.hc-body-bg {
   font-size: 10px;
   font-weight: 800;
   color: var(--hc-ink);
-  background: rgba(255, 255, 255, 0.94);
-  border: 1.5px solid var(--hc-border-strong);
-  padding: 4px 9px;
-  border-radius: 8px;
+  background: linear-gradient(180deg, #FFFFFF, #F1F5F9);
+  border: 1px solid var(--hc-border-strong);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 #FFFFFF;
+  padding: 5px 10px;
+  border-radius: 10px;
   white-space: nowrap;
 }
 
@@ -183,72 +277,92 @@ html, body.hc-body-bg {
   font-weight: 800;
   color: var(--hc-ink);
   background: linear-gradient(180deg, #FFFFFF, #F1F5F9);
-  border: 1.5px solid var(--hc-ink);
-  padding: 6px 11px;
-  border-radius: 10px;
+  border: 1.5px solid rgba(15, 23, 42, 0.16);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.06), inset 0 1px 0 #FFFFFF;
+  padding: 6px 12px;
+  border-radius: 12px;
   cursor: pointer;
   white-space: nowrap;
+  transition: transform 0.16s ease;
+}
+
+.hc-pill-btn:active {
+  transform: scale(0.95);
 }
 
 .wallet-balance-hero {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  padding-bottom: 12px;
+  gap: 12px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--hc-border-subtle);
 }
 
 .wallet-sub-lbl {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--hc-muted);
   font-weight: 700;
 }
 
 .wallet-hero-num {
-  font-size: 30px;
+  font-size: 34px;
   font-weight: 900;
+  letter-spacing: -0.8px;
   color: var(--hc-ink);
   margin-top: 2px;
 }
 
-.hc-locked-sub-note {
-  display: block;
+.hc-window-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
   font-size: 10.5px;
   font-weight: 800;
-  color: #D97706;
-  margin-top: 3px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--hc-border-subtle);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.04);
 }
 
+/* 3D Metric Tiles */
 .hc-stats-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  gap: 10px;
 }
 
 .hc-3d-tile {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.96), rgba(241, 245, 249, 0.78));
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(241, 245, 249, 0.80) 100%);
   border: 1.5px solid #FFFFFF;
-  border-radius: 16px;
-  padding: 11px 6px;
+  border-radius: 18px;
+  padding: 13px 8px;
   text-align: center;
-  box-shadow: 0 8px 18px -4px rgba(15, 23, 42, 0.07);
+  box-shadow: var(--hc-tile-3d);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hc-3d-tile:hover {
+  transform: translateY(-2px);
 }
 
 .stat-period {
   display: block;
   font-size: 9.5px;
   font-weight: 800;
+  letter-spacing: 0.4px;
   color: var(--hc-muted);
   text-transform: uppercase;
 }
 
 .stat-visits {
   display: block;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 900;
   color: var(--hc-ink);
-  margin: 4px 0 2px;
+  margin: 5px 0 2px;
 }
 
 .stat-earn {
@@ -258,47 +372,69 @@ html, body.hc-body-bg {
   color: var(--hc-emerald);
 }
 
-.hc-nextday-banner {
-  margin-top: 12px;
-  padding: 10px 12px;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(217, 119, 6, 0.35);
-  border-radius: 12px;
-  font-size: 11px;
-  color: #92400E;
-}
-
+/* Razorpay Cash Settlement Banner */
 .hc-cod-banner {
-  margin-top: 12px;
-  padding: 11px 12px;
-  background: linear-gradient(135deg, rgba(254, 226, 226, 0.94), rgba(254, 242, 242, 0.95));
-  border: 1.5px solid var(--hc-danger);
-  border-radius: 14px;
+  margin-top: 14px;
+  padding: 13px 14px;
+  background: linear-gradient(145deg, rgba(254, 226, 226, 0.92), rgba(255, 255, 255, 0.92));
+  border: 1.5px solid rgba(220, 38, 38, 0.5);
+  border-radius: 18px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
+  gap: 10px;
+  box-shadow: 0 10px 24px -6px rgba(220, 38, 38, 0.16), inset 0 1px 0 #FFFFFF;
+}
+
+.cod-info strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 900;
   color: #7F1D1D;
 }
 
-.hc-cod-banner span {
+.cod-info span {
   display: block;
   font-size: 10.5px;
   color: #991B1B;
   margin-top: 2px;
+  line-height: 1.35;
 }
 
-.hc-btn-outline-bold {
-  background: #FFFFFF;
-  color: var(--hc-danger);
-  border: 2px solid var(--hc-danger);
-  padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 11px;
+.hc-btn-razorpay-3d {
+  background: linear-gradient(180deg, #DC2626 0%, #991B1B 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  padding: 10px 14px;
+  border-radius: 13px;
+  font-size: 11.5px;
   font-weight: 900;
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: 0 8px 18px -4px rgba(220, 38, 38, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.hc-btn-razorpay-3d:active {
+  transform: scale(0.95);
+}
+
+.hc-nextday-banner {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: linear-gradient(145deg, rgba(254, 243, 199, 0.65), rgba(255, 255, 255, 0.72));
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  border-radius: 16px;
+  font-size: 11px;
+  color: #78350F;
+}
+
+.rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 5px;
+  line-height: 1.4;
 }
 
 .hc-bank-strip {
@@ -306,10 +442,11 @@ html, body.hc-body-bg {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  background: rgba(255, 255, 255, 0.88);
-  border: 1px solid var(--hc-border-subtle);
-  border-radius: 12px;
-  padding: 11px 12px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #FFFFFF;
+  box-shadow: var(--hc-tile-3d);
+  border-radius: 16px;
+  padding: 12px 14px;
 }
 
 .bank-lbl {
@@ -320,7 +457,7 @@ html, body.hc-body-bg {
 
 .bank-val {
   display: block;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--hc-ink);
   margin-top: 2px;
   word-break: break-all;
@@ -337,10 +474,11 @@ html, body.hc-body-bg {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  padding: 11px 12px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid var(--hc-border-subtle);
-  border-radius: 12px;
+  padding: 12px 14px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.94), rgba(248, 250, 252, 0.86));
+  border: 1px solid #FFFFFF;
+  box-shadow: 0 6px 14px -4px rgba(15, 23, 42, 0.06);
+  border-radius: 15px;
 }
 
 .hc-empty-state {
@@ -348,35 +486,48 @@ html, body.hc-body-bg {
   padding: 24px 14px;
   color: var(--hc-muted);
   font-size: 12px;
-  background: rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.65);
   border: 1.5px dashed var(--hc-border-strong);
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
+/* Primary 3D Tactical Button */
 .hc-btn-3d-primary {
-  width: 100%;
   background: linear-gradient(180deg, #1E293B 0%, #0F172A 100%);
   color: #FFFFFF;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  padding: 12px 16px;
-  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  padding: 13px 20px;
+  border-radius: 16px;
   font-size: 12.5px;
-  font-weight: 800;
+  font-weight: 900;
   cursor: pointer;
   text-align: center;
+  box-shadow:
+    0 12px 24px -6px rgba(15, 23, 42, 0.35),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.25);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.hc-btn-3d-primary:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.hc-btn-3d-primary:disabled {
+  cursor: not-allowed;
 }
 
 .hc-btn-whatsapp-3d {
   width: 100%;
   background: linear-gradient(180deg, #10B981 0%, #059669 100%);
   color: #FFFFFF;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.35);
   padding: 12px 16px;
-  border-radius: 13px;
+  border-radius: 14px;
   font-size: 13px;
   font-weight: 900;
   cursor: pointer;
   text-align: center;
+  box-shadow: 0 10px 20px -5px rgba(5, 150, 105, 0.38);
 }
 
 .hc-btn-secondary {
@@ -384,21 +535,24 @@ html, body.hc-body-bg {
   color: var(--hc-ink);
   border: 1.5px solid var(--hc-border-strong);
   padding: 9px 12px;
-  border-radius: 11px;
+  border-radius: 12px;
   font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
 }
 
+/* Frosted Bottom Navigation Bar */
 .hc-bottom-bar {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
   z-index: 1000;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(24px);
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   border-top: 1px solid var(--hc-glass-border);
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.05);
   display: flex;
   justify-content: space-around;
   align-items: center;
@@ -416,6 +570,7 @@ html, body.hc-body-bg {
   color: var(--hc-muted);
   font-size: 9.5px;
   cursor: pointer;
+  transition: transform 0.18s ease, color 0.18s ease;
 }
 
 .hc-tab-btn .nav-ico {
@@ -428,25 +583,27 @@ html, body.hc-body-bg {
 }
 
 .hc-ild-nav-btn .nav-ico {
-  background: linear-gradient(135deg, #059669, #047857);
+  background: linear-gradient(135deg, #10B981, #047857);
   color: #FFFFFF;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 15px;
-  margin-top: -12px;
-  border: 2px solid #FFFFFF;
+  margin-top: -14px;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 8px 16px rgba(5, 150, 105, 0.32);
 }
 
+/* Modal */
 .hc-modal-overlay {
   position: fixed;
   inset: 0;
   z-index: 4000;
-  background: rgba(15, 23, 42, 0.64);
-  backdrop-filter: blur(14px);
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(16px);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -456,9 +613,12 @@ html, body.hc-body-bg {
 .hc-modal-card {
   width: 100%;
   max-width: 420px;
-  background: rgba(255, 255, 255, 0.97);
-  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.24);
+  border-radius: 26px;
   padding: 20px;
+  animation: cardRise 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .hc-modal-card h3 {
@@ -489,23 +649,23 @@ html, body.hc-body-bg {
   width: 100%;
   padding: 11px 13px;
   border: 1.5px solid var(--hc-border-strong);
-  border-radius: 12px;
-  font-size: 13px;
-  font-weight: 700;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 800;
 }
 
 .hc-info-box {
   background: #F8FAFC;
   border: 1px solid var(--hc-border-subtle);
-  border-radius: 12px;
-  padding: 10px 12px;
+  border-radius: 14px;
+  padding: 11px 12px;
   line-height: 1.5;
 }
 
 .hc-modal-actions {
   display: flex;
   gap: 10px;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 @media (max-width: 560px) {
@@ -514,6 +674,13 @@ html, body.hc-body-bg {
     align-items: flex-start;
   }
   .wallet-balance-hero .hc-btn-3d-primary {
+    width: 100%;
+  }
+  .hc-cod-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .hc-btn-razorpay-3d {
     width: 100%;
   }
 }
