@@ -1,10 +1,10 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v24.4.0
+ * Selfcare Diagnostics - Service Worker v25.1.0
  * Features:
- * - Instant Firebase Cloud Messaging (FCM) Background & Screen-Off Repeat Alerts
+ * - Endless Background & Lock-Screen Heads-Up Notifications (repeats every 3s until Accept or Decline)
+ * - Works even if GPS is still locking or customer coordinates are missing
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
- * - Background 10 km Radius Home Collection Order Polling & Heads-Up Screen Alerts
  * - Direct Accept (opens app) & Silent Permanent Decline (stays outside app)
  */
 
@@ -22,7 +22,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '24.4.0';
+const CACHE_VERSION = '25.1.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -158,7 +158,7 @@ swMessaging.onBackgroundMessage((payload) => {
       renotify: true,
       requireInteraction: true,
       silent: false,
-      vibrate: [600, 200, 600, 200, 800],
+      vibrate: [800, 200, 800, 200, 900],
       data: { bookingId, url: './home-collection.html' },
       actions: [
         { action: 'accept', title: '✓ Accept Pickup' },
@@ -171,12 +171,12 @@ swMessaging.onBackgroundMessage((payload) => {
   let ringCount = 0;
   const timer = setInterval(() => {
     ringCount++;
-    if (ringCount > 11) {
+    if (ringCount > 25) {
       stopBgNotificationLoop(bookingId);
       return;
     }
     showHeadsUp();
-  }, 4000);
+  }, 3000);
   bgRingTimers.set(bookingId, timer);
 
   return showHeadsUp();
@@ -238,7 +238,7 @@ function getLocalYmd(dateObj = new Date()) {
    ========================================================= */
 async function checkNearbyOrdersInBackground() {
   if (!captainState.isOnline || !captainState.notificationsEnabled) return;
-  if (!captainState.lat || !captainState.lng || !captainState.apiUrl) return;
+  if (!captainState.apiUrl) return;
 
   try {
     const todayYmd = getLocalYmd(new Date());
@@ -277,22 +277,24 @@ async function checkNearbyOrdersInBackground() {
       if (declinedSet.has(b.bookingId)) continue;
 
       const status = String(b.bookingStatus || 'CONFIRMED').toUpperCase();
-      if (status === 'COMPLETED' || status === 'CANCELLED') continue;
+      if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'TECHNICIAN_ASSIGNED') continue;
 
       const assignedId = String(b.assignedTechId || b.captainId || '').trim();
       if (assignedId) continue;
 
       const coords = extractCustomerCoords(b);
-      if (!coords) continue;
-
-      const distKm = getDistanceKm(captainState.lat, captainState.lng, coords.lat, coords.lng);
-      if (distKm > (captainState.maxRadiusKm || 10)) continue;
+      let distLabel = 'Nearby';
+      if (coords && captainState.lat && captainState.lng) {
+        const distKm = getDistanceKm(captainState.lat, captainState.lng, coords.lat, coords.lng);
+        if (distKm > (captainState.maxRadiusKm || 10)) continue;
+        distLabel = `${distKm} km away`;
+      }
 
       const mode = String(b.paymentMode || b.paymentMethod || '').toUpperCase();
       const isCash = mode.includes('CASH') || mode.includes('COD') || mode.includes('DOORSTEP');
       const payText = isCash ? `Cash ₹${b.finalAmount || 0}` : 'Paid Online';
 
-      await self.registration.showNotification(`🛵 NEW PICKUP • ${distKm} km away`, {
+      await self.registration.showNotification(`🛵 NEW PICKUP • ${distLabel}`, {
         body: `${b.patientName || 'Customer'} • ${b.timeSlot || 'Scheduled'}\n${payText} • Tap Accept or Decline`,
         icon: './assets/images/logo.png',
         badge: './assets/images/logo.png',
@@ -300,7 +302,7 @@ async function checkNearbyOrdersInBackground() {
         renotify: true,
         requireInteraction: true,
         silent: false,
-        vibrate: [600, 200, 600, 200, 800],
+        vibrate: [800, 200, 800, 200, 900],
         data: { bookingId: b.bookingId, url: './home-collection.html' },
         actions: [
           { action: 'accept', title: '✓ Accept Pickup' },
