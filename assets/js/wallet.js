@@ -1,17 +1,20 @@
 /* file: assets/js/wallet.js */
 const WalletApp = {
   SINGLE_VISIT_FEE: 150,
-  WITHDRAW_START_HOUR: 19,
-  WITHDRAW_END_HOUR: 21,
+  WITHDRAW_START_HOUR: 19, // 7:00 PM
+  WITHDRAW_END_HOUR: 21,   // 9:00 PM
   currentCaptain: null,
   completedTrips: [],
+  windowTimer: null,
   wallet: {
     availableBalance: 0,
     totalEarned: 0,
     totalPaidOut: 0,
     codCashHeld: 0,
     codPendingSinceDate: '',
-    cashSettlementStatus: '',
+    cashSettlementStatus: 'PENDING',
+    lastSettlementRef: '',
+    lastSettledAt: '',
     bank: { holderName: '', upiId: '', accountNo: '', ifsc: '' },
     ledger: []
   },
@@ -23,8 +26,12 @@ const WalletApp = {
       return;
     }
     this.loadData();
-    this.syncFromServer();
+    this.syncBookingLockFlag();
     this.render();
+    this.syncFromServer();
+
+    // Auto-refresh withdrawal window status every 30 seconds
+    this.windowTimer = setInterval(() => this.render(), 30000);
   },
 
   getSavedCaptainSession() {
@@ -58,33 +65,111 @@ const WalletApp = {
   loadData() {
     try {
       const wRaw = localStorage.getItem(`selfcare_hc_wallet_${this.currentCaptain.id}`);
-      if (wRaw) this.wallet = { ...this.wallet, ...JSON.parse(wRaw) };
+      if (wRaw) {
+        const parsed = JSON.parse(wRaw);
+        this.wallet = {
+          ...this.wallet,
+          ...parsed,
+          codCashHeld: Math.max(0, Number(parsed.codCashHeld || 0))
+        };
+      }
       const cRaw = localStorage.getItem(`selfcare_hc_completed_${this.currentCaptain.id}`);
       if (cRaw) this.completedTrips = JSON.parse(cRaw);
     } catch (e) {}
   },
 
+  // Keeps global booking lock synchronized for live orders screen
+  syncBookingLockFlag() {
+    const due = Math.max(0, Number(this.wallet.codCashHeld || 0));
+    const isLocked = due > 0;
+    const lockPayload = {
+      captainId: this.currentCaptain.id,
+      locked: isLocked,
+      pendingCash: due,
+      reason: isLocked ? `Settle ₹${due} collected cash before taking new bookings` : '',
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(`selfcare_captain_booking_lock_${this.currentCaptain.id}`, JSON.stringify(lockPayload));
+      localStorage.setItem('selfcare_active_booking_lock', JSON.stringify(lockPayload));
+    } catch (e) {}
+  },
+
   saveWalletData() {
+    this.wallet.codCashHeld = Math.max(0, Number(this.wallet.codCashHeld || 0));
     localStorage.setItem(`selfcare_hc_wallet_${this.currentCaptain.id}`, JSON.stringify(this.wallet));
+    this.syncBookingLockFlag();
     this.render();
   },
 
+  /**
+   * STRICT SETTLEMENT RULE:
+   * Cash NEVER resets automatically. It clears ONLY when:
+   * 1. Technician pays via Razorpay (valid razorpay_payment_id), OR
+   * 2. Admin explicitly pushes "Cash Settled" with adminPushToken / timestamp newer than pending cash.
+   */
+  applyVerifiedSettlement({ refId, sourceLabel, amountSettled }) {
+    const clearedAmt = Number(amountSettled || this.wallet.codCashHeld || 0);
+    if (clearedAmt <= 0 && Number(this.wallet.codCashHeld || 0) <= 0) return;
+
+    this.wallet.codCashHeld = 0;
+    this.wallet.codPendingSinceDate = '';
+    this.wallet.cashSettlementStatus = 'SETTLED';
+    this.wallet.lastSettlementRef = refId;
+    this.wallet.lastSettledAt = new Date().toISOString();
+
+    this.wallet.ledger.unshift({
+      id: refId,
+      type: 'SETTLED',
+      title: `SETTLED • ${sourceLabel}`,
+      sub: `Ref: ${refId} • Bookings & Wallet Unlocked`,
+      amount: clearedAmt,
+      date: new Date().toISOString()
+    });
+
+    this.saveWalletData();
+  },
+
   async syncFromServer() {
+    const due = Math.max(0, Number(this.wallet.codCashHeld || 0));
+    if (due <= 0) return;
+
     try {
+      // Check explicit Admin Push flag in localStorage (only when admin explicitly pushed)
       const settleMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
-      if (settleMap[this.currentCaptain.id]?.cashInHand === 0) {
-        this.wallet.codCashHeld = 0;
-        this.wallet.codPendingSinceDate = '';
-        this.wallet.cashSettlementStatus = 'Cash Settled';
-        this.saveWalletData();
+      const localAdminEntry = settleMap[this.currentCaptain.id];
+      if (
+        localAdminEntry &&
+        localAdminEntry.adminPushed === true &&
+        localAdminEntry.status === 'CASH_SETTLED' &&
+        localAdminEntry.settlementId &&
+        localAdminEntry.settlementId !== this.wallet.lastSettlementRef
+      ) {
+        this.applyVerifiedSettlement({
+          refId: localAdminEntry.settlementId,
+          sourceLabel: 'Cash Settled by Admin',
+          amountSettled: due
+        });
+        return;
       }
+
+      // Check backend API ONLY for explicit Admin Cash Settlement Push
       if (navigator.onLine && typeof Api !== 'undefined') {
         const res = await Api.request('getCaptainProfileAndRatings', { captainId: this.currentCaptain.id });
-        if (res?.captain?.cashSettlementStatus === 'Cash Settled') {
-          this.wallet.codCashHeld = 0;
-          this.wallet.codPendingSinceDate = '';
-          this.wallet.cashSettlementStatus = 'Cash Settled';
-          this.saveWalletData();
+        const cap = res?.captain;
+        if (
+          cap &&
+          cap.adminCashSettledPush === true &&
+          cap.cashSettlementStatus === 'CASH_SETTLED' &&
+          cap.settlementPushId &&
+          cap.settlementPushId !== this.wallet.lastSettlementRef
+        ) {
+          this.applyVerifiedSettlement({
+            refId: cap.settlementPushId,
+            sourceLabel: 'Cash Settled by Admin',
+            amountSettled: due
+          });
+          Utils.showToast('Admin confirmed your cash settlement! Bookings unlocked.', 'success');
         }
       }
     } catch (e) {}
@@ -141,6 +226,8 @@ const WalletApp = {
   render() {
     const w = this.wallet;
     const withdrawable = Math.max(0, Math.floor(Number(w.availableBalance || 0)));
+    const codDue = Math.max(0, Number(w.codCashHeld || 0));
+    const hasPendingCash = codDue > 0;
     const todayEarned = this.getTodayEarnedAmount();
     const inWindow = this.isWithinWithdrawalWindow();
 
@@ -150,37 +237,58 @@ const WalletApp = {
     set('hc-wallet-total', `₹${w.totalEarned || 0}`);
     set('hc-wallet-today-hold', `₹${todayEarned}`);
 
+    // Top Booking Lock Alert
+    const lockBanner = document.getElementById('hc-booking-lock-alert');
+    if (lockBanner) {
+      lockBanner.style.display = hasPendingCash ? 'flex' : 'none';
+      set('hc-lock-cash-amt', `₹${codDue}`);
+    }
+
+    // Cash to Settle Tile
     const codEl = document.getElementById('hc-wallet-cod');
     if (codEl) {
-      codEl.innerHTML = Number(w.codCashHeld || 0) === 0
-        ? `<span style="color:#059669; font-weight:900;">₹0 • ✅ Settled</span>`
-        : `₹${w.codCashHeld}`;
+      codEl.innerHTML = hasPendingCash
+        ? `<span style="color:#DC2626; font-weight:900;">₹${codDue} • Pending</span>`
+        : `<span style="color:#059669; font-weight:900;">₹0 • ✅ Settled</span>`;
     }
 
+    // Withdrawal Window Pill
     const noteEl = document.getElementById('hc-withdraw-window-note');
     if (noteEl) {
-      noteEl.style.color = inWindow ? '#059669' : '#D97706';
-      noteEl.textContent = inWindow
-        ? '✅ Withdrawal Window OPEN NOW (7:00 PM – 9:00 PM)'
-        : '⏰ Withdrawal Window: 7:00 PM – 9:00 PM Only (Same-Day Allowed)';
+      if (hasPendingCash) {
+        noteEl.style.color = '#DC2626';
+        noteEl.textContent = `🔒 Locked • Settle ₹${codDue} Cash First`;
+      } else if (inWindow) {
+        noteEl.style.color = '#059669';
+        noteEl.textContent = '✅ Withdrawal Window OPEN (7:00 PM – 9:00 PM)';
+      } else {
+        noteEl.style.color = '#D97706';
+        noteEl.textContent = '⏰ Opens Strictly 7:00 PM – 9:00 PM Daily';
+      }
     }
 
+    // Razorpay Settle Cash Box
     const codBox = document.getElementById('hc-cod-settle-box');
-    set('hc-cod-due-inline', `₹${w.codCashHeld || 0}`);
-    if (codBox) codBox.style.display = Number(w.codCashHeld) > 0 ? 'flex' : 'none';
+    set('hc-cod-due-inline', `₹${codDue}`);
+    if (codBox) codBox.style.display = hasPendingCash ? 'flex' : 'none';
 
+    // Withdraw Button State
     const btn = document.getElementById('hc-withdraw-main-btn');
     if (btn) {
-      if (Number(w.codCashHeld) > 0) {
-        btn.style.opacity = '0.55';
-        btn.textContent = '🔒 Settle Cash to Withdraw';
+      if (hasPendingCash) {
+        btn.disabled = true;
+        btn.style.opacity = '0.50';
+        btn.textContent = `🔒 Settle ₹${codDue} Cash First`;
       } else if (!inWindow) {
-        btn.style.opacity = '0.6';
-        btn.textContent = '⏰ Open 7 PM – 9 PM Only';
+        btn.disabled = true;
+        btn.style.opacity = '0.55';
+        btn.textContent = '⏰ Open 7:00 PM – 9:00 PM Only';
       } else if (withdrawable < 150) {
-        btn.style.opacity = '0.6';
-        btn.textContent = 'Min ₹150 Required';
+        btn.disabled = true;
+        btn.style.opacity = '0.55';
+        btn.textContent = 'Min ₹150 Balance Required';
       } else {
+        btn.disabled = false;
         btn.style.opacity = '1';
         btn.textContent = `Withdraw ₹${withdrawable} ➔`;
       }
@@ -214,8 +322,9 @@ const WalletApp = {
   },
 
   openPayoutModal() {
-    if (Number(this.wallet.codCashHeld || 0) > 0) {
-      Utils.showToast(`Settle ₹${this.wallet.codCashHeld} collected cash via Razorpay first!`, 'error');
+    const codDue = Math.max(0, Number(this.wallet.codCashHeld || 0));
+    if (codDue > 0) {
+      Utils.showToast(`Settle ₹${codDue} cash via Razorpay or Admin push before withdrawing!`, 'error');
       return;
     }
     if (!this.isWithinWithdrawalWindow()) {
@@ -245,7 +354,8 @@ const WalletApp = {
     const preview = () => {
       let val = Math.floor(Number(amtInput.value || 0));
       if (val > withdrawable) { val = withdrawable; amtInput.value = withdrawable; }
-      const ok = this.isWithinWithdrawalWindow() && val >= 150 && val <= withdrawable;
+      const noCashPending = Number(this.wallet.codCashHeld || 0) === 0;
+      const ok = noCashPending && this.isWithinWithdrawalWindow() && val >= 150 && val <= withdrawable;
       if (confirmBtn) { confirmBtn.disabled = !ok; confirmBtn.style.opacity = ok ? '1' : '0.5'; }
       document.getElementById('hc-payout-preview-box').innerHTML = `
         <strong>WhatsApp Payout Slip (To +91 7010174890):</strong><br>
@@ -260,6 +370,10 @@ const WalletApp = {
   },
 
   confirmPayout() {
+    if (Number(this.wallet.codCashHeld || 0) > 0) {
+      Utils.showToast('Cash settlement pending! Withdrawal blocked.', 'error');
+      return;
+    }
     const withdrawable = Math.max(0, Math.floor(Number(this.wallet.availableBalance || 0)));
     const amt = Math.floor(Number(document.getElementById('hc-payout-amt').value || 0));
     const targetUpi = String(this.wallet.bank?.upiId || this.currentCaptain?.upiId || '').trim();
@@ -326,8 +440,15 @@ const WalletApp = {
   },
 
   async payCodViaRazorpay() {
-    const fullDue = Number(this.wallet.codCashHeld || 0);
-    if (fullDue <= 0 || typeof Razorpay === 'undefined') return;
+    const fullDue = Math.max(0, Number(this.wallet.codCashHeld || 0));
+    if (fullDue <= 0) return;
+    if (typeof Razorpay === 'undefined') {
+      Utils.showToast('Razorpay SDK loading... Check internet connection.', 'error');
+      return;
+    }
+
+    const settleBtn = document.getElementById('hc-rzp-settle-btn');
+    if (settleBtn) { settleBtn.disabled = true; settleBtn.textContent = 'Opening Razorpay...'; }
 
     try {
       const refId = `COD${Date.now()}`;
@@ -350,35 +471,38 @@ const WalletApp = {
         description: `Full Cash Settlement (${this.currentCaptain.name})`,
         image: 'assets/images/logo.png',
         ...(orderId ? { order_id: orderId } : {}),
+        modal: {
+          ondismiss: () => {
+            if (settleBtn) { settleBtn.disabled = false; settleBtn.textContent = 'Pay via Razorpay'; }
+          }
+        },
         handler: (response) => {
+          if (settleBtn) { settleBtn.disabled = false; settleBtn.textContent = 'Pay via Razorpay'; }
           if (!response?.razorpay_payment_id) return;
-          this.wallet.codCashHeld = 0;
-          this.wallet.codPendingSinceDate = '';
-          this.wallet.cashSettlementStatus = 'Cash Settled';
-          this.wallet.ledger.unshift({
-            id: response.razorpay_payment_id,
-            type: 'SETTLED',
-            title: 'SETTLED • Full Cash Deposited via Razorpay',
-            sub: `Payment ID: ${response.razorpay_payment_id}`,
-            amount: fullDue,
-            date: new Date().toISOString()
+
+          this.applyVerifiedSettlement({
+            refId: response.razorpay_payment_id,
+            sourceLabel: 'Cash Deposited via Razorpay',
+            amountSettled: fullDue
           });
-          this.saveWalletData();
+
           if (navigator.onLine && typeof Api !== 'undefined') {
             Api.request('settleCaptainCodCash', {
               captainId: this.currentCaptain.id,
               amount: fullDue,
-              status: 'SETTLED',
+              status: 'CASH_SETTLED',
+              settledVia: 'RAZORPAY',
               razorpayPaymentId: response.razorpay_payment_id
             }).catch(() => {});
           }
-          Utils.showToast(`Cash Settled! ₹${fullDue} cleared.`, 'success');
+          Utils.showToast(`₹${fullDue} Cash Settled! Bookings & Wallet unlocked.`, 'success');
         },
         prefill: { name: this.currentCaptain.name, contact: this.currentCaptain.mobile },
         theme: { color: '#0F172A' }
       });
       rzp.open();
     } catch (e) {
+      if (settleBtn) { settleBtn.disabled = false; settleBtn.textContent = 'Pay via Razorpay'; }
       Utils.showToast('Unable to open Razorpay checkout.', 'error');
     }
   },

@@ -122,9 +122,6 @@ const PdfViewerApp = {
     return `${rawName}_${this.booking?.bookingId || 'INVOICE'}.pdf`;
   },
 
-  /**
-   * Direct html2canvas + jsPDF -> exact A4 design matching Save/Print PDF
-   */
   async generateExactPdfBlob() {
     const element = document.getElementById('printable-invoice-card');
     if (!element) throw new Error('Invoice card not found');
@@ -196,39 +193,51 @@ const PdfViewerApp = {
     }
   },
 
-  buildWhatsAppCaption() {
+  buildWhatsAppCaption(includeDriveLink = false) {
     const b = this.booking;
     const phone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
     const itemsList = (b.items || [])
       .map((i, idx) => `${idx + 1}. ${i.name || i.TestName} - Rs. ${Number(i.price || 0).toLocaleString('en-IN')}`)
       .join('\n');
 
+    const driveSection = (includeDriveLink && b.receiptDriveUrl)
+      ? `\n*Download Invoice PDF:*\n${b.receiptDriveUrl}\n`
+      : '';
+
     return (
-      `Vanakkam *${(b.patientName || 'Customer').trim()}*!\n` +
-      `Warm greetings from *SELFCARE DIAGNOSTICS*.\n\n` +
-      `Please find your official laboratory invoice PDF attached above.\n\n` +
+      `Greetings from *SELFCARE DIAGNOSTICS*! 🙏\n` +
+      `Your official laboratory invoice is here.\n\n` +
       `*SELFCARE DIAGNOSTICS - LAB INVOICE*\n` +
       `----------------------------------------\n` +
-      `*Invoice ID:* ${b.bookingId}\n` +
-      `*Patient:* ${b.patientName} (${b.patientAge || '-'} Yrs / ${b.patientGender || 'Male'})\n` +
+      `*Invoice No:* ${b.bookingId}\n` +
+      `*Patient:* ${(b.patientName || 'Customer').trim()} (${b.patientAge || '-'} Yrs / ${b.patientGender || 'Male'})\n` +
       `*Mobile:* +91 ${phone}\n` +
       `----------------------------------------\n` +
       `*Booked Tests:*\n${itemsList}\n` +
       `----------------------------------------\n` +
-      `*Total Paid:* Rs. ${Number(b.finalAmount || 0).toLocaleString('en-IN')} (${b.paymentMode || 'CASH'} - ${b.paymentStatus || 'PAID'})\n` +
+      `*Total Paid:* Rs. ${Number(b.finalAmount || 0).toLocaleString('en-IN')} (${String(b.paymentMode || 'CASH').replace('ONLINE_RAZORPAY', 'ONLINE')} - ${b.paymentStatus || 'PAID'})\n` +
+      driveSection +
       `*Report Delivery:* Digital verified reports will be shared on WhatsApp within 6-12 hours.\n\n` +
       `*SELFCARE DIAGNOSTICS*\n` +
       `Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115\n` +
       `*Phone:* +91 7010174890\n` +
-      `*Website:* selfcarediagnostics.in\n\n` +
-      `_Wishing you good health! Thank you for choosing Selfcare Diagnostics._`
+      `*Website:* https://selfcarediagnostics.in`
     );
+  },
+
+  async copyGreetingToClipboard(caption) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(caption);
+        return true;
+      }
+    } catch (e) {}
+    return false;
   },
 
   async shareOnWhatsApp() {
     if (!this.booking) return;
-    const b = this.booking;
-    const caption = this.buildWhatsAppCaption();
+    const caption = this.buildWhatsAppCaption(true);
     const fileName = this.getFileName();
 
     const btn = document.getElementById('btn-wa-share');
@@ -236,19 +245,23 @@ const PdfViewerApp = {
     if (btn) { btn.disabled = true; btn.textContent = 'Preparing PDF...'; }
 
     try {
+      // Auto-copy greeting text to clipboard so even if WhatsApp strips text when sharing a file, user can just tap Paste
+      await this.copyGreetingToClipboard(caption);
+
       const pdfBlob = await this.generateExactPdfBlob();
       const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
       if (navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+        Utils.showToast('Greeting copied! Paste in WhatsApp caption if needed.', 'info');
         await navigator.share({
           files: [pdfFile],
-          title: fileName,
+          title: `Selfcare Diagnostics Invoice - ${this.booking.bookingId || ''}`,
           text: caption
         });
         return;
       }
 
-      // If browser doesn't support file sharing, download PDF and show clear toast
+      // Fallback: download PDF & open customer WhatsApp chat with full greeting + Drive link
       const url = URL.createObjectURL(pdfBlob);
       const a = document.createElement('a');
       a.href = url;
@@ -257,7 +270,8 @@ const PdfViewerApp = {
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      Utils.showToast('PDF saved! Attach it in WhatsApp.', 'info');
+
+      this.sendDirectWhatsAppText();
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       console.error('WhatsApp Share Error:', e);
@@ -265,6 +279,16 @@ const PdfViewerApp = {
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = origText; }
     }
+  },
+
+  sendDirectWhatsAppText() {
+    if (!this.booking) return;
+    const phone = String(this.booking.patientPhone || '').replace(/\D/g, '').slice(-10);
+    const caption = this.buildWhatsAppCaption(true);
+    const waUrl = phone.length === 10
+      ? `https://wa.me/91${phone}?text=${encodeURIComponent(caption)}`
+      : `https://wa.me/?text=${encodeURIComponent(caption)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
   }
 };
 

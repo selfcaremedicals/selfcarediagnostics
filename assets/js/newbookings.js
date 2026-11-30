@@ -18,6 +18,7 @@ const NewBookingsApp = {
   selectedMemberRecord: null,
   familyPopupShownForMobile: '',
   capturedGpsCoords: null,
+  todayCloudBookingsCache: [],
 
   activePaymentLinkId: null,
   activePaymentShortUrl: '',
@@ -346,7 +347,67 @@ const NewBookingsApp = {
 
   /* =========================================================
      PRICING (VIP = FREE HOME COLLECTION) & CAPTAIN WALLET CREDIT
+     - First visit on any day: ₹150 (Single) / ₹250 (Multi)
+     - Same-day add-on (same house / same mobile / same person / family): ₹50
+     - Next day / other day: Regular ₹150 / ₹250
      ========================================================= */
+  async fetchTodayBookingsForHousehold(mobile) {
+    if (!navigator.onLine || typeof Api === 'undefined' || mobile.length !== 10) return;
+    try {
+      const res = await Api.request('getBookingsByPatient', { patientPhone: mobile, mobile });
+      const list = res?.bookings || res?.data?.bookings || (Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []));
+      const todayYmd = this.getLocalYmd(new Date());
+      this.todayCloudBookingsCache = list.filter(b => {
+        const st = String(b.bookingStatus || b.BookingStatus || '').toUpperCase();
+        if (st === 'CANCELLED') return false;
+        const d = String(b.collectionDate || b.CollectionDate || b.completedAt || b.createdAt || b.CreatedAt || '').slice(0, 10);
+        return d === todayYmd;
+      });
+      this.renderInPageCart();
+    } catch (e) {}
+  },
+
+  getTodayBookingsForHousehold(mobile, address, todayYmd) {
+    const matches = [];
+    const seenIds = new Set();
+    const cleanAddr = String(address || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    const pushUniqueBooking = (b) => {
+      if (!b) return;
+      const st = String(b.bookingStatus || b.BookingStatus || '').toUpperCase();
+      if (st === 'CANCELLED') return;
+
+      const bId = String(b.bookingId || b.BookingID || '').trim();
+      if (bId && seenIds.has(bId)) return;
+
+      const p = String(b.patientPhone || b.PatientPhone || '').replace(/\D/g, '').slice(-10);
+      const d = String(b.collectionDate || b.CollectionDate || b.completedAt || b.createdAt || b.CreatedAt || '').slice(0, 10);
+      const bAddr = String(b.address || b.CollectionAddress || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+      if (d !== todayYmd) return;
+
+      const isSameMobile = (mobile.length === 10 && p === mobile);
+      const isSameAddress = (
+        cleanAddr.length >= 12 &&
+        bAddr.length >= 12 &&
+        (bAddr === cleanAddr || bAddr.includes(cleanAddr) || cleanAddr.includes(bAddr))
+      );
+
+      if (isSameMobile || isSameAddress) {
+        if (bId) seenIds.add(bId);
+        matches.push(b);
+      }
+    };
+
+    try {
+      const db = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+      const comp = JSON.parse(localStorage.getItem(`selfcare_hc_completed_${this.currentCaptain.id}`) || '[]');
+      [...db, ...comp, ...(this.todayCloudBookingsCache || [])].forEach(pushUniqueBooking);
+    } catch (e) {}
+
+    return matches;
+  },
+
   evaluateBillAndCaptainCredit() {
     const totalMrp = this.inPageCart.reduce((s, it) => s + Number(it.mrp || 0), 0);
     const subtotal = this.inPageCart.reduce((s, it) => s + Number(it.price || 0), 0);
@@ -367,37 +428,20 @@ const NewBookingsApp = {
     const finalPayable = netTestSubtotal + doorstepCharge;
 
     const mobile = String(document.getElementById('cust-mobile-input')?.value || '').replace(/\D/g, '').slice(0, 10);
-    const currentRawName = String(document.getElementById('cust-name-input')?.value || '').trim().toLowerCase();
+    const address = String(document.getElementById('cust-address-input')?.value || '').trim();
     const todayYmd = this.getLocalYmd(new Date());
 
-    let isSameDayFamilyPairing = false;
-    if (this.isExistingMobile && mobile.length === 10 && this.lookupMembersList.length > 1) {
-      const todayOrdersForMobile = this.getTodayBookingsForMobile(mobile, todayYmd);
-      if (todayOrdersForMobile.length > 0) {
-        const primaryName = String(this.lookupMembersList[0]?.name || '').trim().toLowerCase();
-        const isCurrentPrimary = (this.selectedMemberRecord && this.selectedMemberRecord.isPrimary) || (currentRawName && currentRawName === primaryName);
-
-        const hadPrimaryToday = todayOrdersForMobile.some(o => {
-          const cleanOrderName = this.extractSalutationAndName(o.patientName || '').cleanName.toLowerCase();
-          return cleanOrderName === primaryName || o.customerCategory === 'EXISTING_PRIMARY';
-        });
-        const hadFamilyToday = todayOrdersForMobile.some(o => {
-          const cleanOrderName = this.extractSalutationAndName(o.patientName || '').cleanName.toLowerCase();
-          return (cleanOrderName && cleanOrderName !== primaryName) || o.customerCategory === 'EXISTING_FAMILY';
-        });
-
-        if ((hadPrimaryToday && !isCurrentPrimary) || (hadFamilyToday && isCurrentPrimary)) {
-          isSameDayFamilyPairing = true;
-        }
-      }
-    }
+    // Check if ANY booking/bill already exists TODAY for this mobile OR same house address (Main user, Family member, or Same person)
+    const todayHouseholdOrders = this.getTodayBookingsForHousehold(mobile, address, todayYmd);
+    const isSameDayHouseholdAddon = todayHouseholdOrders.length > 0;
 
     let captainEarning = 0;
     let earningReason = '';
 
-    if (isSameDayFamilyPairing) {
+    if (isSameDayHouseholdAddon) {
       captainEarning = 50;
-      earningReason = 'Same-Day Primary + Family Member Add-On (₹50)';
+      const prevPatient = todayHouseholdOrders[0]?.patientName || todayHouseholdOrders[0]?.PatientName || 'Same House';
+      earningReason = `Same-Day House/Member Add-On (₹50) • Linked to ${prevPatient}`;
     } else if (!this.isExistingMobile && netTestSubtotal > 1000) {
       captainEarning = isMultiVisit ? 400 : 300;
       earningReason = `New Customer > ₹1000 (${isMultiVisit ? 'Multi-Visit ₹400' : 'Single Visit ₹300'})`;
@@ -421,20 +465,6 @@ const NewBookingsApp = {
       captainEarning,
       earningReason
     };
-  },
-
-  getTodayBookingsForMobile(mobile, todayYmd) {
-    const matches = [];
-    try {
-      const db = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-      const comp = JSON.parse(localStorage.getItem(`selfcare_hc_completed_${this.currentCaptain.id}`) || '[]');
-      [...db, ...comp].forEach(b => {
-        const p = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
-        const d = String(b.collectionDate || b.completedAt || b.createdAt || '').slice(0, 10);
-        if (p === mobile && d === todayYmd) matches.push(b);
-      });
-    } catch (e) {}
-    return matches;
   },
 
   renderInPageCart() {
@@ -695,12 +725,16 @@ const NewBookingsApp = {
       this.selectedMemberRecord = null;
       this.activeMembership = null;
       this.familyPopupShownForMobile = '';
+      this.todayCloudBookingsCache = [];
       document.getElementById('disp-patient-id-tag').textContent = 'NEW CUSTOMER';
       document.getElementById('nb-customer-status-hint').style.display = 'none';
       document.getElementById('btn-switch-family-member').style.display = 'none';
       this.renderInPageCart();
       return;
     }
+
+    // Check live cloud bookings for this mobile to detect same-day add-on (₹50)
+    this.fetchTodayBookingsForHousehold(mobile);
 
     const localMembers = this.collectLocalCustomerAndFamily(mobile);
     if (localMembers.length > 0) {
@@ -877,7 +911,9 @@ const NewBookingsApp = {
       isMultiVisit: calc.isMultiVisit,
       techEarning: calc.captainEarning,
       earningReason: calc.earningReason,
-      visitLabel: `${calc.isMultiVisit ? 'Multi-Visit' : 'Single Visit'} (₹${calc.captainEarning})`
+      visitLabel: calc.captainEarning === 50
+        ? 'Same-Day Add-On (₹50)'
+        : `${calc.isMultiVisit ? 'Multi-Visit' : 'Single Visit'} (₹${calc.captainEarning})`
     };
   },
 

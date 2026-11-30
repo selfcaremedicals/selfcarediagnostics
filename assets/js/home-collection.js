@@ -1,15 +1,19 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.3.0
- * Routes Wallet -> wallet.html, ILD -> ild.html, New Booking -> newbookings.html
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.5.0
+ * Features:
+ * - Foreground & Background Firebase FCM Live Notification Pop-Up Handler
+ * - Same-Day Household / Same-Person Add-On Fee Rule (₹50) + Regular ₹150 / ₹250
+ * - Strict Cash Settlement Lock (Blocks bookings whenever COD cash > 0)
+ * - Routes Wallet -> wallet.html, ILD -> ild.html, New Booking -> newbookings.html
  */
 
 const HomeCollectionApp = {
   SINGLE_VISIT_FEE: 150,
   MULTI_VISIT_FEE: 250,
+  SAME_DAY_ADDON_FEE: 50,
   MAX_DISPATCH_RADIUS_KM: 10,
   GEOFENCE_ARRIVAL_METERS: 100,
-  CASH_SETTLEMENT_CUTOFF_HOUR: 17,
   ADMIN_WHATSAPP_NUMBER: '917010174890',
 
   DEFAULT_DELIVERY_LAB: {
@@ -26,6 +30,7 @@ const HomeCollectionApp = {
   silentGpsTimer: null,
   dayFilter: 'ALL',
   selectedDashboardBox: 'ACTIVE',
+  _fcmOnMessageBound: false,
 
   historyPeriodFilter: 'DAY',
   historyTypeFilter: 'ALL',
@@ -291,13 +296,12 @@ const HomeCollectionApp = {
   },
 
   isCashSettlementBlocked() {
-    const due = Number(this.wallet.codCashHeld || 0);
-    if (due <= 0) return false;
-    const now = new Date();
-    const todayYmd = this.getLocalYmd(now);
-    const pendingDate = String(this.wallet.codPendingSinceDate || '').trim();
-    if (pendingDate && pendingDate < todayYmd) return true;
-    if (now.getHours() >= this.CASH_SETTLEMENT_CUTOFF_HOUR) return true;
+    const due = Math.max(0, Number(this.wallet.codCashHeld || 0));
+    if (due > 0) return true;
+    try {
+      const lockObj = JSON.parse(localStorage.getItem(`selfcare_captain_booking_lock_${this.currentCaptain?.id}`) || '{}');
+      if (lockObj && lockObj.locked === true && Number(lockObj.pendingCash || 0) > 0) return true;
+    } catch (e) {}
     return false;
   },
 
@@ -307,21 +311,16 @@ const HomeCollectionApp = {
     const subEl = document.getElementById('hc-cash-lock-sub');
     if (!banner) return;
 
-    const due = Number(this.wallet.codCashHeld || 0);
+    const due = Math.max(0, Number(this.wallet.codCashHeld || 0));
     if (due <= 0) {
       banner.style.display = 'none';
       return;
     }
 
     banner.style.display = 'flex';
-    if (this.isCashSettlementBlocked()) {
-      this.stopContinuousAlertLoop();
-      if (titleEl) titleEl.textContent = `🔒 Bookings Blocked After 5:00 PM • Unsettled Cash: ₹${due}`;
-      if (subEl) subEl.textContent = `You did not settle ₹${due} before 5:00 PM. Bookings booked after 5:00 PM will NOT come to you until settled.`;
-    } else {
-      if (titleEl) titleEl.textContent = `⏳ Cash in Hand: ₹${due} (Settle before 5:00 PM)`;
-      if (subEl) subEl.textContent = `Settle ₹${due} before 5:00 PM today—otherwise post-5:00 PM bookings will be blocked.`;
-    }
+    this.stopContinuousAlertLoop();
+    if (titleEl) titleEl.textContent = `🔒 Bookings & Withdrawals Blocked • Unsettled Cash: ₹${due}`;
+    if (subEl) subEl.textContent = `Settle ₹${due} via Razorpay in Wallet or get Admin Cash Settlement push to receive new bookings.`;
   },
 
   updateDashboardBoxCounts() {
@@ -549,6 +548,30 @@ const HomeCollectionApp = {
       if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
       const messaging = firebase.messaging();
       const swReg = await navigator.serviceWorker.ready;
+
+      if (!this._fcmOnMessageBound) {
+        this._fcmOnMessageBound = true;
+        messaging.onMessage((payload) => {
+          const data = payload?.data || {};
+          const notif = payload?.notification || {};
+          const bookingId = String(data.bookingId || '').trim();
+          if (bookingId && this.declinedIds.has(bookingId)) return;
+          if (this.isCashSettlementBlocked()) return;
+
+          this.playRapidoAlertTone();
+          if (swReg && swReg.showNotification) {
+            swReg.showNotification(data.title || notif.title || '🛵 NEW PICKUP • Selfcare Captain', {
+              body: data.body || notif.body || 'New home collection order received!',
+              icon: './assets/images/logo.png',
+              tag: bookingId ? `hc-pickup-${bookingId}` : 'hc-pickup-alert',
+              renotify: true,
+              vibrate: [500, 200, 500]
+            }).catch(() => {});
+          }
+          this.syncBookings(false);
+        });
+      }
+
       const fcmToken = await messaging.getToken({
         vapidKey: 'BGRfn6LPCW4-eDTuK7XSQMv121el0o62wu6Wl9FtY5wwtyOdGhY5Op80r8RlzrNUmiFEpmPdVUmrp2b8Rvi7OgA',
         serviceWorkerRegistration: swReg
@@ -826,12 +849,86 @@ const HomeCollectionApp = {
     if (this.selectedDashboardBox === 'ACTIVE') this.renderActiveTrips();
   },
 
-  evaluateVisitFee(b) {
+  /* =========================================================
+     SAME-DAY HOUSEHOLD / SAME-PERSON ADD-ON DETECTOR (₹50)
+     - Checks active, completed & earlier incoming orders for same date + mobile/address
+     ========================================================= */
+  hasEarlierSameDayHouseholdBooking(b, allKnownBookings = []) {
+    const targetDate = this.normalizeBookingDateYmd(b.collectionDate || b.date || b.appointmentDate) || this.getLocalYmd(new Date());
+    const targetPhone = String(b.patientPhone || b.PatientPhone || '').replace(/\D/g, '').slice(-10);
+    const targetAddr = String(b.address || b.CollectionAddress || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const targetId = String(b.bookingId || b.BookingID || '').trim();
+    const targetCreated = new Date(b.createdAt || b.CreatedAt || Date.now()).getTime();
+
+    const pool = [
+      ...(this.completedTrips || []),
+      ...(this.activeTrips || []),
+      ...(allKnownBookings || [])
+    ];
+
+    for (const other of pool) {
+      if (!other) continue;
+      const otherId = String(other.bookingId || other.BookingID || '').trim();
+      if (targetId && otherId && targetId === otherId) continue;
+
+      const st = String(other.bookingStatus || other.BookingStatus || '').toUpperCase();
+      if (st === 'CANCELLED') continue;
+
+      const otherDate = this.normalizeBookingDateYmd(other.collectionDate || other.CollectionDate || other.completedAt || other.createdAt || other.CreatedAt);
+      if (otherDate !== targetDate) continue;
+
+      const otherPhone = String(other.patientPhone || other.PatientPhone || '').replace(/\D/g, '').slice(-10);
+      const otherAddr = String(other.address || other.CollectionAddress || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+      const sameMobile = (targetPhone.length === 10 && otherPhone === targetPhone);
+      const sameAddress = (
+        targetAddr.length >= 12 &&
+        otherAddr.length >= 12 &&
+        (otherAddr === targetAddr || otherAddr.includes(targetAddr) || targetAddr.includes(otherAddr))
+      );
+
+      if (!sameMobile && !sameAddress) continue;
+
+      // Completed or Active booking always counts as the primary visit
+      const isAlreadyDoneOrActive = (
+        this.completedTrips.some(c => c.bookingId === otherId) ||
+        this.activeTrips.some(a => a.bookingId === otherId) ||
+        st === 'COMPLETED' ||
+        st === 'SAMPLE_COLLECTED' ||
+        st === 'TECHNICIAN_ASSIGNED'
+      );
+      if (isAlreadyDoneOrActive) return true;
+
+      // If both are pending, whichever was created earlier is primary; later one is ₹50 add-on
+      const otherCreated = new Date(other.createdAt || other.CreatedAt || 0).getTime();
+      if (otherCreated > 0 && targetCreated > 0 && otherCreated < targetCreated) {
+        return true;
+      }
+    }
+
+    return false;
+  },
+
+  evaluateVisitFee(b, allKnownBookings = []) {
+    if (this.hasEarlierSameDayHouseholdBooking(b, allKnownBookings)) {
+      return {
+        isMulti: false,
+        isSameDayAddon: true,
+        fee: this.SAME_DAY_ADDON_FEE,
+        label: 'Same-Day House Add-On (₹50)'
+      };
+    }
+
     const items = Array.isArray(b.items) ? b.items : [];
     const blob = items.map(i => `${i.name || ''} ${i.code || ''}`).join(' ').toUpperCase();
     const patients = new Set(items.map(i => i.patientId || i.patientName).filter(Boolean));
     const isMulti = Boolean(b.isMultiVisit || Number(b.doorstepCharge) === 150 || (/FBS|FASTING/.test(blob) && /PPBS|POST\s*PRANDIAL/.test(blob)) || patients.size > 1);
-    return { isMulti, fee: isMulti ? this.MULTI_VISIT_FEE : this.SINGLE_VISIT_FEE, label: isMulti ? 'Multi-Visit (₹250)' : 'Single Visit (₹150)' };
+    return {
+      isMulti,
+      isSameDayAddon: false,
+      fee: isMulti ? this.MULTI_VISIT_FEE : this.SINGLE_VISIT_FEE,
+      label: isMulti ? 'Multi-Visit (₹250)' : 'Single Visit (₹150)'
+    };
   },
 
   isStrictCustomerHomeBooking(b) {
@@ -918,7 +1015,7 @@ const HomeCollectionApp = {
       if (distanceKm > this.MAX_DISPATCH_RADIUS_KM) return;
 
       const deliveryLab = this.extractDeliveryLabDetails(b);
-      const feeInfo = this.evaluateVisitFee(b);
+      const feeInfo = this.evaluateVisitFee(b, rawBookings);
 
       map.set(b.bookingId, {
         ...b,
@@ -929,6 +1026,7 @@ const HomeCollectionApp = {
         scheduleDayType,
         techEarning: feeInfo.fee,
         isMultiVisit: feeInfo.isMulti,
+        isSameDayAddon: feeInfo.isSameDayAddon,
         visitLabel: feeInfo.label,
         isCash: this.isCashPayment(b)
       });
@@ -1076,7 +1174,7 @@ const HomeCollectionApp = {
     if (!container) return;
 
     if (this.isCashSettlementBlocked()) {
-      container.innerHTML = `<div class="hc-empty-state">🔒 Bookings blocked after 5:00 PM until ₹${this.wallet.codCashHeld} cash is settled in Wallet.</div>`;
+      container.innerHTML = `<div class="hc-empty-state">🔒 Bookings blocked until ₹${this.wallet.codCashHeld} collected cash is settled in Wallet.</div>`;
       return;
     }
     if (!this.isOnline) {
@@ -1118,7 +1216,11 @@ const HomeCollectionApp = {
   },
 
   async acceptBooking(bookingId, switchToOrdersTab = false) {
-    if (this.isCashSettlementBlocked() || this.declinedIds.has(bookingId)) return;
+    if (this.isCashSettlementBlocked()) {
+      Utils.showToast(`Settle ₹${this.wallet.codCashHeld} collected cash in Wallet before accepting bookings!`, 'error');
+      return;
+    }
+    if (this.declinedIds.has(bookingId)) return;
     if (this.activeTrips.some(t => t.bookingId === bookingId)) {
       if (switchToOrdersTab) { this.switchTab('orders'); this.selectDashboardBox('ACTIVE'); }
       return;
