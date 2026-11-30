@@ -1,11 +1,12 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.6.0
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.7.0
  * Features:
- * - Foreground & Background Firebase FCM Live Notification Pop-Up Handler
+ * - First-Time Login Permission Wizard (Notification + GPS + Battery Settings)
+ * - Rapido-Style Continuous Sound, Vibration & Heads-Up Loop until Accept/Decline
+ * - Auto-Detect "You missed that order!" when another technician accepts first
  * - Same-Day Household / Same-Person Add-On Fee Rule (₹50) + Regular ₹150 / ₹250
- * - Strict Cash Settlement Lock (Blocks bookings whenever COD cash > 0, auto-unlocks when Admin settles in Sheet)
- * - Routes Wallet -> wallet.html, ILD -> ild.html, New Booking -> newbookings.html
+ * - Strict Cash Settlement Lock & Live 10 km Dispatch
  */
 
 const HomeCollectionApp = {
@@ -31,6 +32,7 @@ const HomeCollectionApp = {
   dayFilter: 'ALL',
   selectedDashboardBox: 'ACTIVE',
   _fcmOnMessageBound: false,
+  _audioCtx: null,
 
   historyPeriodFilter: 'DAY',
   historyTypeFilter: 'ALL',
@@ -72,6 +74,7 @@ const HomeCollectionApp = {
     this.lockHardwareBackNavigation();
     this.registerServiceWorkerNotifications();
     this.checkUrlPopupAction();
+    this.ensureMissedOrderToastExists();
 
     const session = this.getSavedCaptainSession();
     if (!session) {
@@ -82,6 +85,21 @@ const HomeCollectionApp = {
     this.currentCaptain = session;
     this.loadAdminDeliveryLabFromStorage();
     this.unlockAppShell();
+  },
+
+  ensureMissedOrderToastExists() {
+    if (document.getElementById('hc-missed-order-toast')) return;
+    const div = document.createElement('div');
+    div.id = 'hc-missed-order-toast';
+    div.style.cssText = 'display:none; position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:99999; background:#DC2626; color:#FFFFFF; padding:14px 20px; border-radius:14px; font-weight:800; font-size:14px; box-shadow:0 12px 30px rgba(220,38,38,0.45); align-items:center; gap:10px; width:92%; max-width:420px;';
+    div.innerHTML = `
+      <span style="font-size:20px;">⚠️</span>
+      <div>
+        <div>You missed that order!</div>
+        <div style="font-size:11.5px; font-weight:600; opacity:0.9;">Another technician accepted this pickup first.</div>
+      </div>
+    `;
+    document.body.appendChild(div);
   },
 
   lockHardwareBackNavigation() {
@@ -269,6 +287,38 @@ const HomeCollectionApp = {
 
     if (savedNotif) this.initFcmPushNotifications();
 
+    // First-time login permission & battery setup wizard
+    this.checkFirstTimeCaptainPermissions();
+
+    // Unlock Web Audio on first user touch anywhere
+    const unlockAudioOnce = () => {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx && !this._audioCtx) this._audioCtx = new AudioCtx();
+        if (this._audioCtx && this._audioCtx.state === 'suspended') {
+          this._audioCtx.resume().catch(() => {});
+        }
+      } catch (e) {}
+    };
+    document.addEventListener('touchstart', unlockAudioOnce, { once: true });
+    document.addEventListener('click', unlockAudioOnce, { once: true });
+
+    // Listen to Service Worker actions (Accept / Decline from lock screen notification)
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        const msg = event.data || {};
+        if (msg.type === 'CAPTAIN_POPUP_ACTION' && msg.bookingId) {
+          if (msg.action === 'accept') {
+            this.stopContinuousAlertLoop();
+            this.acceptBooking(msg.bookingId, true);
+          } else if (msg.action === 'decline') {
+            this.stopContinuousAlertLoop();
+            this.markOrderDeclinedPermanently(msg.bookingId);
+          }
+        }
+      });
+    }
+
     window.addEventListener('storage', (ev) => {
       if (['selfcare_admin_delivery_lab', 'selfcare_delivery_lab_config', 'selfcare_default_delivery_lab', 'selfcare_app_settings'].includes(ev.key)) {
         this.loadAdminDeliveryLabFromStorage();
@@ -292,6 +342,115 @@ const HomeCollectionApp = {
         if (this.isOnline) this.syncBookings(false);
       }
     });
+  },
+
+  /* ==========================================================================
+     FIRST-TIME CAPTAIN PERMISSION SETUP (NOTIFICATION + GPS + BATTERY GUIDE)
+     ========================================================================== */
+  checkFirstTimeCaptainPermissions() {
+    try {
+      const setupDone = localStorage.getItem(`selfcare_hc_perm_setup_${this.currentCaptain.id}`);
+      const notifGranted = ('Notification' in window) && Notification.permission === 'granted';
+      const hasGps = Boolean(this.currentCaptain?.lat && this.currentCaptain?.lng);
+
+      if (setupDone === 'true' && notifGranted && hasGps) return;
+      this.showFirstTimePermissionModal(notifGranted, hasGps);
+    } catch (e) {}
+  },
+
+  showFirstTimePermissionModal(notifGranted, hasGps) {
+    let modal = document.getElementById('hc-first-perm-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'hc-first-perm-modal';
+      modal.style.cssText = 'position:fixed; inset:0; z-index:99998; background:rgba(15,23,42,0.88); display:flex; align-items:center; justify-content:center; padding:16px; backdrop-filter:blur(6px);';
+      modal.innerHTML = `
+        <div style="background:#FFFFFF; border-radius:20px; padding:22px; width:100%; max-width:400px; box-shadow:0 20px 50px rgba(0,0,0,0.4);">
+          <div style="font-size:28px; text-align:center; margin-bottom:6px;">🛵🔔</div>
+          <h3 style="margin:0 0 6px; text-align:center; color:#0F172A; font-size:18px; font-weight:800;">Enable Rapido-Style Order Alerts</h3>
+          <p style="margin:0 0 16px; text-align:center; color:#475569; font-size:12.5px; line-height:1.45;">
+            Screen off-la irunthaalum order sound &amp; popup vara keela irukkara permissions-a allow pannunga:
+          </p>
+
+          <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; background:#F8FAFC; padding:10px 12px; border-radius:12px; border:1px solid #E2E8F0;">
+              <div style="font-size:12.5px; font-weight:700; color:#1E293B;">1. Pop-up Sound &amp; Alerts</div>
+              <span id="hc-perm-notif-st" style="font-size:11px; font-weight:800; color:#DC2626;">PENDING</span>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; background:#F8FAFC; padding:10px 12px; border-radius:12px; border:1px solid #E2E8F0;">
+              <div style="font-size:12.5px; font-weight:700; color:#1E293B;">2. Live 10 km Dispatch GPS</div>
+              <span id="hc-perm-gps-st" style="font-size:11px; font-weight:800; color:#DC2626;">PENDING</span>
+            </div>
+            <div style="background:#FFFBEB; padding:10px 12px; border-radius:12px; border:1px solid #FDE68A; font-size:11.5px; color:#92400E; line-height:1.4;">
+              <strong>3. Screen-Off Wakeup (Important):</strong><br>
+              Phone Settings-la <b>Battery → Unrestricted</b> &amp; <b>Notifications → Pop on screen</b> ON pannunga.
+              <button type="button" onclick="HomeCollectionApp.openAndroidBatterySettings()" style="margin-top:8px; width:100%; background:#F59E0B; color:#FFFFFF; border:none; padding:8px 10px; border-radius:8px; font-weight:800; font-size:12px; cursor:pointer;">
+                ⚙️ Open Phone Battery Settings
+              </button>
+            </div>
+          </div>
+
+          <button type="button" onclick="HomeCollectionApp.grantAllCaptainPermissions()" style="width:100%; background:linear-gradient(135deg,#059669,#047857); color:#FFFFFF; border:none; padding:14px; border-radius:12px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 8px 20px rgba(5,150,105,0.35);">
+            ✓ Allow All &amp; Start Duty
+          </button>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+
+    const nEl = document.getElementById('hc-perm-notif-st');
+    const gEl = document.getElementById('hc-perm-gps-st');
+    if (nEl && notifGranted) { nEl.textContent = '✓ ALLOWED'; nEl.style.color = '#059669'; }
+    if (gEl && hasGps) { gEl.textContent = '✓ ALLOWED'; gEl.style.color = '#059669'; }
+    modal.style.display = 'flex';
+  },
+
+  async grantAllCaptainPermissions() {
+    const notifToggle = document.getElementById('hc-notif-toggle');
+    if (notifToggle) notifToggle.checked = true;
+    await this.toggleNotifications(true);
+
+    const notifOk = ('Notification' in window) && Notification.permission === 'granted';
+    const nEl = document.getElementById('hc-perm-notif-st');
+    if (nEl && notifOk) { nEl.textContent = '✓ ALLOWED'; nEl.style.color = '#059669'; }
+
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          this.currentCaptain.lat = lat;
+          this.currentCaptain.lng = lng;
+          this.currentCaptain.locationText = `${lat}, ${lng}`;
+          localStorage.setItem(`selfcare_hc_profile_${this.currentCaptain.id}`, JSON.stringify(this.currentCaptain));
+          localStorage.setItem('selfcare_captain_session', JSON.stringify(this.currentCaptain));
+
+          const gEl = document.getElementById('hc-perm-gps-st');
+          if (gEl) { gEl.textContent = '✓ ALLOWED'; gEl.style.color = '#059669'; }
+
+          localStorage.setItem(`selfcare_hc_perm_setup_${this.currentCaptain.id}`, 'true');
+          this.syncStateToServiceWorker();
+          this.syncBookings(false);
+
+          setTimeout(() => {
+            const modal = document.getElementById('hc-first-perm-modal');
+            if (modal) modal.style.display = 'none';
+          }, 700);
+        },
+        () => {
+          Utils.showToast('Please allow Location access in browser popup!', 'error');
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+  },
+
+  openAndroidBatterySettings() {
+    try {
+      window.location.href = 'intent:#Intent;action=android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS;end';
+    } catch (e) {
+      Utils.showToast('Go to Phone Settings → Apps → Chrome → Battery → Unrestricted', 'info');
+    }
   },
 
   updateHeaderWalletBadge() {
@@ -557,21 +716,16 @@ const HomeCollectionApp = {
         this._fcmOnMessageBound = true;
         messaging.onMessage((payload) => {
           const data = payload?.data || {};
-          const notif = payload?.notification || {};
           const bookingId = String(data.bookingId || '').trim();
           if (bookingId && this.declinedIds.has(bookingId)) return;
           if (this.isCashSettlementBlocked()) return;
 
-          this.playRapidoAlertTone();
-          if (swReg && swReg.showNotification) {
-            swReg.showNotification(data.title || notif.title || '🛵 NEW PICKUP • Selfcare Captain', {
-              body: data.body || notif.body || 'New home collection order received!',
-              icon: './assets/images/logo.png',
-              tag: bookingId ? `hc-pickup-${bookingId}` : 'hc-pickup-alert',
-              renotify: true,
-              vibrate: [500, 200, 500]
-            }).catch(() => {});
+          if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
+            if (bookingId) this.handleOrderMissedByOtherTech(bookingId);
+            return;
           }
+
+          this.playRapidoAlertTone();
           this.syncBookings(false);
         });
       }
@@ -692,7 +846,6 @@ const HomeCollectionApp = {
     if (due <= 0) return;
 
     try {
-      // 1. Local storage check
       const settleMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
       const localEntry = settleMap[this.currentCaptain.id];
       if (localEntry && Number(localEntry.cashInHand) === 0 && localEntry.settledAt) {
@@ -718,7 +871,6 @@ const HomeCollectionApp = {
         }
       }
 
-      // 2. Backend Sheet check
       if (navigator.onLine && typeof Api !== 'undefined') {
         const res = await Api.request('getCaptainProfileAndRatings', { captainId: this.currentCaptain.id });
         const cap = res?.captain;
@@ -1060,6 +1212,23 @@ const HomeCollectionApp = {
       });
     } catch (e) {}
 
+    // Check if currently ringing popup order was accepted by another technician
+    if (this.popupOrder && this.popupOrder.bookingId) {
+      const targetId = String(this.popupOrder.bookingId).trim();
+      const matchedRaw = rawBookings.find(b => String(b.bookingId || '').trim() === targetId);
+      const assignedOther = matchedRaw && String(matchedRaw.assignedTechId || matchedRaw.captainId || '').trim();
+      const status = matchedRaw ? String(matchedRaw.bookingStatus || '').toUpperCase() : '';
+
+      if (
+        (assignedOther && assignedOther !== String(this.currentCaptain.id)) ||
+        status === 'COMPLETED' ||
+        status === 'CANCELLED' ||
+        status === 'TECHNICIAN_ASSIGNED'
+      ) {
+        this.handleOrderMissedByOtherTech(targetId);
+      }
+    }
+
     const doneIds = new Set(this.completedTrips.map(t => t.bookingId));
     const activeIds = new Set(this.activeTrips.map(t => t.bookingId));
     const techLat = Number(this.currentCaptain.lat || 0);
@@ -1116,16 +1285,41 @@ const HomeCollectionApp = {
     this.updateDashboardBoxCounts();
     if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
 
+    // Keep triggering Rapido popup for any pending order until accepted or declined
     if (this.isOnline && this.notificationsEnabled && !this.popupOrder && this.incomingOrders.length > 0) {
-      const freshOrder = this.incomingOrders.find(o => !this.seenAlertIds.has(o.bookingId) && !this.declinedIds.has(o.bookingId));
-      if (freshOrder) {
-        this.seenAlertIds.add(freshOrder.bookingId);
+      const pendingOrder = this.incomingOrders.find(o => !this.declinedIds.has(o.bookingId));
+      if (pendingOrder) {
+        this.seenAlertIds.add(pendingOrder.bookingId);
         this.saveAlertMemory();
-        this.triggerRapidoIncomingAlert(freshOrder);
+        this.triggerRapidoIncomingAlert(pendingOrder);
       }
     }
 
     if (showToast) Utils.showToast(`Synced: ${this.incomingOrders.length} nearby orders within 10 km`, 'info');
+  },
+
+  handleOrderMissedByOtherTech(bookingId) {
+    this.stopContinuousAlertLoop();
+    this.declinedIds.add(bookingId);
+    this.incomingOrders = this.incomingOrders.filter(o => o.bookingId !== bookingId);
+    this.saveAlertMemory();
+    this.updateDashboardBoxCounts();
+    if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(reg => {
+        reg.getNotifications({ tag: `hc-pickup-${bookingId}` }).then(notifs => {
+          notifs.forEach(n => n.close());
+        });
+      }).catch(() => {});
+    }
+
+    Utils.showToast('⚠️ You missed that order! Another technician accepted it.', 'error');
+    const missedBanner = document.getElementById('hc-missed-order-toast');
+    if (missedBanner) {
+      missedBanner.style.display = 'flex';
+      setTimeout(() => { missedBanner.style.display = 'none'; }, 5000);
+    }
   },
 
   registerServiceWorkerNotifications() {
@@ -1149,29 +1343,38 @@ const HomeCollectionApp = {
 
   playRapidoAlertTone() {
     try {
+      if (navigator.vibrate) {
+        navigator.vibrate([600, 200, 600, 200, 800]);
+      }
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      [880, 1174.66, 1396.91, 1760].forEach((freq, idx) => {
+      if (!this._audioCtx) this._audioCtx = new AudioCtx();
+      if (this._audioCtx.state === 'suspended') {
+        this._audioCtx.resume().catch(() => {});
+      }
+
+      const ctx = this._audioCtx;
+      [987.77, 1318.51, 987.77, 1567.98].forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.14);
-        gain.gain.setValueAtTime(0.22, ctx.currentTime + idx * 0.14);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.36);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.16);
+        gain.gain.setValueAtTime(0.35, ctx.currentTime + idx * 0.16);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.42);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + idx * 0.14);
-        osc.stop(ctx.currentTime + idx * 0.14 + 0.38);
+        osc.start(ctx.currentTime + idx * 0.16);
+        osc.stop(ctx.currentTime + idx * 0.16 + 0.45);
       });
     } catch (e) {}
   },
 
   triggerRapidoIncomingAlert(order) {
     if (this.isCashSettlementBlocked()) return;
+    if (this.declinedIds.has(order.bookingId)) return;
+
     this.stopContinuousAlertLoop();
     this.popupOrder = order;
-    this.playRapidoAlertTone();
 
     const items = Array.isArray(order.items) ? order.items : [];
     const testSummary = items.map(i => i.name || i.TestName || 'Lab Test').join(', ') || 'Diagnostic Package';
@@ -1194,6 +1397,37 @@ const HomeCollectionApp = {
 
     const popupEl = document.getElementById('hc-rapido-popup');
     if (popupEl) popupEl.style.display = 'flex';
+
+    const ringAndNotify = () => {
+      if (!this.popupOrder || this.declinedIds.has(order.bookingId)) {
+        this.stopContinuousAlertLoop();
+        return;
+      }
+      this.playRapidoAlertTone();
+
+      if ('serviceWorker' in navigator && Notification.permission === 'granted') {
+        navigator.serviceWorker.ready.then(swReg => {
+          swReg.showNotification(`🛵 NEW PICKUP • ₹${order.techEarning} (${order.distanceKm} km)`, {
+            body: `${order.patientName || 'Customer'} • ${order.address || 'Home Visit'}\nTap Accept or Decline now!`,
+            icon: './assets/images/logo.png',
+            badge: './assets/images/logo.png',
+            tag: `hc-pickup-${order.bookingId}`,
+            renotify: true,
+            requireInteraction: true,
+            silent: false,
+            vibrate: [600, 200, 600, 200, 800],
+            data: { bookingId: order.bookingId, url: './home-collection.html' },
+            actions: [
+              { action: 'accept', title: '✓ Accept Pickup' },
+              { action: 'decline', title: '✕ Decline' }
+            ]
+          }).catch(() => {});
+        }).catch(() => {});
+      }
+    };
+
+    ringAndNotify();
+    this.alertLoopTimerId = setInterval(ringAndNotify, 3000);
   },
 
   acceptIncomingPopup() {
@@ -1235,10 +1469,25 @@ const HomeCollectionApp = {
   },
 
   stopContinuousAlertLoop() {
-    if (this.alertLoopTimerId) { clearInterval(this.alertLoopTimerId); this.alertLoopTimerId = null; }
+    if (this.alertLoopTimerId) {
+      clearInterval(this.alertLoopTimerId);
+      this.alertLoopTimerId = null;
+    }
+    if (navigator.vibrate) navigator.vibrate(0);
+
+    const closingId = this.popupOrder?.bookingId;
     this.popupOrder = null;
+
     const el = document.getElementById('hc-rapido-popup');
     if (el) el.style.display = 'none';
+
+    if (closingId && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(reg => {
+        reg.getNotifications({ tag: `hc-pickup-${closingId}` }).then(notifs => {
+          notifs.forEach(n => n.close());
+        });
+      }).catch(() => {});
+    }
   },
 
   renderIncomingList() {
@@ -1312,10 +1561,7 @@ const HomeCollectionApp = {
           techEarning: order.techEarning
         });
         if (claimRes && claimRes.alreadyAssigned && String(claimRes.assignedTechId) !== String(this.currentCaptain.id)) {
-          this.incomingOrders = this.incomingOrders.filter(o => o.bookingId !== bookingId);
-          this.updateDashboardBoxCounts();
-          this.renderIncomingList();
-          Utils.showToast('Another technician accepted this booking first.', 'warning');
+          this.handleOrderMissedByOtherTech(bookingId);
           return;
         }
       } catch (e) {}
