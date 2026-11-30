@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v24.2.0
+ * Selfcare Diagnostics - Service Worker v24.3.0
  * Features:
  * - Instant Firebase Cloud Messaging (FCM) Background & Screen-Off Alerts
  * - Background 10 km Radius Home Collection Order Polling & Heads-Up Screen Alerts
@@ -22,7 +22,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '24.2.0';
+const CACHE_VERSION = '24.3.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
