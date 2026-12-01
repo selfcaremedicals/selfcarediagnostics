@@ -1,12 +1,12 @@
 /* file: assets/js/cart.js */
 /**
- * Selfcare Diagnostics - Direct Booking Cart Engine v15.4.0
+ * Selfcare Diagnostics - Direct Booking Cart Engine v15.5.0
  * Features:
  * 1. Open Time Slots: Slot blocking fully removed. Any customer can choose any slot freely.
  * 2. Server-Side Referral Verification: Calls Apps Script 'validateReferralCode' with cold-start tolerance.
  * 3. One-Time Use Guard: Prevents repeat referral code usage by the same customer.
  * 4. Refer Reward Reset: Calls 'claimReferralReward' upon booking to reset the referrer's milestone back to 0%.
- * 5. Dedicated Multi-Patient Payload Binding & VIP 10% Membership Engine.
+ * 5. Dedicated Multi-Patient Payload Binding, Clean Unselect Removal & VIP 10% Membership Engine.
  */
 
 const CartPage = {
@@ -290,10 +290,20 @@ const CartPage = {
         try {
           const parsed = JSON.parse(savedPatients);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            this.selectedPatientIds = parsed.map(id => String(id).toUpperCase());
+            this.selectedPatientIds = [...new Set(parsed.map(id => String(id).toUpperCase()))];
           }
         } catch (e) {}
       }
+
+      // Ensure any patient who already has items in the cart stays selected
+      this.cart.forEach(item => {
+        if (item && item.patientId) {
+          const pid = String(item.patientId).toUpperCase();
+          if (!this.selectedPatientIds.includes(pid)) {
+            this.selectedPatientIds.push(pid);
+          }
+        }
+      });
 
       this.syncPrimaryPatientDetails();
 
@@ -767,37 +777,59 @@ const CartPage = {
     }
 
     const normId = String(id).toUpperCase();
-    const index = this.selectedPatientIds.map(x => String(x).toUpperCase()).indexOf(normId);
+    const normalizedSelected = this.selectedPatientIds.map(x => String(x).toUpperCase());
+    const index = normalizedSelected.indexOf(normId);
 
     if (index > -1) {
       if (this.selectedPatientIds.length === 1) {
         this.safeShowToast('At least one family member must be selected', 'info');
         return;
       }
+
+      const targetMember = (this.familyMembers || []).find(
+        m => m && String(m.id).toUpperCase() === normId
+      );
+      const memberName = targetMember ? targetMember.name : 'this member';
+
+      const assignedItems = this.cart.filter(
+        item => item && String(item.patientId || '').toUpperCase() === normId
+      );
+
+      if (assignedItems.length > 0) {
+        const confirmed = confirm(
+          `Remove ${memberName} and their ${assignedItems.length} assigned test(s) from the cart?`
+        );
+        if (!confirmed) return;
+      }
+
+      // Remove patient from selected list
       this.selectedPatientIds.splice(index, 1);
+
+      // Remove only that unselected patient's tests (do NOT reassign them to another patient)
+      if (assignedItems.length > 0) {
+        this.cart = this.cart.filter(
+          item => item && String(item.patientId || '').toUpperCase() !== normId
+        );
+        this.saveCartState();
+        this.updateCartBadgeUI();
+        this.safeShowToast(`${memberName} & ${assignedItems.length} test(s) removed`, 'info');
+      }
     } else {
       this.selectedPatientIds.push(normId);
     }
 
     sessionStorage.setItem('selfcare_cart_patient_ids', JSON.stringify(this.selectedPatientIds));
     this.syncPrimaryPatientDetails();
-    this.renderPatientChips();
-    this.renderSelectedPatientCard();
 
-    const activeFirstId = this.selectedPatientIds[0];
-    let cartModified = false;
-    this.cart.forEach(item => {
-      const pId = String(item.patientId || '').toUpperCase();
-      if (item && pId && !this.selectedPatientIds.includes(pId)) {
-        item.patientId = activeFirstId;
-        cartModified = true;
-      }
-    });
-
-    if (cartModified) {
-      this.saveCartState();
+    // If cart became empty after removing that patient's tests, show empty cart UI cleanly
+    if (!this.cart || this.cart.length === 0) {
+      this.renderCartUI();
+      this.updateBottomControlBarUI();
+      return;
     }
 
+    this.renderPatientChips();
+    this.renderSelectedPatientCard();
     this.renderItemsList();
     this.calculateBillSummary();
   },
@@ -806,9 +838,11 @@ const CartPage = {
     const container = document.getElementById('selected-patient-details-card');
     if (!container) return;
 
-    const cartPatientIds = this.cart.map(i => String(i.patientId || this.selectedPatientId || 'SELF').toUpperCase());
     const selectedIds = (this.selectedPatientIds || []).map(id => String(id).toUpperCase());
-    const activeIds = [...new Set([...cartPatientIds, ...selectedIds])];
+    const cartPatientIds = this.cart
+      .map(i => String(i.patientId || '').toUpperCase())
+      .filter(pid => pid && selectedIds.includes(pid));
+    const activeIds = [...new Set([...selectedIds, ...cartPatientIds])];
 
     const allMembers = Array.isArray(this.familyMembers) ? this.familyMembers : [];
     const activeMembers = allMembers.filter(m => m && activeIds.includes(String(m.id).toUpperCase()));
@@ -984,9 +1018,9 @@ const CartPage = {
     
     const fallbackPatientId = effectiveMembers[0].id || this.selectedPatientId || 'SELF';
 
+    // Only assign fallback patientId if an item has NO patientId at all (never overwrite existing patient assignments)
     this.cart.forEach(item => {
-      const pId = String(item.patientId || '').toUpperCase();
-      if (item && (!pId || !this.selectedPatientIds.includes(pId))) {
+      if (item && !String(item.patientId || '').trim()) {
         item.patientId = fallbackPatientId;
       }
     });
