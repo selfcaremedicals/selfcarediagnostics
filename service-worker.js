@@ -1,9 +1,9 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.1.0
+ * Selfcare Diagnostics - Service Worker v25.2.0
  * Features:
  * - Endless Background & Lock-Screen Heads-Up Notifications (repeats every 3s until Accept or Decline)
- * - Works even if GPS is still locking or customer coordinates are missing
+ * - Works even when PWA is closed or GPS is still locking
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
  * - Direct Accept (opens app) & Silent Permanent Decline (stays outside app)
  */
@@ -22,7 +22,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.1.0';
+const CACHE_VERSION = '25.2.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -119,7 +119,7 @@ function stopBgNotificationLoop(bookingId) {
 }
 
 /* =========================================================
-   FIREBASE BACKGROUND / SCREEN-OFF PUSH HANDLER (REPEAT LOOP)
+   FIREBASE BACKGROUND / APP-CLOSED PUSH HANDLER (REPEAT LOOP)
    ========================================================= */
 swMessaging.onBackgroundMessage((payload) => {
   const data = payload.data || {};
