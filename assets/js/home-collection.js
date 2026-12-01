@@ -1,11 +1,11 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.9.0
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.9.2
  * Features:
+ * - Immediate UI Refresh on App Re-open (No stale "OFFLINE" flash when Duty is ON)
+ * - Syncs Duty ONLINE/OFFLINE status + FCM Push Token directly to Google Sheets Backend so background push works even when app is closed
  * - High-Volume Louder Dual-Tone Siren + Heavy Vibration Loop until Accept, Decline, or Another Tech Accepts
- * - Screen WakeLock API (keeps screen awake while an order is ringing)
- * - Fixed 0-Order GPS/TimeSlot Filter so all valid customer bookings appear immediately
- * - Post-Accept Trip Cancellation with Time-Based Wallet Penalty (₹50 / ₹100 / ₹125 / ₹150) & Warning Modal
+ * - Screen WakeLock API & Post-Accept Tiered Wallet Penalty Calculator
  */
 
 const HomeCollectionApp = {
@@ -227,6 +227,7 @@ const HomeCollectionApp = {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.silentGpsTimer) clearInterval(this.silentGpsTimer);
     this.stopContinuousAlertLoop();
+    this.syncDutyStatusToBackend(false);
 
     localStorage.removeItem('selfcare_captain_session');
     localStorage.removeItem('selfcare_active_tech');
@@ -241,6 +242,16 @@ const HomeCollectionApp = {
   unlockAppShell() {
     const appShell = document.getElementById('hc-app-shell');
     if (appShell) appShell.style.display = 'block';
+
+    // Restore saved Duty & Notification states BEFORE rendering UI boxes
+    const dutyStored = localStorage.getItem('selfcare_hc_online');
+    const savedOnline = dutyStored === null ? true : (dutyStored === 'true');
+    this.isOnline = savedOnline;
+
+    const notifStored = localStorage.getItem('selfcare_hc_notif_enabled');
+    const permGranted = ('Notification' in window) && Notification.permission === 'granted';
+    const savedNotif = notifStored === null ? permGranted : (notifStored === 'true' && permGranted);
+    this.notificationsEnabled = savedNotif;
 
     this.loadAlertMemory();
     this.loadWalletData();
@@ -271,18 +282,12 @@ const HomeCollectionApp = {
       this.switchTab(urlTab);
     }
 
-    const dutyStored = localStorage.getItem('selfcare_hc_online');
-    const savedOnline = dutyStored === null ? true : (dutyStored === 'true');
     const dutyToggle = document.getElementById('hc-duty-toggle');
     if (dutyToggle) dutyToggle.checked = savedOnline;
 
-    const notifStored = localStorage.getItem('selfcare_hc_notif_enabled');
-    const permGranted = ('Notification' in window) && Notification.permission === 'granted';
-    const savedNotif = notifStored === null ? permGranted : (notifStored === 'true' && permGranted);
     const notifToggle = document.getElementById('hc-notif-toggle');
     if (notifToggle) notifToggle.checked = savedNotif;
 
-    this.notificationsEnabled = savedNotif;
     this.updateNotifUiState();
     this.toggleDuty(savedOnline, true);
 
@@ -336,7 +341,10 @@ const HomeCollectionApp = {
         this.updateHeaderWalletBadge();
         this.updateCashSettlementLockBanner();
         this.renderPerformanceStats();
-        if (this.isOnline) this.syncBookings(false);
+        if (this.isOnline) {
+          this.syncDutyStatusToBackend(true);
+          this.syncBookings(false);
+        }
       }
     });
   },
@@ -366,7 +374,7 @@ const HomeCollectionApp = {
           <div style="font-size:28px; text-align:center; margin-bottom:6px;">🛵🔔</div>
           <h3 style="margin:0 0 6px; text-align:center; color:#0F172A; font-size:18px; font-weight:800;">Enable Loud Rapido Order Alerts</h3>
           <p style="margin:0 0 16px; text-align:center; color:#475569; font-size:12.5px; line-height:1.45;">
-            Screen off / lock-la irunthaalum loud siren &amp; popup vara keela irukkara permissions-a allow pannunga:
+            App close / screen off-la irunthaalum loud siren &amp; popup vara keela irukkara permissions-a allow pannunga:
           </p>
 
           <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
@@ -379,7 +387,7 @@ const HomeCollectionApp = {
               <span id="hc-perm-gps-st" style="font-size:11px; font-weight:800; color:#DC2626;">PENDING</span>
             </div>
             <div style="background:#FFFBEB; padding:10px 12px; border-radius:12px; border:1px solid #FDE68A; font-size:11.5px; color:#92400E; line-height:1.4;">
-              <strong>3. Screen-Off &amp; Lock Screen Wakeup:</strong><br>
+              <strong>3. App Close &amp; Lock Screen Wakeup:</strong><br>
               Phone Settings-la <b>Battery → Unrestricted</b> &amp; <b>Notifications → Pop on screen + Lock screen</b> ON pannunga.
               <button type="button" onclick="HomeCollectionApp.openAndroidBatterySettings()" style="margin-top:8px; width:100%; background:#F59E0B; color:#FFFFFF; border:none; padding:8px 10px; border-radius:8px; font-weight:800; font-size:12px; cursor:pointer;">
                 ⚙️ Open Phone Battery Settings
@@ -428,6 +436,7 @@ const HomeCollectionApp = {
 
           localStorage.setItem(`selfcare_hc_perm_setup_${this.currentCaptain.id}`, 'true');
           this.syncStateToServiceWorker();
+          this.syncDutyStatusToBackend(this.isOnline);
           this.syncBookings(false);
 
           setTimeout(() => {
@@ -598,6 +607,7 @@ const HomeCollectionApp = {
         localStorage.setItem('selfcare_captain_session', JSON.stringify(this.currentCaptain));
 
         this.syncStateToServiceWorker();
+        this.syncDutyStatusToBackend(this.isOnline);
         if (this.isOnline) this.syncBookings(false);
         if (this.activeTrips.length > 0) this.renderActiveTrips();
         Utils.showToast(`Live Location updated (${locStr})`, 'success');
@@ -1041,6 +1051,18 @@ const HomeCollectionApp = {
     this.renderHistory();
   },
 
+  syncDutyStatusToBackend(isOnlineFlag) {
+    if (!navigator.onLine || typeof Api === 'undefined' || !this.currentCaptain?.id) return;
+    Api.request('updateTechnicianDutyStatus', {
+      captainId: this.currentCaptain.id,
+      techId: this.currentCaptain.id,
+      isOnline: Boolean(isOnlineFlag),
+      lat: this.currentCaptain.lat || '',
+      lng: this.currentCaptain.lng || '',
+      updatedAt: new Date().toISOString()
+    }).catch(() => {});
+  },
+
   toggleDuty(online, silent = false) {
     this.isOnline = Boolean(online);
     localStorage.setItem('selfcare_hc_online', String(this.isOnline));
@@ -1050,7 +1072,10 @@ const HomeCollectionApp = {
     if (this.isOnline) {
       if (lbl) { lbl.textContent = 'ONLINE'; lbl.classList.add('online'); }
       if (pill) pill.classList.add('is-online');
+      this.renderIncomingList();
       this.startSilentLocationTracking();
+      this.syncDutyStatusToBackend(true);
+      this.initFcmPushNotifications();
       this.syncBookings(!silent);
       if (this.pollTimer) clearInterval(this.pollTimer);
       this.pollTimer = setInterval(() => this.syncBookings(false), 4000);
@@ -1059,6 +1084,7 @@ const HomeCollectionApp = {
       if (pill) pill.classList.remove('is-online');
       this.stopSilentLocationTracking();
       this.stopContinuousAlertLoop();
+      this.syncDutyStatusToBackend(false);
       if (this.pollTimer) clearInterval(this.pollTimer);
       this.renderIncomingList();
     }
@@ -1202,7 +1228,6 @@ const HomeCollectionApp = {
       });
     } catch (e) {}
 
-    // Check if currently ringing popup order was accepted by another technician
     if (this.popupOrder && this.popupOrder.bookingId) {
       const targetId = String(this.popupOrder.bookingId).trim();
       const matchedRaw = rawBookings.find(b => String(b.bookingId || '').trim() === targetId);
@@ -1234,7 +1259,6 @@ const HomeCollectionApp = {
       const bookingDateYmd = this.normalizeBookingDateYmd(b.collectionDate || b.date || b.appointmentDate);
       const scheduleDayType = (bookingDateYmd && bookingDateYmd === tomorrowYmd) ? 'TOMORROW' : 'TODAY';
 
-      // Allow order even if customer GPS or captain GPS is still locking
       const custCoords = this.extractCustomerCoordinates(b);
       let distanceKm = 0.5;
       if (custCoords && hasTechGps) {
@@ -1272,7 +1296,6 @@ const HomeCollectionApp = {
     this.updateDashboardBoxCounts();
     if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
 
-    // Always trigger Rapido full-screen box + loud siren when Duty is ONLINE
     if (this.isOnline && !this.popupOrder && this.incomingOrders.length > 0) {
       const pendingOrder = this.incomingOrders.find(o => !this.declinedIds.has(o.bookingId));
       if (pendingOrder) {
@@ -1361,7 +1384,6 @@ const HomeCollectionApp = {
       }
 
       const ctx = this._audioCtx;
-      // Dual-oscillator high-amplitude Rapido ringtone (much louder & clearer on phone speakers)
       const notes = [1046.50, 1318.51, 1567.98, 2093.00, 1567.98, 2093.00];
       notes.forEach((freq, idx) => {
         const startT = ctx.currentTime + idx * 0.14;
