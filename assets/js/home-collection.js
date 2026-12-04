@@ -1,7 +1,8 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.9.3
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.9.4
  * Features:
+ * - Smart Android Battery Optimization & App Info Settings Redirect (openAndroidBatterySettings)
  * - Auto-opens New Bookings tab & full-screen Rapido popup + loud siren immediately upon tapping mobile notification
  * - Immediate UI Refresh on App Re-open (No stale "OFFLINE" flash when Duty is ON)
  * - Syncs Duty ONLINE/OFFLINE status + FCM Push Token directly to Google Sheets Backend so background push works even when app is closed
@@ -244,6 +245,13 @@ const HomeCollectionApp = {
     const appShell = document.getElementById('hc-app-shell');
     if (appShell) appShell.style.display = 'block';
 
+    // Show Android Battery quick bar only on Android devices
+    const isAndroid = /android/i.test(navigator.userAgent || '');
+    const batBar = document.getElementById('hc-battery-quick-bar');
+    if (batBar && isAndroid) {
+      batBar.style.display = 'flex';
+    }
+
     // Restore saved Duty & Notification states BEFORE rendering UI boxes
     const dutyStored = localStorage.getItem('selfcare_hc_online');
     const savedOnline = dutyStored === null ? true : (dutyStored === 'true');
@@ -358,7 +366,7 @@ const HomeCollectionApp = {
   },
 
   /* ==========================================================================
-     FIRST-TIME CAPTAIN PERMISSION SETUP
+     FIRST-TIME CAPTAIN PERMISSION SETUP & ANDROID BATTERY SETTINGS REDIRECT
      ========================================================================== */
   checkFirstTimeCaptainPermissions() {
     try {
@@ -397,7 +405,7 @@ const HomeCollectionApp = {
             <div style="background:#FFFBEB; padding:10px 12px; border-radius:12px; border:1px solid #FDE68A; font-size:11.5px; color:#92400E; line-height:1.4;">
               <strong>3. App Close &amp; Lock Screen Wakeup:</strong><br>
               Phone Settings-la <b>Battery → Unrestricted</b> &amp; <b>Notifications → Pop on screen + Lock screen</b> ON pannunga.
-              <button type="button" onclick="HomeCollectionApp.openAndroidBatterySettings()" style="margin-top:8px; width:100%; background:#F59E0B; color:#FFFFFF; border:none; padding:8px 10px; border-radius:8px; font-weight:800; font-size:12px; cursor:pointer;">
+              <button type="button" onclick="HomeCollectionApp.openAndroidBatterySettings()" style="margin-top:8px; width:100%; background:#F59E0B; color:#FFFFFF; border:none; padding:9px 10px; border-radius:8px; font-weight:800; font-size:12px; cursor:pointer;">
                 ⚙️ Open Phone Battery Settings
               </button>
             </div>
@@ -469,9 +477,23 @@ const HomeCollectionApp = {
 
   openAndroidBatterySettings() {
     try {
+      const isAndroid = /android/i.test(navigator.userAgent || '');
+      if (!isAndroid) {
+        Utils.showToast('iPad / iOS-la Battery settings thevai illai — Add to Home Screen panni Notifications Allow pannunga.', 'info');
+        return;
+      }
+
+      // Step 1: Try opening Android Battery Optimization Settings directly
       window.location.href = 'intent:#Intent;action=android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS;end';
+
+      // Step 2: OEM Fallback (Vivo/Oppo/Realme/Redmi/Samsung) -> Open Chrome/WebAPK App Info directly
+      setTimeout(() => {
+        if (document.visibilityState === 'visible') {
+          window.location.href = 'intent:#Intent;action=android.settings.APPLICATION_DETAILS_SETTINGS;data=package:com.android.chrome;end';
+        }
+      }, 900);
     } catch (e) {
-      Utils.showToast('Go to Phone Settings → Apps → Chrome → Battery → Unrestricted', 'info');
+      Utils.showToast('Phone Settings → Apps → Selfcare Captain / Chrome → Battery → Unrestricted select pannunga.', 'info');
     }
   },
 
