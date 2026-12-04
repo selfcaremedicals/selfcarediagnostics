@@ -1,7 +1,8 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.9.2
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.9.3
  * Features:
+ * - Auto-opens New Bookings tab & full-screen Rapido popup + loud siren immediately upon tapping mobile notification
  * - Immediate UI Refresh on App Re-open (No stale "OFFLINE" flash when Duty is ON)
  * - Syncs Duty ONLINE/OFFLINE status + FCM Push Token directly to Google Sheets Backend so background push works even when app is closed
  * - High-Volume Louder Dual-Tone Siren + Heavy Vibration Loop until Accept, Decline, or Another Tech Accepts
@@ -316,6 +317,13 @@ const HomeCollectionApp = {
           } else if (msg.action === 'decline') {
             this.stopContinuousAlertLoop();
             this.markOrderDeclinedPermanently(msg.bookingId);
+          } else if (msg.action === 'open') {
+            this.switchTab('orders');
+            this.selectDashboardBox('NEW');
+            this.syncBookings(false).then(() => {
+              const target = this.incomingOrders.find(o => o.bookingId === msg.bookingId) || this.incomingOrders[0];
+              if (target) this.triggerRapidoIncomingAlert(target);
+            });
           }
         }
       });
@@ -1338,16 +1346,24 @@ const HomeCollectionApp = {
     }
   },
 
-  checkUrlPopupAction() {
+  async checkUrlPopupAction() {
     const params = new URLSearchParams(window.location.search);
     const act = params.get('hc_action');
     const bid = params.get('bookingId');
     if (act && bid) {
-      setTimeout(() => {
-        if (act === 'accept') this.acceptBooking(bid, true);
-        else if (act === 'decline') this.markOrderDeclinedPermanently(bid);
-      }, 1800);
       window.history.replaceState({}, document.title, window.location.pathname);
+      this.switchTab('orders');
+      this.selectDashboardBox('NEW');
+      await this.syncBookings(false);
+
+      if (act === 'accept') {
+        this.acceptBooking(bid, true);
+      } else if (act === 'decline') {
+        this.markOrderDeclinedPermanently(bid);
+      } else if (act === 'open') {
+        const target = this.incomingOrders.find(o => o.bookingId === bid) || this.incomingOrders[0];
+        if (target) this.triggerRapidoIncomingAlert(target);
+      }
     }
   },
 
@@ -1460,7 +1476,7 @@ const HomeCollectionApp = {
             requireInteraction: true,
             silent: false,
             vibrate: [800, 200, 800, 200, 900],
-            data: { bookingId: order.bookingId, url: './home-collection.html' },
+            data: { bookingId: order.bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(order.bookingId)}` },
             actions: [
               { action: 'accept', title: '✓ Accept Pickup' },
               { action: 'decline', title: '✕ Decline' }
