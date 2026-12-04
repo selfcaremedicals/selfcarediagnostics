@@ -87,6 +87,17 @@
         <button type="button" class="hc-pill-btn" onclick="HomeCollectionApp.enableBothDutyAndAlerts()">Turn Both ON</button>
       </div>
 
+      <!-- Android Background Battery & Loud Ringtone Quick Bar -->
+      <div id="hc-battery-quick-bar" style="display:none; justify-content:space-between; align-items:center; gap:10px; background:linear-gradient(135deg,#FFFBEB,#FEF3C7); border:1.5px solid #F59E0B; border-radius:14px; padding:10px 12px; margin-bottom:12px;">
+        <div style="font-size:11.5px; color:#78350F; line-height:1.35;">
+          <strong>⚡ App Closed Notification Fix</strong><br>
+          Set <b>Battery → Unrestricted</b> so bookings ring even when closed.
+        </div>
+        <button type="button" onclick="HomeCollectionApp.openAndroidBatterySettings()" style="white-space:nowrap; background:#D97706; color:#FFFFFF; border:none; padding:8px 11px; border-radius:10px; font-weight:800; font-size:11.5px; cursor:pointer; box-shadow:0 4px 10px rgba(217,119,6,0.28);">
+          ⚙️ Battery Settings
+        </button>
+      </div>
+
       <!-- =========================================================
            VIEW 1: LIVE CUSTOMER APPOINTMENTS & QUICK NAVIGATION BUTTONS
            ========================================================= -->
@@ -338,6 +349,10 @@
             <button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.saveCaptainProfile()">
               💾 Save Profile, Location & UPI Details
             </button>
+
+            <button type="button" id="hc-prof-battery-btn" class="hc-btn-secondary" style="margin-top:8px; width:100%; background:#FFFBEB; color:#92400E; border-color:#F59E0B;" onclick="HomeCollectionApp.openAndroidBatterySettings()">
+              ⚡ Configure Battery Unrestricted &amp; Sound Settings
+            </button>
           </div>
         </section>
 
@@ -449,7 +464,7 @@
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/home-collection.js?v=5.9.3"></script>
+  <script src="assets/js/home-collection.js?v=5.9.4"></script>
 </body>
 
 </html>
