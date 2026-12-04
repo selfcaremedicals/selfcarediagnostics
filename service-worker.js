@@ -1,11 +1,10 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.2.0
+ * Selfcare Diagnostics - Service Worker v25.3.0
  * Features:
  * - Endless Background & Lock-Screen Heads-Up Notifications (repeats every 3s until Accept or Decline)
- * - Works even when PWA is closed or GPS is still locking
+ * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
- * - Direct Accept (opens app) & Silent Permanent Decline (stays outside app)
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -22,7 +21,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.2.0';
+const CACHE_VERSION = '25.3.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -143,7 +142,7 @@ swMessaging.onBackgroundMessage((payload) => {
   }
 
   const title = data.title || notif.title || '🛵 NEW PICKUP • Selfcare Captain';
-  const body = data.body || notif.body || 'New home collection booking near you. Tap Accept or Decline.';
+  const body = data.body || notif.body || 'New home collection booking near you. Tap to open or Accept.';
 
   const showHeadsUp = () => {
     if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
@@ -159,7 +158,7 @@ swMessaging.onBackgroundMessage((payload) => {
       requireInteraction: true,
       silent: false,
       vibrate: [800, 200, 800, 200, 900],
-      data: { bookingId, url: './home-collection.html' },
+      data: { bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}` },
       actions: [
         { action: 'accept', title: '✓ Accept Pickup' },
         { action: 'decline', title: '✕ Decline' }
@@ -303,7 +302,7 @@ async function checkNearbyOrdersInBackground() {
         requireInteraction: true,
         silent: false,
         vibrate: [800, 200, 800, 200, 900],
-        data: { bookingId: b.bookingId, url: './home-collection.html' },
+        data: { bookingId: b.bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(b.bookingId)}` },
         actions: [
           { action: 'accept', title: '✓ Accept Pickup' },
           { action: 'decline', title: '✕ Decline' }
@@ -404,15 +403,22 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  const targetUrl = (action === 'accept' && bookingId)
-    ? `./home-collection.html?hc_action=accept&bookingId=${encodeURIComponent(bookingId)}`
-    : (data.url || './home-collection.html');
+  let targetUrl = data.url || './home-collection.html';
+  if (action === 'accept' && bookingId) {
+    targetUrl = `./home-collection.html?hc_action=accept&bookingId=${encodeURIComponent(bookingId)}`;
+  } else if (bookingId) {
+    targetUrl = `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}`;
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (action === 'accept' && bookingId) {
-          client.postMessage({ type: 'CAPTAIN_POPUP_ACTION', action: 'accept', bookingId });
+        if (bookingId) {
+          client.postMessage({
+            type: 'CAPTAIN_POPUP_ACTION',
+            action: action === 'accept' ? 'accept' : 'open',
+            bookingId
+          });
         }
         if ('focus' in client) {
           client.navigate(targetUrl).catch(() => {});
