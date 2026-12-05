@@ -1,12 +1,13 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.7.0
+ * Selfcare Diagnostics - Service Worker v25.8.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - Works reliably for both already-logged-in and newly-logged-in sessions
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
+ * - Network-First fresh fetch for all core JS modules (cart.js, profile.js, blood.js, home-collection.js, etc.)
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -23,7 +24,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.7.0';
+const CACHE_VERSION = '25.8.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -254,6 +255,7 @@ swMessaging.onBackgroundMessage((payload) => {
   }
 
   const details = buildBookingNotificationDetails(merged);
+  const targetOpenUrl = `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}`;
 
   const showHeadsUp = () => {
     if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
@@ -269,7 +271,7 @@ swMessaging.onBackgroundMessage((payload) => {
       requireInteraction: true,
       silent: false,
       vibrate: [800, 200, 800, 200, 900],
-      data: { bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}` },
+      data: { bookingId, url: targetOpenUrl },
       actions: [
         { action: 'accept', title: '✓ Accept Pickup' },
         { action: 'decline', title: '✕ Decline' }
@@ -464,14 +466,17 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (bookingId) {
-          client.postMessage({
-            type: 'CAPTAIN_POPUP_ACTION',
-            action: action === 'accept' ? 'accept' : 'open',
-            bookingId
-          });
-        }
         if ('focus' in client) {
+          if (bookingId) {
+            client.postMessage({
+              type: 'CAPTAIN_POPUP_ACTION',
+              action: action === 'accept' ? 'accept' : 'open',
+              bookingId
+            });
+          }
+          if (client.url && client.url.includes('home-collection.html')) {
+            return client.focus();
+          }
           client.navigate(targetUrl).catch(() => {});
           return client.focus();
         }
@@ -523,6 +528,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Network-First for all core dynamic app scripts so updates reflect immediately
   if (
     url.pathname.endsWith('/technician.js') ||
     url.pathname.endsWith('/technician.css') ||
@@ -538,6 +544,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/pdf.css') ||
     url.pathname.endsWith('/bookings.js') ||
     url.pathname.endsWith('/customer.js') ||
+    url.pathname.endsWith('/cart.js') ||
+    url.pathname.endsWith('/profile.js') ||
+    url.pathname.endsWith('/blood.js') ||
+    url.pathname.endsWith('/app.js') ||
     url.pathname.endsWith('/api.js') ||
     url.pathname.endsWith('/utils.js') ||
     url.pathname.endsWith('/admin.js')
