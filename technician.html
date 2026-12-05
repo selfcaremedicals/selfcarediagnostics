@@ -5,17 +5,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Lab Desk & Billing - Selfcare Diagnostics</title>
-  
+
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#FFFFFF">
+  <meta name="theme-color" content="#078866">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
 
   <!-- Core Versioned Stylesheets -->
-  <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
-  <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
-  <link rel="stylesheet" href="assets/css/responsive.css?v=6.7.0">
-  <link rel="stylesheet" href="assets/css/technician.css?v=6.1.0">
+  <link rel="stylesheet" href="assets/css/global.css?v=6.8.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=6.8.0">
+  <link rel="stylesheet" href="assets/css/responsive.css?v=6.8.0">
+  <link rel="stylesheet" href="assets/css/technician.css?v=7.0.0">
 
   <!-- Native Vector PDF Engine (jsPDF) & Razorpay Checkout -->
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -23,13 +23,20 @@
 </head>
 <body class="tech-body-bg">
 
-  <!-- =========================================================
-       MOBILE-ONLY LAB DESK WORKSPACE (MAX-WIDTH 480PX)
-       ========================================================= -->
-  <div id="tech-app-shell" class="mobile-app-container">
+  <!-- Ambient 3D Backdrop Orbs -->
+  <div class="tech-ambient-layer" aria-hidden="true">
+    <div class="tech-orb tech-orb-emerald"></div>
+    <div class="tech-orb tech-orb-rose"></div>
+    <div class="tech-orb tech-orb-sky"></div>
+  </div>
 
-    <!-- Compact Mobile Header -->
-    <header class="tech-header no-print-section">
+  <!-- =========================================================
+       ADAPTIVE LAB DESK WORKSPACE (MOBILE APP + DESKTOP FULLSCREEN)
+       ========================================================= -->
+  <div id="tech-app-shell" class="desk-app-container">
+
+    <!-- Glass Header -->
+    <header class="tech-header glass-surface-3d no-print-section">
       <div class="tech-header-top-row">
         <div class="brand-wrap-flex" onclick="window.location.reload()" style="cursor: pointer;">
           <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="lab-nav-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
@@ -39,8 +46,15 @@
         </div>
 
         <div class="tech-header-actions">
-          <span class="id-tag-pill">🏥 Lab Desk</span>
-          <button type="button" class="tech-logout-btn" onclick="TechnicianApp.logout()" title="Logout">Logout</button>
+          <button type="button" class="wallet-balance-pill" id="header-wallet-pill" onclick="TechnicianApp.openWalletModal()">
+            💼 <span id="header-wallet-balance">₹0</span>
+          </button>
+          <button type="button" class="btn-wallet-recharge-mini" onclick="TechnicianApp.openWalletModal()">
+            + Recharge
+          </button>
+          <button type="button" class="tech-logout-btn" onclick="TechnicianApp.logout()" title="Logout">
+            Logout
+          </button>
         </div>
       </div>
 
@@ -51,258 +65,303 @@
       </div>
     </header>
 
-    <!-- Main Mobile Workstation -->
+    <!-- Main Adaptive Workstation -->
     <main class="tech-main-wrapper no-print-section">
-      
-      <!-- 1. Patient Registration & Identification -->
-      <section class="minimal-card patient-reg-card">
-        <div class="group-title-row">
-          <h4>Patient Registration</h4>
-          <span class="id-tag-pill" id="disp-patient-id-tag">ID: Auto</span>
-        </div>
 
-        <div class="mobile-stack-grid">
-          <div class="form-field-unit">
-            <label>Mobile Number (10 Digits) *</label>
-            <div class="mobile-autofill-wrap">
-              <span class="prefix-91">+91</span>
-              <input type="tel" id="cust-mobile-input" maxlength="10" inputmode="numeric" placeholder="Enter 10-digit mobile" required
-                     oninput="TechnicianApp.handleCustomerMobileLookup(this.value)">
+      <!-- LEFT / PRIMARY COLUMN: WALLET + REGISTRATION + SEARCH -->
+      <div class="desk-col-primary">
+
+        <!-- Wallet Status & Quick Recharge Card -->
+        <section class="minimal-card glass-card-3d wallet-status-card" id="lab-wallet-summary-card">
+          <div class="wallet-top-flex">
+            <div>
+              <span class="wallet-small-lbl">Available Wallet Balance</span>
+              <strong class="wallet-big-amt" id="disp-wallet-balance-big">₹0</strong>
+            </div>
+            <div style="text-align: right;">
+              <span class="wallet-small-lbl">Required for Selected Items</span>
+              <strong class="wallet-req-amt" id="disp-wallet-required-big">₹0</strong>
             </div>
           </div>
+          <div id="wallet-balance-alert-banner" class="wallet-alert-box" style="display: none;"></div>
+        </section>
 
-          <div class="form-field-unit">
-            <label>Patient Full Name *</label>
-            <div style="display: flex; gap: 6px;">
-              <select id="cust-salutation-select" style="width: 78px; flex-shrink: 0;" onchange="TechnicianApp.handleSalutationChange(this.value)">
-                <option value="Mr." selected>Mr.</option>
-                <option value="Mrs.">Mrs.</option>
-                <option value="Ms.">Ms.</option>
-                <option value="Master">Master</option>
-                <option value="Dr.">Dr.</option>
-                <option value="Baby">Baby</option>
-              </select>
-              <input type="text" id="cust-name-input" placeholder="e.g. MOHAMED ADAMKANI A" style="flex: 1; min-width: 0;" required>
-            </div>
-          </div>
-        </div>
-
-        <div class="mobile-2col-grid" style="margin-top: 10px;">
-          <div class="form-field-unit">
-            <label>Date of Birth (DOB) *</label>
-            <input type="date" id="cust-dob-input" required onchange="TechnicianApp.handleDobChange(this.value)">
+        <!-- 1. Patient Registration & Identification -->
+        <section class="minimal-card glass-card-3d patient-reg-card">
+          <div class="group-title-row">
+            <h4>Patient Registration</h4>
+            <span class="id-tag-pill" id="disp-patient-id-tag">ID: Auto</span>
           </div>
 
-          <div class="form-field-unit">
-            <label>Age (Years) *</label>
-            <input type="number" id="cust-age-input" inputmode="numeric" placeholder="Age" min="0" max="120" value="27" required>
-          </div>
-
-          <div class="form-field-unit">
-            <label>Gender *</label>
-            <select id="cust-gender-select" required>
-              <option value="Male" selected>Male</option>
-              <option value="Female">Female</option>
-              <option value="Other">Other</option>
-            </select>
-          </div>
-
-          <div class="form-field-unit">
-            <label>Email Address</label>
-            <input type="email" id="cust-email-input" placeholder="customer@mail.com">
-          </div>
-        </div>
-
-        <!-- Referring Doctor Input (Mandatory) with Separate Self & Walk-In Buttons -->
-        <div class="form-field-unit doc-field-container" style="margin-top: 10px;">
-          <div class="label-with-action">
-            <label>Referring Doctor / Hospital *</label>
-            <div style="display: flex; gap: 5px;">
-              <button type="button" class="btn-self-walkin" id="btn-doc-self" onclick="TechnicianApp.setDoctorPreset('Self')">
-                Self
-              </button>
-              <button type="button" class="btn-self-walkin" id="btn-doc-walkin" onclick="TechnicianApp.setDoctorPreset('Walk-In')">
-                Walk-In
-              </button>
-            </div>
-          </div>
-          <div class="doc-input-wrap">
-            <input type="text" id="cust-doctor-input" 
-                   placeholder="Search or type Dr. Name / Hospital (Mandatory)..." 
-                   autocomplete="off" 
-                   required
-                   onfocus="TechnicianApp.showDoctorDropdown()"
-                   oninput="TechnicianApp.filterDoctorDropdown(this.value)">
-          </div>
-          <div id="doctor-custom-dropdown" class="doctor-dropdown-menu" style="display: none;"></div>
-        </div>
-      </section>
-
-      <!-- 2. Search Tests & Health Packages -->
-      <section class="minimal-card search-catalogue-box">
-        <div class="group-title-row">
-          <h4>Search Tests & Packages</h4>
-          <span class="sub-counter-badge" id="cat-items-counter" onclick="TechnicianApp.forceSyncCatalogue()" style="cursor: pointer;">
-            Sync Catalogue
-          </span>
-        </div>
-        
-        <div class="search-input-group">
-          <input type="text" id="catalogue-search-input" 
-                 placeholder="Search test (e.g. FBS, PPBS, RBS, BP, HbA1c...)" 
-                 autocomplete="off" 
-                 oninput="TechnicianApp.handleSearchInput(this.value)">
-          <button type="button" class="clear-search-btn" id="clear-search-btn" onclick="TechnicianApp.clearSearch()">✕</button>
-        </div>
-
-        <div id="search-results-dropdown" class="search-dropdown-menu" style="display: none;"></div>
-      </section>
-
-      <!-- 3. Billing Cart & Calculations -->
-      <section class="minimal-card inpage-cart-card">
-        <div class="group-title-row">
-          <h4>Selected Tests & Packages</h4>
-          <span class="cart-pill-counter" id="inpage-cart-count">0 Items</span>
-        </div>
-
-        <div id="cart-conflict-alert-box" class="conflict-alert-strip" style="display: none;"></div>
-        <div id="inpage-cart-items-list" class="cart-items-table-list"></div>
-
-        <!-- Coupon / Referral -->
-        <div class="coupon-apply-wrap">
-          <div class="coupon-input-group">
-            <input type="text" id="lab-coupon-code-input" placeholder="Coupon or Referral Code">
-            <button type="button" class="btn-apply-coupon" onclick="TechnicianApp.applyCouponCode()">Apply</button>
-          </div>
-          <div id="coupon-status-msg" class="coupon-status-text" style="display: none;"></div>
-        </div>
-
-        <!-- Totals Strip -->
-        <div class="bill-summary-strip">
-          <div class="bill-summary-row">
-            <span>Subtotal (MRP):</span>
-            <span id="lab-bill-mrp">₹0</span>
-          </div>
-          <div class="bill-summary-row">
-            <span>Counter Discount:</span>
-            <span class="discount-highlight" id="lab-bill-discount-line">- ₹0</span>
-          </div>
-          <div class="bill-summary-row" id="membership-discount-row" style="display: none;">
-            <span style="font-weight: 700;">VIP Membership (10% Off):</span>
-            <span class="discount-highlight" id="lab-bill-membership-line">- ₹0</span>
-          </div>
-          <div class="bill-summary-row" id="coupon-discount-row" style="display: none;">
-            <span style="font-weight: 700;" id="lab-bill-coupon-label">Referral / Coupon Discount:</span>
-            <span class="discount-highlight" id="lab-bill-coupon-line">- ₹0</span>
-          </div>
-          <div class="bill-summary-row">
-            <span>Lab Service Charge:</span>
-            <span class="discount-highlight">FREE</span>
-          </div>
-          <div class="bill-summary-divider"></div>
-          <div class="bill-summary-row final-row">
-            <strong>Grand Payable:</strong>
-            <strong class="grand-payable-value" id="lab-bill-grand-total">₹0</strong>
-          </div>
-        </div>
-
-        <!-- Payment Mode Options -->
-        <div class="payment-method-box">
-          <label class="pay-title-lbl">Select Payment Mode:</label>
-          <div class="pay-modes-grid">
-            <label class="pay-mode-card active" id="pay-mode-lbl-cash">
-              <input type="radio" name="lab_payment_mode" value="CASH" checked onchange="TechnicianApp.handlePaymentModeChange('CASH')">
-              <strong>Cash Counter</strong>
-            </label>
-            <label class="pay-mode-card" id="pay-mode-lbl-link">
-              <input type="radio" name="lab_payment_mode" value="LINK" onchange="TechnicianApp.handlePaymentModeChange('LINK')">
-              <strong>WhatsApp Link</strong>
-            </label>
-            <label class="pay-mode-card" id="pay-mode-lbl-upi">
-              <input type="radio" name="lab_payment_mode" value="UPI_QR" onchange="TechnicianApp.handlePaymentModeChange('UPI_QR')">
-              <strong>Counter UPI QR</strong>
-            </label>
-          </div>
-
-          <!-- Cash Calculator -->
-          <div id="cash-calculator-panel" class="cash-calc-panel">
-            <div class="cash-field-row">
-              <label><strong>Cash Received (₹) *</strong></label>
-              <input type="number" id="cash-tendered-input" inputmode="numeric" placeholder="Enter cash" 
-                     oninput="TechnicianApp.calculateCashChange(this.value)">
-            </div>
-            <div class="cash-change-result-row">
-              <span>Balance Return to Patient:</span>
-              <strong id="disp-change-return-amount">₹0</strong>
-            </div>
-          </div>
-
-          <!-- WhatsApp Link Wait Panel -->
-          <div id="link-payment-panel" class="cash-calc-panel" style="display: none; text-align: center; padding: 12px;">
-            <div id="link-waiting-state">
-              <p style="margin: 0; font-size: 11.5px; color: #374151; font-weight: 600;">
-                Tap below to send 5-minute Razorpay payment link to customer WhatsApp.
-              </p>
-            </div>
-            
-            <div id="link-polling-state" style="display: none;">
-              <div class="timer-countdown-badge">
-                <span>Link Expires In:</span>
-                <span id="link-timer-display">05:00</span>
+          <div class="mobile-stack-grid">
+            <div class="form-field-unit">
+              <label>Mobile Number (10 Digits) *</label>
+              <div class="mobile-autofill-wrap">
+                <span class="prefix-91">+91</span>
+                <input type="tel" id="cust-mobile-input" maxlength="10" inputmode="numeric" placeholder="Enter 10-digit mobile" required
+                       oninput="TechnicianApp.handleCustomerMobileLookup(this.value)">
               </div>
-              <p style="margin: 4px 0 0 0; font-size: 12.5px; font-weight: 700; color: #111827;">
-                Waiting for customer payment...
+            </div>
+
+            <div class="form-field-unit">
+              <label>Patient Full Name *</label>
+              <div class="name-salutation-row">
+                <select id="cust-salutation-select" class="salutation-select" onchange="TechnicianApp.handleSalutationChange(this.value)">
+                  <option value="Mr." selected>Mr.</option>
+                  <option value="Mrs.">Mrs.</option>
+                  <option value="Ms.">Ms.</option>
+                  <option value="Master">Master</option>
+                  <option value="Dr.">Dr.</option>
+                  <option value="Baby">Baby</option>
+                </select>
+                <input type="text" id="cust-name-input" placeholder="e.g. MOHAMED ADAMKANI A" style="flex: 1; min-width: 0;" required>
+              </div>
+            </div>
+          </div>
+
+          <div class="mobile-2col-grid" style="margin-top: 10px;">
+            <div class="form-field-unit">
+              <label>Date of Birth (DOB) *</label>
+              <input type="date" id="cust-dob-input" required onchange="TechnicianApp.handleDobChange(this.value)">
+            </div>
+
+            <div class="form-field-unit">
+              <label>Age (Years) *</label>
+              <input type="number" id="cust-age-input" inputmode="numeric" placeholder="Age" min="0" max="120" value="27" required>
+            </div>
+
+            <div class="form-field-unit">
+              <label>Gender *</label>
+              <select id="cust-gender-select" required>
+                <option value="Male" selected>Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
+            <div class="form-field-unit">
+              <label>Email Address</label>
+              <input type="email" id="cust-email-input" placeholder="customer@mail.com">
+            </div>
+          </div>
+
+          <!-- Referring Doctor Input (Mandatory) with Separate Self & Walk-In Buttons -->
+          <div class="form-field-unit doc-field-container" style="margin-top: 10px;">
+            <div class="label-with-action">
+              <label>Referring Doctor / Hospital *</label>
+              <div style="display: flex; gap: 5px;">
+                <button type="button" class="btn-self-walkin" id="btn-doc-self" onclick="TechnicianApp.setDoctorPreset('Self')">
+                  Self
+                </button>
+                <button type="button" class="btn-self-walkin" id="btn-doc-walkin" onclick="TechnicianApp.setDoctorPreset('Walk-In')">
+                  Walk-In
+                </button>
+              </div>
+            </div>
+            <div class="doc-input-wrap">
+              <input type="text" id="cust-doctor-input"
+                     placeholder="Search or type Dr. Name / Hospital (Mandatory)..."
+                     autocomplete="off"
+                     required
+                     onfocus="TechnicianApp.showDoctorDropdown()"
+                     oninput="TechnicianApp.filterDoctorDropdown(this.value)">
+            </div>
+            <div id="doctor-custom-dropdown" class="doctor-dropdown-menu" style="display: none;"></div>
+          </div>
+        </section>
+
+        <!-- 2. Search Tests & Health Packages -->
+        <section class="minimal-card glass-card-3d search-catalogue-box">
+          <div class="group-title-row">
+            <h4>Search Tests & Packages</h4>
+            <span class="sub-counter-badge" id="cat-items-counter" onclick="TechnicianApp.forceSyncCatalogue()" style="cursor: pointer;">
+              Sync Catalogue
+            </span>
+          </div>
+
+          <div class="search-input-group">
+            <input type="text" id="catalogue-search-input"
+                   placeholder="Search test (e.g. FBS, PPBS, RBS, BP, HbA1c...)"
+                   autocomplete="off"
+                   oninput="TechnicianApp.handleSearchInput(this.value)">
+            <button type="button" class="clear-search-btn" id="clear-search-btn" onclick="TechnicianApp.clearSearch()">✕</button>
+          </div>
+
+          <div id="search-results-dropdown" class="search-dropdown-menu" style="display: none;"></div>
+        </section>
+
+      </div>
+
+      <!-- RIGHT / SECONDARY COLUMN: BILLING CART + PREVIOUS LAB BILLS -->
+      <div class="desk-col-secondary">
+
+        <!-- 3. Billing Cart & Calculations -->
+        <section class="minimal-card glass-card-3d inpage-cart-card">
+          <div class="group-title-row">
+            <h4>Selected Tests & Packages</h4>
+            <span class="cart-pill-counter" id="inpage-cart-count">0 Items</span>
+          </div>
+
+          <div id="cart-conflict-alert-box" class="conflict-alert-strip" style="display: none;"></div>
+          <div id="inpage-cart-items-list" class="cart-items-table-list"></div>
+
+          <!-- Coupon / Referral -->
+          <div class="coupon-apply-wrap">
+            <div class="coupon-input-group">
+              <input type="text" id="lab-coupon-code-input" placeholder="Coupon or Referral Code">
+              <button type="button" class="btn-apply-coupon" onclick="TechnicianApp.applyCouponCode()">Apply</button>
+            </div>
+            <div id="coupon-status-msg" class="coupon-status-text" style="display: none;"></div>
+          </div>
+
+          <!-- Totals Strip -->
+          <div class="bill-summary-strip">
+            <div class="bill-summary-row">
+              <span>Subtotal (MRP):</span>
+              <span id="lab-bill-mrp">₹0</span>
+            </div>
+            <div class="bill-summary-row">
+              <span>Counter Discount:</span>
+              <span class="discount-highlight" id="lab-bill-discount-line">- ₹0</span>
+            </div>
+            <div class="bill-summary-row" id="membership-discount-row" style="display: none;">
+              <span style="font-weight: 700;">VIP Membership (10% Off):</span>
+              <span class="discount-highlight" id="lab-bill-membership-line">- ₹0</span>
+            </div>
+            <div class="bill-summary-row" id="coupon-discount-row" style="display: none;">
+              <span style="font-weight: 700;" id="lab-bill-coupon-label">Referral / Coupon Discount:</span>
+              <span class="discount-highlight" id="lab-bill-coupon-line">- ₹0</span>
+            </div>
+            <div class="bill-summary-row">
+              <span>Lab Service Charge:</span>
+              <span class="discount-highlight">FREE</span>
+            </div>
+            <div class="bill-summary-row wallet-req-summary-row">
+              <span>Required Wallet Balance:</span>
+              <strong id="lab-bill-wallet-required">₹0</strong>
+            </div>
+            <div class="bill-summary-row">
+              <span>Current Wallet Balance:</span>
+              <strong id="lab-bill-wallet-available">₹0</strong>
+            </div>
+            <div class="bill-summary-divider"></div>
+            <div class="bill-summary-row final-row">
+              <strong>Grand Payable:</strong>
+              <strong class="grand-payable-value" id="lab-bill-grand-total">₹0</strong>
+            </div>
+          </div>
+
+          <!-- Payment Mode Options -->
+          <div class="payment-method-box">
+            <label class="pay-title-lbl">Select Payment Mode:</label>
+            <div class="pay-modes-grid">
+              <label class="pay-mode-card active" id="pay-mode-lbl-cash">
+                <input type="radio" name="lab_payment_mode" value="CASH" checked onchange="TechnicianApp.handlePaymentModeChange('CASH')">
+                <strong>Cash Counter</strong>
+              </label>
+              <label class="pay-mode-card" id="pay-mode-lbl-link">
+                <input type="radio" name="lab_payment_mode" value="LINK" onchange="TechnicianApp.handlePaymentModeChange('LINK')">
+                <strong>WhatsApp Link</strong>
+              </label>
+              <label class="pay-mode-card" id="pay-mode-lbl-upi">
+                <input type="radio" name="lab_payment_mode" value="UPI_QR" onchange="TechnicianApp.handlePaymentModeChange('UPI_QR')">
+                <strong>Counter UPI QR</strong>
+              </label>
+            </div>
+
+            <!-- Cash Calculator -->
+            <div id="cash-calculator-panel" class="cash-calc-panel">
+              <div class="cash-field-row">
+                <label><strong>Cash Received (₹) *</strong></label>
+                <input type="number" id="cash-tendered-input" inputmode="numeric" placeholder="Enter cash"
+                       oninput="TechnicianApp.calculateCashChange(this.value)">
+              </div>
+              <div class="cash-change-result-row">
+                <span>Balance Return to Patient:</span>
+                <strong id="disp-change-return-amount">₹0</strong>
+              </div>
+            </div>
+
+            <!-- WhatsApp Link Wait Panel -->
+            <div id="link-payment-panel" class="cash-calc-panel" style="display: none; text-align: center; padding: 12px;">
+              <div id="link-waiting-state">
+                <p style="margin: 0; font-size: 11.5px; color: #374151; font-weight: 600;">
+                  Tap below to send 5-minute Razorpay payment link to customer WhatsApp.
+                </p>
+              </div>
+
+              <div id="link-polling-state" style="display: none;">
+                <div class="timer-countdown-badge">
+                  <span>Link Expires In:</span>
+                  <span id="link-timer-display">05:00</span>
+                </div>
+                <p style="margin: 4px 0 0 0; font-size: 12.5px; font-weight: 700; color: #111827;">
+                  Waiting for customer payment...
+                </p>
+                <button type="button" class="act-btn act-btn-secondary" style="margin: 8px auto 0 auto;" onclick="TechnicianApp.manualCheckLinkPayment()">
+                  Check Live Status Now
+                </button>
+              </div>
+
+              <div id="link-expired-state" class="timer-expired-alert" style="display: none;">
+                <p style="margin: 0 0 6px 0; font-size: 12.5px;"><strong>Payment Link Expired (5 Mins Over)</strong></p>
+                <button type="button" class="act-btn act-btn-primary" style="margin: 0 auto;" onclick="TechnicianApp.regeneratePaymentLink()">
+                  Generate New Link
+                </button>
+              </div>
+            </div>
+
+            <!-- Counter UPI QR Notice Panel -->
+            <div id="upi-counter-panel" class="cash-calc-panel" style="display: none; text-align: center; padding: 10px;">
+              <p style="margin: 0; font-size: 11.5px; color: #374151; font-weight: 600;">
+                Show Counter UPI QR Stand to customer. Once paid, click below to generate bill.
               </p>
-              <button type="button" class="act-btn act-btn-secondary" style="margin: 8px auto 0 auto;" onclick="TechnicianApp.manualCheckLinkPayment()">
-                Check Live Status Now
-              </button>
-            </div>
-
-            <div id="link-expired-state" class="timer-expired-alert" style="display: none;">
-              <p style="margin: 0 0 6px 0; font-size: 12.5px;"><strong>Payment Link Expired (5 Mins Over)</strong></p>
-              <button type="button" class="act-btn act-btn-primary" style="margin: 0 auto;" onclick="TechnicianApp.regeneratePaymentLink()">
-                Generate New Link
-              </button>
             </div>
           </div>
 
-          <!-- Counter UPI QR Notice Panel -->
-          <div id="upi-counter-panel" class="cash-calc-panel" style="display: none; text-align: center; padding: 10px;">
-            <p style="margin: 0; font-size: 11.5px; color: #374151; font-weight: 600;">
-              Show Counter UPI QR Stand to customer. Once paid, click below to generate bill.
-            </p>
+          <div class="cart-bottom-actions">
+            <button type="button" class="btn-clear-cart" onclick="TechnicianApp.clearInPageCart()">Clear</button>
+            <button type="button" class="primary-action-btn" id="btn-submit-lab-booking" onclick="TechnicianApp.handleCheckoutClick()">
+              Generate Lab Bill
+            </button>
           </div>
-        </div>
+        </section>
 
-        <div class="cart-bottom-actions">
-          <button type="button" class="btn-clear-cart" onclick="TechnicianApp.clearInPageCart()">Clear</button>
-          <button type="button" class="primary-action-btn" id="btn-submit-lab-booking" onclick="TechnicianApp.handleCheckoutClick()">
-            Generate Lab Bill
-          </button>
-        </div>
-      </section>
+        <!-- 4. Previous Lab Bills & Total Billed Summary -->
+        <section class="minimal-card glass-card-3d previous-bills-card">
+          <div class="group-title-row" style="flex-wrap: wrap; gap: 8px;">
+            <h4>Previous Lab Bills</h4>
 
-      <!-- 4. Previous Lab Bills -->
-      <section class="minimal-card previous-bills-card">
-        <div class="group-title-row" style="flex-wrap: wrap; gap: 8px;">
-          <h4>Previous Lab Bills</h4>
-          
-          <div class="date-filter-box">
-            <input type="date" id="history-from-date" onchange="TechnicianApp.applyDateRangeFilter()">
-            <span style="font-size: 11px; color: #6B7280;">to</span>
-            <input type="date" id="history-to-date" onchange="TechnicianApp.applyDateRangeFilter()">
-            
-            <div style="display: flex; gap: 4px; width: 100%; margin-top: 4px;">
-              <button type="button" class="quick-filter-btn active" id="qf-today" onclick="TechnicianApp.setQuickDateFilter('today')">Today</button>
-              <button type="button" class="quick-filter-btn" id="qf-7days" onclick="TechnicianApp.setQuickDateFilter('7days')">7 Days</button>
-              <button type="button" class="quick-filter-btn" id="qf-month" onclick="TechnicianApp.setQuickDateFilter('month')">Month</button>
-              <button type="button" class="quick-filter-btn" id="qf-all" onclick="TechnicianApp.setQuickDateFilter('all')">All</button>
+            <div class="date-filter-box">
+              <input type="date" id="history-from-date" onchange="TechnicianApp.applyDateRangeFilter()">
+              <span style="font-size: 11px; color: #6B7280;">to</span>
+              <input type="date" id="history-to-date" onchange="TechnicianApp.applyDateRangeFilter()">
+
+              <div class="quick-filter-row">
+                <button type="button" class="quick-filter-btn active" id="qf-today" onclick="TechnicianApp.setQuickDateFilter('today')">Today</button>
+                <button type="button" class="quick-filter-btn" id="qf-7days" onclick="TechnicianApp.setQuickDateFilter('7days')">7 Days</button>
+                <button type="button" class="quick-filter-btn" id="qf-month" onclick="TechnicianApp.setQuickDateFilter('month')">Month</button>
+                <button type="button" class="quick-filter-btn" id="qf-all" onclick="TechnicianApp.setQuickDateFilter('all')">All</button>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div id="previous-bills-container" class="previous-bills-list" style="margin-top: 10px;"></div>
-      </section>
+          <!-- Dedicated Total Billed Amount Strip -->
+          <div class="total-billed-banner" id="lab-total-billed-banner">
+            <div>
+              <span class="total-billed-lbl">Total Billed Price</span>
+              <strong class="total-billed-val" id="disp-total-billed-amount">₹0</strong>
+            </div>
+            <div style="text-align: right;">
+              <span class="total-billed-lbl">Bills Count</span>
+              <strong class="total-billed-cnt" id="disp-total-billed-count">0</strong>
+            </div>
+          </div>
+
+          <div id="previous-bills-container" class="previous-bills-list" style="margin-top: 10px;"></div>
+        </section>
+
+      </div>
 
     </main>
   </div>
@@ -311,9 +370,43 @@
        MODALS
        ========================================================= -->
 
+  <!-- Modal 0: Lab Wallet Recharge Modal -->
+  <div id="wallet-recharge-modal" class="sia-modal-overlay no-print-section" style="display: none; z-index: 4200;">
+    <div class="sia-modal-content minimal-modal glass-modal-3d" style="padding: 20px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #E5E7EB; padding-bottom: 10px; margin-bottom: 14px;">
+        <div>
+          <h3 style="color: #111827; margin: 0; font-size: 16px;">Lab Desk Wallet Recharge</h3>
+          <span style="font-size: 11px; color: #6B7280;">Current Balance: <strong id="modal-wallet-current-bal">₹0</strong></span>
+        </div>
+        <button type="button" class="act-btn-close" onclick="TechnicianApp.closeModal('wallet-recharge-modal')">✕</button>
+      </div>
+
+      <div id="modal-wallet-shortfall-note" class="wallet-alert-box" style="display: none; margin-bottom: 12px;"></div>
+
+      <div class="form-field-unit" style="margin-bottom: 12px;">
+        <label>Recharge Amount (₹) *</label>
+        <input type="number" id="wallet-recharge-amount-input" inputmode="numeric" min="1" placeholder="Enter amount e.g. 1000">
+      </div>
+
+      <div class="mobile-2col-grid" style="margin-bottom: 16px;">
+        <button type="button" class="quick-filter-btn" style="padding: 8px;" onclick="TechnicianApp.setRechargePreset(500)">+ ₹500</button>
+        <button type="button" class="quick-filter-btn" style="padding: 8px;" onclick="TechnicianApp.setRechargePreset(1000)">+ ₹1,000</button>
+        <button type="button" class="quick-filter-btn" style="padding: 8px;" onclick="TechnicianApp.setRechargePreset(2000)">+ ₹2,000</button>
+        <button type="button" class="quick-filter-btn" style="padding: 8px;" onclick="TechnicianApp.setRechargePreset(5000)">+ ₹5,000</button>
+      </div>
+
+      <div style="display: flex; gap: 8px;">
+        <button type="button" class="btn-clear-cart" style="flex: 1;" onclick="TechnicianApp.closeModal('wallet-recharge-modal')">Cancel</button>
+        <button type="button" class="primary-action-btn" style="flex: 1.6;" id="btn-confirm-wallet-recharge" onclick="TechnicianApp.processWalletRecharge()">
+          Pay & Add to Wallet
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal 1: Cash Collection Confirmation -->
   <div id="cash-confirm-modal" class="sia-modal-overlay no-print-section" style="display: none;">
-    <div class="sia-modal-content minimal-modal" style="text-align: center; padding: 20px;">
+    <div class="sia-modal-content minimal-modal glass-modal-3d" style="text-align: center; padding: 20px;">
       <h3 style="color: #111827; margin: 0 0 8px 0; font-size: 16px;">Cash Collection Confirmation</h3>
       <p style="font-size: 12.5px; color: #374151; margin: 0 0 14px 0; line-height: 1.45;">
         Did you collect <strong id="conf-cash-tendered" style="color: #111827; font-size: 15px;">₹0</strong> from the patient?
@@ -338,7 +431,7 @@
 
   <!-- Modal 2: Counter UPI QR Confirmation -->
   <div id="upi-confirm-modal" class="sia-modal-overlay no-print-section" style="display: none;">
-    <div class="sia-modal-content minimal-modal" style="text-align: center; padding: 20px;">
+    <div class="sia-modal-content minimal-modal glass-modal-3d" style="text-align: center; padding: 20px;">
       <h3 style="color: #111827; margin: 0 0 8px 0; font-size: 16px;">Counter UPI QR Confirmation</h3>
       <p style="font-size: 12.5px; color: #374151; margin: 0 0 16px 0; line-height: 1.45;">
         Did the customer pay <strong id="conf-upi-grand-total" style="color: #111827; font-size: 15px;">₹0</strong> via Counter QR?
@@ -350,11 +443,14 @@
     </div>
   </div>
 
-  <!-- Modal 3: Official Laboratory Invoice -->
+  <!-- Modal 3: Official Laboratory Invoice (Fallback / Preview) -->
   <div id="bill-receipt-modal" class="sia-modal-overlay" style="display: none;">
-    <div class="sia-modal-content receipt-modal-wrap">
+    <div class="sia-modal-content receipt-modal-wrap glass-modal-3d">
       <div class="receipt-top-actions no-print">
-        <button type="button" class="act-btn act-btn-primary" onclick="TechnicianApp.shareInvoicePDFOnWhatsApp()">
+        <button type="button" class="act-btn act-btn-primary" onclick="TechnicianApp.openPdfPage()">
+          Open PDF Page
+        </button>
+        <button type="button" class="act-btn act-btn-secondary" onclick="TechnicianApp.shareInvoicePDFOnWhatsApp()">
           Share PDF
         </button>
         <button type="button" class="act-btn act-btn-secondary" onclick="TechnicianApp.downloadInvoicePDF()">
@@ -475,6 +571,6 @@
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/technician.js?v=6.1.0"></script>
+  <script src="assets/js/technician.js?v=7.0.0"></script>
 </body>
 </html>

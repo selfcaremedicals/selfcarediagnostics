@@ -20,7 +20,7 @@
   <div class="pdf-shell">
     <!-- Top Action Toolbar -->
     <header class="pdf-toolbar no-print">
-      <button type="button" class="pdf-btn pdf-btn-outline" onclick="window.location.href='home-collection.html'">
+      <button type="button" id="pdf-back-btn" class="pdf-btn pdf-btn-outline" onclick="window.location.href='home-collection.html'">
         ← Home
       </button>
 
@@ -59,7 +59,7 @@
 
         <div class="inv-title-banner">
           <h2>LABORATORY INVOICE</h2>
-          <p>Diagnostic Home Sample Collection Services</p>
+          <p id="pdf-service-subtitle">Diagnostic Home Sample Collection Services</p>
         </div>
 
         <div class="inv-info-grid">
@@ -70,7 +70,7 @@
               <tr><td>DOB / Age / Sex</td><td>:</td><td id="pdf-patient-age-sex">-</td></tr>
               <tr><td>Mobile No.</td><td>:</td><td id="pdf-patient-mobile">-</td></tr>
               <tr><td>Ref. Doctor</td><td>:</td><td id="pdf-ref-doctor">Self</td></tr>
-              <tr><td>Address</td><td>:</td><td id="pdf-patient-address">-</td></tr>
+              <tr id="pdf-address-row"><td>Address</td><td>:</td><td id="pdf-patient-address">-</td></tr>
             </table>
           </div>
 
@@ -112,7 +112,7 @@
             <div class="inv-tot-row"><span>Offer Discount</span><span>:</span><strong id="pdf-offer-disc">- ₹0</strong></div>
             <div class="inv-tot-row" id="pdf-vip-row" style="display:none;"><span>VIP Membership (10%)</span><span>:</span><strong id="pdf-vip-disc">- ₹0</strong></div>
             <div class="inv-tot-row" id="pdf-coupon-row" style="display:none;"><span id="pdf-coupon-lbl">Coupon Discount</span><span>:</span><strong id="pdf-coupon-disc">- ₹0</strong></div>
-            <div class="inv-tot-row"><span>Home Collection Charge</span><span>:</span><strong id="pdf-doorstep">FREE</strong></div>
+            <div class="inv-tot-row"><span id="pdf-charge-label">Home Collection Charge</span><span>:</span><strong id="pdf-doorstep">FREE</strong></div>
             <div class="inv-grand-pill"><span>TOTAL AMOUNT PAID</span><span id="pdf-grand-paid">₹0</span></div>
           </div>
         </div>

@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.4.0
+ * Selfcare Diagnostics - Service Worker v25.5.0
  * Features:
  * - Endless Background & Lock-Screen Heads-Up Notifications (repeats every 3s until Accept or Decline)
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
@@ -21,7 +21,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.4.0';
+const CACHE_VERSION = '25.5.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
