@@ -1,20 +1,18 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.9.4
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.9.5
  * Features:
- * - Smart Android Battery Optimization & App Info Settings Redirect (openAndroidBatterySettings)
- * - Auto-opens New Bookings tab & full-screen Rapido popup + loud siren immediately upon tapping mobile notification
- * - Immediate UI Refresh on App Re-open (No stale "OFFLINE" flash when Duty is ON)
- * - Syncs Duty ONLINE/OFFLINE status + FCM Push Token directly to Google Sheets Backend so background push works even when app is closed
- * - High-Volume Louder Dual-Tone Siren + Heavy Vibration Loop until Accept, Decline, or Another Tech Accepts
- * - Screen WakeLock API & Post-Accept Tiered Wallet Penalty Calculator
+ * - Broadcasts new bookings from anywhere to ALL online technicians (no radius block)
+ * - Auto-opens New Bookings tab + matches Technician GPS & Customer GPS for exact distance on notification click
+ * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot everywhere
+ * - Continuous loud dual-tone siren + vibration loop until Accept, Decline, or another technician accepts
+ * - Smart Android Battery Optimization & App Info Settings Redirect + Screen WakeLock + Tiered Cancellation Penalty
  */
 
 const HomeCollectionApp = {
   SINGLE_VISIT_FEE: 150,
   MULTI_VISIT_FEE: 250,
   SAME_DAY_ADDON_FEE: 50,
-  MAX_DISPATCH_RADIUS_KM: 10,
   GEOFENCE_ARRIVAL_METERS: 100,
   ADMIN_WHATSAPP_NUMBER: '917010174890',
 
@@ -245,14 +243,12 @@ const HomeCollectionApp = {
     const appShell = document.getElementById('hc-app-shell');
     if (appShell) appShell.style.display = 'block';
 
-    // Show Android Battery quick bar only on Android devices
     const isAndroid = /android/i.test(navigator.userAgent || '');
     const batBar = document.getElementById('hc-battery-quick-bar');
     if (batBar && isAndroid) {
       batBar.style.display = 'flex';
     }
 
-    // Restore saved Duty & Notification states BEFORE rendering UI boxes
     const dutyStored = localStorage.getItem('selfcare_hc_online');
     const savedOnline = dutyStored === null ? true : (dutyStored === 'true');
     this.isOnline = savedOnline;
@@ -326,12 +322,7 @@ const HomeCollectionApp = {
             this.stopContinuousAlertLoop();
             this.markOrderDeclinedPermanently(msg.bookingId);
           } else if (msg.action === 'open') {
-            this.switchTab('orders');
-            this.selectDashboardBox('NEW');
-            this.syncBookings(false).then(() => {
-              const target = this.incomingOrders.find(o => o.bookingId === msg.bookingId) || this.incomingOrders[0];
-              if (target) this.triggerRapidoIncomingAlert(target);
-            });
+            this.openBookingFromNotification(msg.bookingId);
           }
         }
       });
@@ -351,6 +342,14 @@ const HomeCollectionApp = {
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx && !this._audioCtx) this._audioCtx = new AudioCtx();
+          if (this._audioCtx && this._audioCtx.state === 'suspended') {
+            this._audioCtx.resume().catch(() => {});
+          }
+        } catch (e) {}
+
         this.loadWalletData();
         this.loadTripsData();
         this.syncAdminCashSettlementStatus();
@@ -363,6 +362,73 @@ const HomeCollectionApp = {
         }
       }
     });
+  },
+
+  /* ==========================================================================
+     DAY / DATE / TIME FORMATTING (TODAY / INNAIKKU & TOMORROW / NALAIKKU)
+     ========================================================================== */
+  formatDayAndDateLabel(rawDate) {
+    const todayYmd = this.getLocalYmd(new Date());
+    const tomorrowYmd = this.getTomorrowYmd();
+    const ymd = this.normalizeBookingDateYmd(rawDate) || todayYmd;
+
+    let dObj = new Date();
+    const parts = ymd.split('-').map(Number);
+    if (parts.length === 3) dObj = new Date(parts[0], parts[1] - 1, parts[2]);
+
+    const niceDate = dObj.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+
+    if (ymd === tomorrowYmd) return `Tomorrow (Nalaikku) • ${niceDate}`;
+    return `Today (Innaikku) • ${niceDate}`;
+  },
+
+  formatBookingDateSlotLabel(b) {
+    const dayDate = this.formatDayAndDateLabel(b.collectionDate || b.date || b.appointmentDate);
+    const slot = String(b.timeSlot || b.slot || 'Scheduled Slot').trim();
+    return `${dayDate} • ${slot}`;
+  },
+
+  /* ==========================================================================
+     GPS LOCATION & DISTANCE MATCHING (TECHNICIAN <-> CUSTOMER)
+     ========================================================================== */
+  refreshCaptainGpsNow() {
+    return new Promise((resolve) => {
+      if (!('geolocation' in navigator)) {
+        resolve({ lat: this.currentCaptain?.lat || null, lng: this.currentCaptain?.lng || null });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          if (lat && lng) {
+            this.currentCaptain.lat = lat;
+            this.currentCaptain.lng = lng;
+            this.currentCaptain.locationText = `${lat}, ${lng}`;
+            localStorage.setItem(`selfcare_hc_profile_${this.currentCaptain.id}`, JSON.stringify(this.currentCaptain));
+            localStorage.setItem('selfcare_captain_session', JSON.stringify(this.currentCaptain));
+            this.syncStateToServiceWorker();
+          }
+          resolve({ lat, lng });
+        },
+        () => resolve({ lat: this.currentCaptain?.lat || null, lng: this.currentCaptain?.lng || null }),
+        { enableHighAccuracy: true, timeout: 5000, maximumAge: 2000 }
+      );
+    });
+  },
+
+  computeOrderDistanceKm(b) {
+    const custCoords = this.extractCustomerCoordinates(b);
+    const techLat = Number(this.currentCaptain?.lat || 0);
+    const techLng = Number(this.currentCaptain?.lng || 0);
+    if (custCoords && techLat && techLng) {
+      return Number(this.calculateDistanceKm(techLat, techLng, custCoords.lat, custCoords.lng).toFixed(2));
+    }
+    return null;
   },
 
   /* ==========================================================================
@@ -399,7 +465,7 @@ const HomeCollectionApp = {
               <span id="hc-perm-notif-st" style="font-size:11px; font-weight:800; color:#DC2626;">PENDING</span>
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; background:#F8FAFC; padding:10px 12px; border-radius:12px; border:1px solid #E2E8F0;">
-              <div style="font-size:12.5px; font-weight:700; color:#1E293B;">2. Live 10 km Dispatch GPS</div>
+              <div style="font-size:12.5px; font-weight:700; color:#1E293B;">2. Live GPS (Distance Match)</div>
               <span id="hc-perm-gps-st" style="font-size:11px; font-weight:800; color:#DC2626;">PENDING</span>
             </div>
             <div style="background:#FFFBEB; padding:10px 12px; border-radius:12px; border:1px solid #FDE68A; font-size:11.5px; color:#92400E; line-height:1.4;">
@@ -483,10 +549,8 @@ const HomeCollectionApp = {
         return;
       }
 
-      // Step 1: Try opening Android Battery Optimization Settings directly
       window.location.href = 'intent:#Intent;action=android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS;end';
 
-      // Step 2: OEM Fallback (Vivo/Oppo/Realme/Redmi/Samsung) -> Open Chrome/WebAPK App Info directly
       setTimeout(() => {
         if (document.visibilityState === 'visible') {
           window.location.href = 'intent:#Intent;action=android.settings.APPLICATION_DETAILS_SETTINGS;data=package:com.android.chrome;end';
@@ -528,16 +592,15 @@ const HomeCollectionApp = {
     }
 
     banner.style.display = 'flex';
-    this.stopContinuousAlertLoop();
-    if (titleEl) titleEl.textContent = `🔒 Bookings & Withdrawals Blocked • Unsettled Cash: ₹${due}`;
-    if (subEl) subEl.textContent = `Settle ₹${due} via Razorpay in Wallet or get Admin Cash Settlement push to receive new bookings.`;
+    if (titleEl) titleEl.textContent = `🔒 Pending Cash Settlement: ₹${due}`;
+    if (subEl) subEl.textContent = `New bookings are still active; settle ₹${due} in Wallet when convenient.`;
   },
 
   updateDashboardBoxCounts() {
     const actCountEl = document.getElementById('hc-box-active-count');
     const newCountEl = document.getElementById('hc-box-new-count');
     if (actCountEl) actCountEl.textContent = (this.activeTrips || []).length;
-    if (newCountEl) newCountEl.textContent = this.isCashSettlementBlocked() ? '0' : (this.incomingOrders || []).length;
+    if (newCountEl) newCountEl.textContent = (this.incomingOrders || []).length;
   },
 
   selectDashboardBox(boxType) {
@@ -765,7 +828,6 @@ const HomeCollectionApp = {
           const data = payload?.data || {};
           const bookingId = String(data.bookingId || '').trim();
           if (bookingId && this.declinedIds.has(bookingId)) return;
-          if (this.isCashSettlementBlocked()) return;
 
           if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
             if (bookingId) this.handleOrderMissedByOtherTech(bookingId);
@@ -788,7 +850,8 @@ const HomeCollectionApp = {
           fcmToken,
           lat: this.currentCaptain.lat || '',
           lng: this.currentCaptain.lng || '',
-          isOnline: this.isOnline
+          isOnline: this.isOnline,
+          broadcastAll: true
         }).catch(() => {});
       }
     } catch (e) {}
@@ -823,12 +886,12 @@ const HomeCollectionApp = {
       if (reg && reg.active) {
         reg.active.postMessage({
           type: 'CAPTAIN_STATE_SYNC',
-          isOnline: this.isOnline && !this.isCashSettlementBlocked(),
+          isOnline: this.isOnline,
           notificationsEnabled: this.notificationsEnabled,
           captainId: this.currentCaptain?.id || '',
           lat: this.currentCaptain?.lat || null,
           lng: this.currentCaptain?.lng || null,
-          maxRadiusKm: this.MAX_DISPATCH_RADIUS_KM,
+          broadcastAll: true,
           apiUrl: (typeof Config !== 'undefined' && Config.GAS_WEB_APP_URL) ? Config.GAS_WEB_APP_URL : '',
           declinedIds: Array.from(this.declinedIds).slice(-300)
         });
@@ -1089,6 +1152,7 @@ const HomeCollectionApp = {
       isOnline: Boolean(isOnlineFlag),
       lat: this.currentCaptain.lat || '',
       lng: this.currentCaptain.lng || '',
+      broadcastAll: true,
       updatedAt: new Date().toISOString()
     }).catch(() => {});
   },
@@ -1218,18 +1282,13 @@ const HomeCollectionApp = {
     return mode.includes('CASH') || mode.includes('COD') || mode.includes('DOORSTEP');
   },
 
+  /* ==========================================================================
+     GLOBAL BROADCAST SYNC (NO RADIUS LIMIT - ALL TECHNICIANS RECEIVE)
+     ========================================================================== */
   async syncBookings(showToast = false) {
     this.loadAdminDeliveryLabFromStorage();
     await this.syncAdminCashSettlementStatus();
     this.updateCashSettlementLockBanner();
-
-    if (this.isCashSettlementBlocked()) {
-      this.incomingOrders = [];
-      this.stopContinuousAlertLoop();
-      this.updateDashboardBoxCounts();
-      if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
-      return;
-    }
 
     let rawBookings = [];
     const todayYmd = this.getLocalYmd(new Date());
@@ -1241,10 +1300,10 @@ const HomeCollectionApp = {
           todayDate: todayYmd,
           tomorrowDate: tomorrowYmd,
           customerOnly: true,
+          broadcastAll: true,
           captainId: this.currentCaptain.id,
           lat: this.currentCaptain.lat,
-          lng: this.currentCaptain.lng,
-          radiusKm: this.MAX_DISPATCH_RADIUS_KM
+          lng: this.currentCaptain.lng
         });
         const list = res?.bookings || res?.data || (Array.isArray(res) ? res : []);
         if (Array.isArray(list)) rawBookings.push(...list);
@@ -1276,9 +1335,6 @@ const HomeCollectionApp = {
 
     const doneIds = new Set(this.completedTrips.map(t => t.bookingId));
     const activeIds = new Set(this.activeTrips.map(t => t.bookingId));
-    const techLat = Number(this.currentCaptain.lat || 0);
-    const techLng = Number(this.currentCaptain.lng || 0);
-    const hasTechGps = Boolean(techLat && techLng);
 
     const map = new Map();
     rawBookings.forEach(b => {
@@ -1286,16 +1342,11 @@ const HomeCollectionApp = {
       const assignedId = String(b.assignedTechId || b.captainId || '').trim();
       if (assignedId && assignedId !== String(this.currentCaptain.id)) return;
 
-      const bookingDateYmd = this.normalizeBookingDateYmd(b.collectionDate || b.date || b.appointmentDate);
-      const scheduleDayType = (bookingDateYmd && bookingDateYmd === tomorrowYmd) ? 'TOMORROW' : 'TODAY';
+      const bookingDateYmd = this.normalizeBookingDateYmd(b.collectionDate || b.date || b.appointmentDate) || todayYmd;
+      const scheduleDayType = (bookingDateYmd === tomorrowYmd) ? 'TOMORROW' : 'TODAY';
 
       const custCoords = this.extractCustomerCoordinates(b);
-      let distanceKm = 0.5;
-      if (custCoords && hasTechGps) {
-        distanceKm = Number(this.calculateDistanceKm(techLat, techLng, custCoords.lat, custCoords.lng).toFixed(2));
-        if (distanceKm > this.MAX_DISPATCH_RADIUS_KM) return;
-      }
-
+      const computedDist = this.computeOrderDistanceKm(b);
       const deliveryLab = this.extractDeliveryLabDetails(b);
       const feeInfo = this.evaluateVisitFee(b, rawBookings);
 
@@ -1303,9 +1354,10 @@ const HomeCollectionApp = {
         ...b,
         custCoords,
         deliveryLab,
-        distanceKm,
-        collectionDate: bookingDateYmd || todayYmd,
+        distanceKm: computedDist,
+        collectionDate: bookingDateYmd,
         scheduleDayType,
+        dateSlotLabel: this.formatBookingDateSlotLabel({ ...b, collectionDate: bookingDateYmd }),
         techEarning: feeInfo.fee,
         isMultiVisit: feeInfo.isMulti,
         isSameDayAddon: feeInfo.isSameDayAddon,
@@ -1314,7 +1366,13 @@ const HomeCollectionApp = {
       });
     });
 
-    this.incomingOrders = Array.from(map.values()).sort((a, b) => (a.distanceKm || 0) - (b.distanceKm || 0));
+    this.incomingOrders = Array.from(map.values()).sort((a, b) => {
+      const dA = a.distanceKm !== null ? a.distanceKm : 999999;
+      const dB = b.distanceKm !== null ? b.distanceKm : 999999;
+      if (dA !== dB) return dA - dB;
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    });
+
     const todayCnt = this.incomingOrders.filter(o => o.scheduleDayType === 'TODAY').length;
     const tmrwCnt = this.incomingOrders.filter(o => o.scheduleDayType === 'TOMORROW').length;
 
@@ -1335,7 +1393,7 @@ const HomeCollectionApp = {
       }
     }
 
-    if (showToast) Utils.showToast(`Synced: ${this.incomingOrders.length} nearby orders`, 'info');
+    if (showToast) Utils.showToast(`Synced: ${this.incomingOrders.length} incoming bookings`, 'info');
   },
 
   handleOrderMissedByOtherTech(bookingId) {
@@ -1368,23 +1426,38 @@ const HomeCollectionApp = {
     }
   },
 
+  async openBookingFromNotification(bookingId) {
+    this.switchTab('orders');
+    this.selectDashboardBox('NEW');
+    await this.refreshCaptainGpsNow();
+    await this.syncBookings(false);
+
+    let target = this.incomingOrders.find(o => String(o.bookingId) === String(bookingId));
+    if (!target && this.incomingOrders.length > 0) {
+      target = this.incomingOrders[0];
+    }
+    if (target) {
+      target.distanceKm = this.computeOrderDistanceKm(target);
+      target.dateSlotLabel = this.formatBookingDateSlotLabel(target);
+      this.renderIncomingList();
+      this.triggerRapidoIncomingAlert(target);
+    }
+  },
+
   async checkUrlPopupAction() {
     const params = new URLSearchParams(window.location.search);
     const act = params.get('hc_action');
     const bid = params.get('bookingId');
     if (act && bid) {
       window.history.replaceState({}, document.title, window.location.pathname);
-      this.switchTab('orders');
-      this.selectDashboardBox('NEW');
-      await this.syncBookings(false);
-
       if (act === 'accept') {
+        await this.refreshCaptainGpsNow();
+        await this.syncBookings(false);
         this.acceptBooking(bid, true);
       } else if (act === 'decline') {
         this.markOrderDeclinedPermanently(bid);
       } else if (act === 'open') {
-        const target = this.incomingOrders.find(o => o.bookingId === bid) || this.incomingOrders[0];
-        if (target) this.triggerRapidoIncomingAlert(target);
+        await this.openBookingFromNotification(bid);
       }
     }
   },
@@ -1434,7 +1507,7 @@ const HomeCollectionApp = {
         osc1.frequency.setValueAtTime(freq, startT);
         osc2.frequency.setValueAtTime(freq * 1.005, startT);
 
-        gain.gain.setValueAtTime(0.85, startT);
+        gain.gain.setValueAtTime(0.9, startT);
         gain.gain.exponentialRampToValueAtTime(0.01, startT + 0.35);
 
         osc1.connect(gain);
@@ -1450,38 +1523,43 @@ const HomeCollectionApp = {
   },
 
   triggerRapidoIncomingAlert(order) {
-    if (this.isCashSettlementBlocked()) return;
-    if (this.declinedIds.has(order.bookingId)) return;
+    if (!order || this.declinedIds.has(order.bookingId)) return;
 
     this.stopContinuousAlertLoop();
-    this.popupOrder = order;
+    const matchedDist = this.computeOrderDistanceKm(order);
+    const enrichedOrder = {
+      ...order,
+      distanceKm: matchedDist !== null ? matchedDist : order.distanceKm,
+      dateSlotLabel: this.formatBookingDateSlotLabel(order)
+    };
+    this.popupOrder = enrichedOrder;
     this.requestScreenWakeLock();
 
-    const items = Array.isArray(order.items) ? order.items : [];
+    const items = Array.isArray(enrichedOrder.items) ? enrichedOrder.items : [];
     const testSummary = items.map(i => i.name || i.TestName || 'Lab Test').join(', ') || 'Diagnostic Package';
-    const labInfo = this.extractDeliveryLabDetails(order);
+    const labInfo = this.extractDeliveryLabDetails(enrichedOrder);
 
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    setTxt('hc-rap-distance', order.distanceKm !== null ? `${order.distanceKm} km away` : '≤ 10 km');
-    setTxt('hc-rap-fee', `₹${order.techEarning}`);
-    setTxt('hc-rap-visit-type', `${order.visitLabel} • Customer Home Pickup`);
-    setTxt('hc-rap-patient', `${order.patientName || 'Customer'} (${order.bookingId})`);
-    setTxt('hc-rap-address', order.address || 'Saved GPS Location');
-    setTxt('hc-rap-slot', `Drop Lab: ${labInfo.name} • ${order.timeSlot || 'Scheduled'}`);
+    setTxt('hc-rap-distance', enrichedOrder.distanceKm !== null ? `${enrichedOrder.distanceKm} km away` : 'GPS Pending');
+    setTxt('hc-rap-fee', `₹${enrichedOrder.techEarning}`);
+    setTxt('hc-rap-visit-type', `${enrichedOrder.visitLabel} • Drop: ${labInfo.name}`);
+    setTxt('hc-rap-patient', `${enrichedOrder.patientName || 'Customer'} (${enrichedOrder.bookingId})`);
+    setTxt('hc-rap-address', enrichedOrder.address || 'Saved GPS Location');
+    setTxt('hc-rap-slot', enrichedOrder.dateSlotLabel);
     setTxt('hc-rap-tests', `Tests: ${testSummary}`);
-    setTxt('hc-rapido-ring-badge', 'LIVE');
+    setTxt('hc-rapido-ring-badge', 'RINGING');
 
     const payBadge = document.getElementById('hc-rap-payment-badge');
     if (payBadge) {
-      payBadge.className = order.isCash ? 'hc-rap-pay-pill hc-pay-pill-cash' : 'hc-rap-pay-pill hc-pay-pill-online';
-      payBadge.textContent = order.isCash ? `💵 CASH ON COLLECTION: ₹${order.finalAmount || 0}` : `✅ PAID ONLINE (₹${order.finalAmount || 0})`;
+      payBadge.className = enrichedOrder.isCash ? 'hc-rap-pay-pill hc-pay-pill-cash' : 'hc-rap-pay-pill hc-pay-pill-online';
+      payBadge.textContent = enrichedOrder.isCash ? `💵 CASH ON COLLECTION: ₹${enrichedOrder.finalAmount || 0}` : `✅ PAID ONLINE (₹${enrichedOrder.finalAmount || 0})`;
     }
 
     const popupEl = document.getElementById('hc-rapido-popup');
     if (popupEl) popupEl.style.display = 'flex';
 
     const ringAndNotify = () => {
-      if (!this.popupOrder || this.declinedIds.has(order.bookingId)) {
+      if (!this.popupOrder || this.declinedIds.has(enrichedOrder.bookingId)) {
         this.stopContinuousAlertLoop();
         return;
       }
@@ -1489,16 +1567,17 @@ const HomeCollectionApp = {
 
       if ('serviceWorker' in navigator && Notification.permission === 'granted') {
         navigator.serviceWorker.ready.then(swReg => {
-          swReg.showNotification(`🛵 NEW PICKUP • ₹${order.techEarning} (${order.distanceKm} km)`, {
-            body: `${order.patientName || 'Customer'} • ${order.address || 'Home Visit'}\nTap Accept or Decline now!`,
+          const dLbl = this.popupOrder.distanceKm !== null ? `${this.popupOrder.distanceKm} km` : 'New Booking';
+          swReg.showNotification(`🛵 NEW PICKUP (${dLbl}) • ₹${enrichedOrder.techEarning}`, {
+            body: `${enrichedOrder.patientName || 'Customer'} • ${enrichedOrder.dateSlotLabel}\nTap Accept or Decline!`,
             icon: './assets/images/logo.png',
             badge: './assets/images/logo.png',
-            tag: `hc-pickup-${order.bookingId}`,
+            tag: `hc-pickup-${enrichedOrder.bookingId}`,
             renotify: true,
             requireInteraction: true,
             silent: false,
             vibrate: [800, 200, 800, 200, 900],
-            data: { bookingId: order.bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(order.bookingId)}` },
+            data: { bookingId: enrichedOrder.bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(enrichedOrder.bookingId)}` },
             actions: [
               { action: 'accept', title: '✓ Accept Pickup' },
               { action: 'decline', title: '✕ Decline' }
@@ -1509,7 +1588,7 @@ const HomeCollectionApp = {
     };
 
     ringAndNotify();
-    this.alertLoopTimerId = setInterval(ringAndNotify, 2200);
+    this.alertLoopTimerId = setInterval(ringAndNotify, 2000);
   },
 
   acceptIncomingPopup() {
@@ -1528,6 +1607,7 @@ const HomeCollectionApp = {
   },
 
   markOrderDeclinedPermanently(bookingId) {
+    this.stopContinuousAlertLoop();
     const orderObj = this.incomingOrders.find(o => o.bookingId === bookingId) || this.popupOrder;
     if (orderObj && !this.rejectedTrips.some(r => r.bookingId === bookingId)) {
       this.rejectedTrips.unshift({
@@ -1746,10 +1826,6 @@ const HomeCollectionApp = {
     const container = document.getElementById('hc-incoming-list');
     if (!container) return;
 
-    if (this.isCashSettlementBlocked()) {
-      container.innerHTML = `<div class="hc-empty-state">🔒 Bookings blocked until ₹${this.wallet.codCashHeld} collected cash is settled in Wallet.</div>`;
-      return;
-    }
     if (!this.isOnline) {
       container.innerHTML = `<div class="hc-empty-state">You are currently <strong>OFFLINE</strong>. Switch Duty ON to receive requests.</div>`;
       return;
@@ -1764,10 +1840,14 @@ const HomeCollectionApp = {
       const items = Array.isArray(o.items) ? o.items : [];
       const testSummary = items.map(i => i.name || i.TestName || 'Diagnostic Test').join(', ') || 'Lab Checkup';
       const labInfo = this.extractDeliveryLabDetails(o);
+      const distKm = this.computeOrderDistanceKm(o);
+      const distBadge = distKm !== null ? `📍 ${distKm} km away` : '📍 GPS Match Pending';
+      const daySlotTxt = this.formatBookingDateSlotLabel(o);
+
       return `
         <div class="hc-order-card">
           <div class="hc-order-top">
-            <span class="hc-badge-today">📍 ${o.distanceKm} km away</span>
+            <span class="hc-badge-today">${distBadge}</span>
             <span class="hc-fee-tag">+ ₹${o.techEarning} Payout</span>
           </div>
           <strong class="hc-order-title">${Utils.escapeHtml(o.patientName || 'Customer')} • ${Utils.escapeHtml(o.bookingId)}</strong>
@@ -1776,7 +1856,7 @@ const HomeCollectionApp = {
           <div class="hc-tags-wrap">
             ${o.isCash ? `<span class="hc-pay-pill-cash">💵 CASH: ₹${o.finalAmount || 0}</span>` : `<span class="hc-pay-pill-online">✅ PAID ONLINE (₹${o.finalAmount || 0})</span>`}
             <span class="hc-meta-pill">${o.visitLabel}</span>
-            <span class="hc-meta-pill">⏱️ ${Utils.escapeHtml(o.timeSlot || 'Scheduled')}</span>
+            <span class="hc-meta-pill">🗓️ ${Utils.escapeHtml(daySlotTxt)}</span>
           </div>
           <p class="hc-tests-line"><strong>Tests:</strong> ${Utils.escapeHtml(testSummary)}</p>
           <div style="display:grid; grid-template-columns: 1fr 2fr; gap:8px;">
@@ -1789,10 +1869,7 @@ const HomeCollectionApp = {
   },
 
   async acceptBooking(bookingId, switchToOrdersTab = false) {
-    if (this.isCashSettlementBlocked()) {
-      Utils.showToast(`Settle ₹${this.wallet.codCashHeld} collected cash in Wallet before accepting bookings!`, 'error');
-      return;
-    }
+    this.stopContinuousAlertLoop();
     if (this.declinedIds.has(bookingId)) return;
     if (this.activeTrips.some(t => t.bookingId === bookingId)) {
       if (switchToOrdersTab) { this.switchTab('orders'); this.selectDashboardBox('ACTIVE'); }
@@ -1876,6 +1953,7 @@ const HomeCollectionApp = {
       const labNavUrl = this.buildLabMapsUrl(labInfo);
       const custDistMeters = custCoords ? this.getDistanceMetersFromCaptain(custCoords.lat, custCoords.lng) : null;
       const labDistMeters = (labInfo?.lat && labInfo?.lng) ? this.getDistanceMetersFromCaptain(labInfo.lat, labInfo.lng) : null;
+      const daySlotTxt = this.formatBookingDateSlotLabel(t);
 
       let stepBtn = '';
       if (t.stage === 1) {
@@ -1904,7 +1982,7 @@ const HomeCollectionApp = {
           </div>
           <strong class="hc-order-title">${Utils.escapeHtml(t.patientName)} (+91 ${Utils.escapeHtml(t.patientPhone || '')})</strong>
           <div style="font-size:11px; color:#0F172A; font-weight:700; margin-bottom:6px;">
-            🗓️ ${Utils.escapeHtml(t.collectionDate || '')} • ⏰ ${Utils.escapeHtml(t.timeSlot || 'Scheduled')}
+            🗓️ ${Utils.escapeHtml(daySlotTxt)}
           </div>
           <div class="hc-dual-loc-box">
             <div class="hc-loc-row-item">
