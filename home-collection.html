@@ -166,7 +166,7 @@
               <span class="hc-dash-box-count" id="hc-box-new-count">0</span>
             </div>
             <strong class="hc-dash-box-title">New Bookings</strong>
-            <span class="hc-dash-box-sub">Tap to view nearby requests</span>
+            <span class="hc-dash-box-sub">Tap to view all incoming requests</span>
           </button>
         </div>
 
@@ -184,12 +184,12 @@
           </section>
         </div>
 
-        <!-- INCOMING CUSTOMER BOOKINGS PANEL (WITHIN 10 KM RADIUS) -->
+        <!-- INCOMING CUSTOMER BOOKINGS PANEL (ALL TECHNICIANS BROADCAST) -->
         <section class="hc-glass-card" id="hc-new-bookings-wrapper" style="display:none;">
           <div class="hc-card-header" style="flex-wrap:wrap; gap:8px;">
             <div>
-              <h4>New Nearby Bookings (≤ 10 km)</h4>
-              <span class="hc-sub-caption" id="hc-radius-caption">Broadcasted within 10 km • Drop Lab: <b id="hc-active-hub-lbl">Vettuvankeni Main Hub (ECR)</b></span>
+              <h4>New Bookings (All Technicians)</h4>
+              <span class="hc-sub-caption" id="hc-radius-caption">Broadcasted to all online captains • Drop Lab: <b id="hc-active-hub-lbl">Vettuvankeni Main Hub (ECR)</b></span>
             </div>
             <button type="button" class="hc-pill-btn" onclick="HomeCollectionApp.syncBookings(true)">
               ↻ Sync Live
@@ -198,13 +198,13 @@
 
           <div class="hc-filter-pills">
             <button type="button" class="hc-filter-btn active" id="hc-flt-ALL" onclick="HomeCollectionApp.setDayFilter('ALL')">
-              All Nearby (<span id="hc-cnt-all">0</span>)
+              All (<span id="hc-cnt-all">0</span>)
             </button>
             <button type="button" class="hc-filter-btn" id="hc-flt-TODAY" onclick="HomeCollectionApp.setDayFilter('TODAY')">
-              Today On-Time (<span id="hc-cnt-today">0</span>)
+              Today / Innaikku (<span id="hc-cnt-today">0</span>)
             </button>
             <button type="button" class="hc-filter-btn" id="hc-flt-TOMORROW" onclick="HomeCollectionApp.setDayFilter('TOMORROW')">
-              Tomorrow (<span id="hc-cnt-tomorrow">0</span>)
+              Tomorrow / Nalaikku (<span id="hc-cnt-tomorrow">0</span>)
             </button>
           </div>
 
@@ -314,7 +314,7 @@
                 <input type="text" id="hc-inp-address" placeholder="e.g. Vettuvankeni, Chennai">
               </div>
               <div class="hc-glass-field">
-                <label>Live GPS Location (10 km Dispatch) *</label>
+                <label>Live GPS Location (Distance Calc) *</label>
                 <div style="display:flex; gap:6px;">
                   <input type="text" id="hc-inp-location" readonly placeholder="Tap Get Location">
                   <button type="button" class="hc-pill-btn" style="white-space:nowrap;" onclick="HomeCollectionApp.captureLiveLocationManual()">
@@ -400,11 +400,11 @@
     </nav>
   </div>
 
-  <!-- Rapido-Style Full-Screen Incoming Popup (No Timer - Stays until Accept, Decline or Taken) -->
+  <!-- Rapido-Style Full-Screen Incoming Popup (Stays until Accept, Decline or Taken) -->
   <div id="hc-rapido-popup" class="hc-rapido-overlay" style="display:none;">
     <div class="hc-rapido-card">
       <div class="hc-rapido-top">
-        <span class="hc-rapido-live-tag">🔔 NEW PICKUP • <span id="hc-rap-distance">≤ 10 km</span></span>
+        <span class="hc-rapido-live-tag">🔔 NEW PICKUP • <span id="hc-rap-distance">Calculating...</span></span>
         <div class="hc-rapido-timer" id="hc-rapido-ring-badge">LIVE</div>
       </div>
 
@@ -427,8 +427,8 @@
         <div class="hc-route-point">
           <span class="hc-dot-dark"></span>
           <div>
-            <small>DELIVERY LAB & PAYMENT MODE</small>
-            <strong id="hc-rap-slot">Today • 07:30 AM - 08:30 AM</strong>
+            <small>DAY, DATE, SLOT & PAYMENT MODE</small>
+            <strong id="hc-rap-slot">Today (Innaikku) • 07:30 AM - 08:30 AM</strong>
             <div id="hc-rap-payment-badge" class="hc-rap-pay-pill">✅ PAID ONLINE</div>
           </div>
         </div>
@@ -464,7 +464,7 @@
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/home-collection.js?v=5.9.4"></script>
+  <script src="assets/js/home-collection.js?v=5.9.5"></script>
 </body>
 
 </html>

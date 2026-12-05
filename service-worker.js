@@ -1,8 +1,9 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.5.0
+ * Selfcare Diagnostics - Service Worker v25.6.0
  * Features:
- * - Endless Background & Lock-Screen Heads-Up Notifications (repeats every 3s until Accept or Decline)
+ * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
+ * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
  */
@@ -21,7 +22,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.5.0';
+const CACHE_VERSION = '25.6.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -97,12 +98,12 @@ const ASSETS_TO_CACHE = [
 ];
 
 let captainState = {
-  isOnline: false,
-  notificationsEnabled: false,
+  isOnline: true,
+  notificationsEnabled: true,
   captainId: '',
   lat: null,
   lng: null,
-  maxRadiusKm: 10,
+  broadcastAll: true,
   apiUrl: 'https://script.google.com/macros/s/AKfycbwHZxUVCks3RIOyPe_3YM1Y6zrdUNhbYgGCXDUXk-La3Zy9SrJrITHcsbQZVHmHimUggQ/exec',
   declinedIds: []
 };
@@ -117,73 +118,31 @@ function stopBgNotificationLoop(bookingId) {
   }
 }
 
-/* =========================================================
-   FIREBASE BACKGROUND / APP-CLOSED PUSH HANDLER (REPEAT LOOP)
-   ========================================================= */
-swMessaging.onBackgroundMessage((payload) => {
-  const data = payload.data || {};
-  const notif = payload.notification || {};
-  const bookingId = String(data.bookingId || 'LIVE_ORDER').trim();
+function getLocalYmd(dateObj = new Date()) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
-  if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
-    return;
+function formatDayLabel(rawDate) {
+  const todayYmd = getLocalYmd(new Date());
+  const tmrwObj = new Date();
+  tmrwObj.setDate(tmrwObj.getDate() + 1);
+  const tmrwYmd = getLocalYmd(tmrwObj);
+
+  const clean = String(rawDate || '').trim();
+  let ymd = '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(clean)) ymd = clean.slice(0, 10);
+  else {
+    const parsed = new Date(clean);
+    if (!isNaN(parsed.getTime())) ymd = getLocalYmd(parsed);
   }
 
-  if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
-    stopBgNotificationLoop(bookingId);
-    self.registration.getNotifications({ tag: `hc-pickup-${bookingId}` }).then((list) => {
-      list.forEach((n) => n.close());
-    });
-    return self.registration.showNotification('⚠️ You missed that order', {
-      body: 'Another technician accepted this home collection order.',
-      icon: './assets/images/logo.png',
-      tag: `hc-missed-${bookingId}`
-    });
-  }
+  if (ymd === tmrwYmd) return `Tomorrow (Nalaikku) • ${ymd}`;
+  return `Today (Innaikku) • ${ymd || todayYmd}`;
+}
 
-  const title = data.title || notif.title || '🛵 NEW PICKUP • Selfcare Captain';
-  const body = data.body || notif.body || 'New home collection booking near you. Tap to open or Accept.';
-
-  const showHeadsUp = () => {
-    if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
-      stopBgNotificationLoop(bookingId);
-      return Promise.resolve();
-    }
-    return self.registration.showNotification(title, {
-      body,
-      icon: './assets/images/logo.png',
-      badge: './assets/images/logo.png',
-      tag: `hc-pickup-${bookingId}`,
-      renotify: true,
-      requireInteraction: true,
-      silent: false,
-      vibrate: [800, 200, 800, 200, 900],
-      data: { bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}` },
-      actions: [
-        { action: 'accept', title: '✓ Accept Pickup' },
-        { action: 'decline', title: '✕ Decline' }
-      ]
-    });
-  };
-
-  stopBgNotificationLoop(bookingId);
-  let ringCount = 0;
-  const timer = setInterval(() => {
-    ringCount++;
-    if (ringCount > 25) {
-      stopBgNotificationLoop(bookingId);
-      return;
-    }
-    showHeadsUp();
-  }, 3000);
-  bgRingTimers.set(bookingId, timer);
-
-  return showHeadsUp();
-});
-
-/* =========================================================
-   HELPER: HAVERSINE 10 KM DISTANCE & COORDINATE PARSER
-   ========================================================= */
 function extractCustomerCoords(b) {
   const directLat = Number(b.latitude || b.lat || b.customerLat || b.destCoords?.lat || 0);
   const directLng = Number(b.longitude || b.lng || b.customerLng || b.destCoords?.lng || 0);
@@ -225,15 +184,97 @@ function getDistanceKm(lat1, lon1, lat2, lon2) {
   return Number((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(2));
 }
 
-function getLocalYmd(dateObj = new Date()) {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function buildBookingNotificationDetails(bOrData) {
+  const b = bOrData || {};
+  const bookingId = String(b.bookingId || 'LIVE_ORDER').trim();
+  const patientName = String(b.patientName || 'Customer').trim();
+  const dateRaw = b.collectionDate || b.date || b.appointmentDate || getLocalYmd(new Date());
+  const slotRaw = String(b.timeSlot || b.slot || 'Scheduled Slot').trim();
+  const dayAndSlot = `${formatDayLabel(dateRaw)} • ${slotRaw}`;
+
+  const coords = extractCustomerCoords(b);
+  let distText = 'Location Match on Open';
+  if (coords && captainState.lat && captainState.lng) {
+    distText = `${getDistanceKm(Number(captainState.lat), Number(captainState.lng), coords.lat, coords.lng)} km`;
+  }
+
+  const mode = String(b.paymentMode || b.paymentMethod || '').toUpperCase();
+  const payStatus = String(b.paymentStatus || '').toUpperCase();
+  const isCash = (mode.includes('CASH') || mode.includes('COD') || mode.includes('DOORSTEP')) && payStatus !== 'PAID';
+  const payText = isCash ? `Cash ₹${b.finalAmount || b.totalAmount || 0}` : 'Paid Online';
+
+  const title = b.title || `🛵 NEW PICKUP (${distText}) • ${patientName}`;
+  const body = b.body || `${dayAndSlot}\n${payText} • Tap to open & ring until Accept/Decline`;
+
+  return { bookingId, title, body };
 }
 
 /* =========================================================
-   FALLBACK BACKGROUND ORDER CHECKER
+   FIREBASE BACKGROUND / APP-CLOSED PUSH HANDLER (REPEAT LOOP)
+   ========================================================= */
+swMessaging.onBackgroundMessage((payload) => {
+  const data = payload.data || {};
+  const notif = payload.notification || {};
+  const merged = { ...notif, ...data };
+  const bookingId = String(merged.bookingId || 'LIVE_ORDER').trim();
+
+  if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
+    return;
+  }
+
+  if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
+    stopBgNotificationLoop(bookingId);
+    self.registration.getNotifications({ tag: `hc-pickup-${bookingId}` }).then((list) => {
+      list.forEach((n) => n.close());
+    });
+    return self.registration.showNotification('⚠️ You missed that order', {
+      body: 'Another technician accepted this home collection order.',
+      icon: './assets/images/logo.png',
+      tag: `hc-missed-${bookingId}`
+    });
+  }
+
+  const details = buildBookingNotificationDetails(merged);
+
+  const showHeadsUp = () => {
+    if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
+      stopBgNotificationLoop(bookingId);
+      return Promise.resolve();
+    }
+    return self.registration.showNotification(details.title, {
+      body: details.body,
+      icon: './assets/images/logo.png',
+      badge: './assets/images/logo.png',
+      tag: `hc-pickup-${bookingId}`,
+      renotify: true,
+      requireInteraction: true,
+      silent: false,
+      vibrate: [800, 200, 800, 200, 900],
+      data: { bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}` },
+      actions: [
+        { action: 'accept', title: '✓ Accept Pickup' },
+        { action: 'decline', title: '✕ Decline' }
+      ]
+    });
+  };
+
+  stopBgNotificationLoop(bookingId);
+  let ringCount = 0;
+  const timer = setInterval(() => {
+    ringCount++;
+    if (ringCount > 40) {
+      stopBgNotificationLoop(bookingId);
+      return;
+    }
+    showHeadsUp();
+  }, 2500);
+  bgRingTimers.set(bookingId, timer);
+
+  return showHeadsUp();
+});
+
+/* =========================================================
+   FALLBACK BACKGROUND ORDER CHECKER (ALL TECHNICIANS)
    ========================================================= */
 async function checkNearbyOrdersInBackground() {
   if (!captainState.isOnline || !captainState.notificationsEnabled) return;
@@ -256,10 +297,10 @@ async function checkNearbyOrdersInBackground() {
         todayDate: todayYmd,
         tomorrowDate: tomorrowYmd,
         customerOnly: true,
+        broadcastAll: true,
         captainId: captainState.captainId,
         lat: captainState.lat,
-        lng: captainState.lng,
-        radiusKm: captainState.maxRadiusKm || 10
+        lng: captainState.lng
       })
     });
 
@@ -281,20 +322,10 @@ async function checkNearbyOrdersInBackground() {
       const assignedId = String(b.assignedTechId || b.captainId || '').trim();
       if (assignedId) continue;
 
-      const coords = extractCustomerCoords(b);
-      let distLabel = 'Nearby';
-      if (coords && captainState.lat && captainState.lng) {
-        const distKm = getDistanceKm(captainState.lat, captainState.lng, coords.lat, coords.lng);
-        if (distKm > (captainState.maxRadiusKm || 10)) continue;
-        distLabel = `${distKm} km away`;
-      }
+      const details = buildBookingNotificationDetails(b);
 
-      const mode = String(b.paymentMode || b.paymentMethod || '').toUpperCase();
-      const isCash = mode.includes('CASH') || mode.includes('COD') || mode.includes('DOORSTEP');
-      const payText = isCash ? `Cash ₹${b.finalAmount || 0}` : 'Paid Online';
-
-      await self.registration.showNotification(`🛵 NEW PICKUP • ${distLabel}`, {
-        body: `${b.patientName || 'Customer'} • ${b.timeSlot || 'Scheduled'}\n${payText} • Tap Accept or Decline`,
+      await self.registration.showNotification(details.title, {
+        body: details.body,
         icon: './assets/images/logo.png',
         badge: './assets/images/logo.png',
         tag: `hc-pickup-${b.bookingId}`,
