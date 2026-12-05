@@ -1,12 +1,12 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.9.5
+ * Selfcare Diagnostics - Home Collection Captain Portal v5.9.6
  * Features:
  * - Broadcasts new bookings from anywhere to ALL online technicians (no radius block)
  * - Auto-opens New Bookings tab + matches Technician GPS & Customer GPS for exact distance on notification click
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot everywhere
  * - Continuous loud dual-tone siren + vibration loop until Accept, Decline, or another technician accepts
- * - Smart Android Battery Optimization & App Info Settings Redirect + Screen WakeLock + Tiered Cancellation Penalty
+ * - Forces FCM token registration & Duty sync even for already logged-in sessions
  */
 
 const HomeCollectionApp = {
@@ -255,7 +255,7 @@ const HomeCollectionApp = {
 
     const notifStored = localStorage.getItem('selfcare_hc_notif_enabled');
     const permGranted = ('Notification' in window) && Notification.permission === 'granted';
-    const savedNotif = notifStored === null ? permGranted : (notifStored === 'true' && permGranted);
+    const savedNotif = notifStored === null ? permGranted : (notifStored !== 'false' && permGranted);
     this.notificationsEnabled = savedNotif;
 
     this.loadAlertMemory();
@@ -296,7 +296,8 @@ const HomeCollectionApp = {
     this.updateNotifUiState();
     this.toggleDuty(savedOnline, true);
 
-    if (savedNotif) this.initFcmPushNotifications();
+    // Always re-sync FCM push token & listeners for already logged-in sessions
+    this.initFcmPushNotifications();
     this.checkFirstTimeCaptainPermissions();
 
     const unlockAudioOnce = () => {
@@ -314,6 +315,11 @@ const HomeCollectionApp = {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (event) => {
         const msg = event.data || {};
+        if (msg.type === 'SW_UPDATED') {
+          this.syncStateToServiceWorker();
+          this.initFcmPushNotifications();
+          return;
+        }
         if (msg.type === 'CAPTAIN_POPUP_ACTION' && msg.bookingId) {
           if (msg.action === 'accept') {
             this.stopContinuousAlertLoop();
@@ -358,15 +364,13 @@ const HomeCollectionApp = {
         this.renderPerformanceStats();
         if (this.isOnline) {
           this.syncDutyStatusToBackend(true);
+          this.initFcmPushNotifications();
           this.syncBookings(false);
         }
       }
     });
   },
 
-  /* ==========================================================================
-     DAY / DATE / TIME FORMATTING (TODAY / INNAIKKU & TOMORROW / NALAIKKU)
-     ========================================================================== */
   formatDayAndDateLabel(rawDate) {
     const todayYmd = this.getLocalYmd(new Date());
     const tomorrowYmd = this.getTomorrowYmd();
@@ -392,9 +396,6 @@ const HomeCollectionApp = {
     return `${dayDate} • ${slot}`;
   },
 
-  /* ==========================================================================
-     GPS LOCATION & DISTANCE MATCHING (TECHNICIAN <-> CUSTOMER)
-     ========================================================================== */
   refreshCaptainGpsNow() {
     return new Promise((resolve) => {
       if (!('geolocation' in navigator)) {
@@ -431,9 +432,6 @@ const HomeCollectionApp = {
     return null;
   },
 
-  /* ==========================================================================
-     FIRST-TIME CAPTAIN PERMISSION SETUP & ANDROID BATTERY SETTINGS REDIRECT
-     ========================================================================== */
   checkFirstTimeCaptainPermissions() {
     try {
       const setupDone = localStorage.getItem(`selfcare_hc_perm_setup_${this.currentCaptain.id}`);
@@ -791,6 +789,7 @@ const HomeCollectionApp = {
       if (permission === 'granted') {
         this.notificationsEnabled = true;
         localStorage.setItem('selfcare_hc_notif_enabled', 'true');
+        if (toggle) toggle.checked = true;
         this.playRapidoAlertTone();
         this.syncStateToServiceWorker();
         this.initFcmPushNotifications();
@@ -802,6 +801,7 @@ const HomeCollectionApp = {
     } else {
       this.notificationsEnabled = false;
       localStorage.setItem('selfcare_hc_notif_enabled', 'false');
+      if (toggle) toggle.checked = false;
       this.syncStateToServiceWorker();
     }
     this.updateNotifUiState();
@@ -809,7 +809,15 @@ const HomeCollectionApp = {
 
   async initFcmPushNotifications() {
     try {
-      if (typeof firebase === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
+      if (typeof firebase === 'undefined' || !('Notification' in window)) return;
+      if (Notification.permission === 'granted') {
+        this.notificationsEnabled = true;
+        localStorage.setItem('selfcare_hc_notif_enabled', 'true');
+        const notifToggle = document.getElementById('hc-notif-toggle');
+        if (notifToggle) notifToggle.checked = true;
+        this.updateNotifUiState();
+      }
+
       const firebaseConfig = {
         apiKey: "AIzaSyDGu9ZYCjHPVU4kZC2jADqoxcc4NLoNB3s",
         authDomain: "selfcare-diagnostics-84a53.firebaseapp.com",
@@ -826,7 +834,9 @@ const HomeCollectionApp = {
         this._fcmOnMessageBound = true;
         messaging.onMessage((payload) => {
           const data = payload?.data || {};
-          const bookingId = String(data.bookingId || '').trim();
+          const notif = payload?.notification || {};
+          const merged = { ...notif, ...data };
+          const bookingId = String(merged.bookingId || '').trim();
           if (bookingId && this.declinedIds.has(bookingId)) return;
 
           if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
@@ -834,25 +844,47 @@ const HomeCollectionApp = {
             return;
           }
 
+          this.switchTab('orders');
+          this.selectDashboardBox('NEW');
           this.playRapidoAlertTone();
+
+          if (Notification.permission === 'granted' && swReg?.showNotification) {
+            const title = merged.title || '🛵 NEW PICKUP • Selfcare Captain';
+            const body = merged.body || `${merged.patientName || 'Customer'} • ${merged.timeSlot || 'Scheduled Slot'}`;
+            swReg.showNotification(title, {
+              body,
+              icon: './assets/images/logo.png',
+              badge: './assets/images/logo.png',
+              tag: `hc-pickup-${bookingId || Date.now()}`,
+              renotify: true,
+              requireInteraction: true,
+              silent: false,
+              vibrate: [800, 200, 800, 200, 900],
+              data: { bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}` }
+            }).catch(() => {});
+          }
+
           this.syncBookings(false);
         });
       }
 
-      const fcmToken = await messaging.getToken({
-        vapidKey: 'BGRfn6LPCW4-eDTuK7XSQMv121el0o62wu6Wl9FtY5wwtyOdGhY5Op80r8RlzrNUmiFEpmPdVUmrp2b8Rvi7OgA',
-        serviceWorkerRegistration: swReg
-      });
-      if (fcmToken && this.currentCaptain?.id && navigator.onLine && typeof Api !== 'undefined') {
-        Api.request('saveTechnicianFcmToken', {
-          captainId: this.currentCaptain.id,
-          techId: this.currentCaptain.id,
-          fcmToken,
-          lat: this.currentCaptain.lat || '',
-          lng: this.currentCaptain.lng || '',
-          isOnline: this.isOnline,
-          broadcastAll: true
-        }).catch(() => {});
+      if (Notification.permission === 'granted') {
+        const fcmToken = await messaging.getToken({
+          vapidKey: 'BGRfn6LPCW4-eDTuK7XSQMv121el0o62wu6Wl9FtY5wwtyOdGhY5Op80r8RlzrNUmiFEpmPdVUmrp2b8Rvi7OgA',
+          serviceWorkerRegistration: swReg
+        });
+        if (fcmToken && this.currentCaptain?.id && navigator.onLine && typeof Api !== 'undefined') {
+          localStorage.setItem(`selfcare_hc_fcm_token_${this.currentCaptain.id}`, fcmToken);
+          Api.request('saveTechnicianFcmToken', {
+            captainId: this.currentCaptain.id,
+            techId: this.currentCaptain.id,
+            fcmToken,
+            lat: this.currentCaptain.lat || '',
+            lng: this.currentCaptain.lng || '',
+            isOnline: this.isOnline,
+            broadcastAll: true
+          }).catch(() => {});
+        }
       }
     } catch (e) {}
   },
@@ -1282,9 +1314,6 @@ const HomeCollectionApp = {
     return mode.includes('CASH') || mode.includes('COD') || mode.includes('DOORSTEP');
   },
 
-  /* ==========================================================================
-     GLOBAL BROADCAST SYNC (NO RADIUS LIMIT - ALL TECHNICIANS RECEIVE)
-     ========================================================================== */
   async syncBookings(showToast = false) {
     this.loadAdminDeliveryLabFromStorage();
     await this.syncAdminCashSettlementStatus();
@@ -1296,6 +1325,7 @@ const HomeCollectionApp = {
 
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
+        Api.invalidateCache?.('getPendingHomeCollections');
         const res = await Api.request('getPendingHomeCollections', {
           todayDate: todayYmd,
           tomorrowDate: tomorrowYmd,
@@ -1304,7 +1334,7 @@ const HomeCollectionApp = {
           captainId: this.currentCaptain.id,
           lat: this.currentCaptain.lat,
           lng: this.currentCaptain.lng
-        });
+        }, false);
         const list = res?.bookings || res?.data || (Array.isArray(res) ? res : []);
         if (Array.isArray(list)) rawBookings.push(...list);
       } catch (e) {}
@@ -1422,7 +1452,19 @@ const HomeCollectionApp = {
 
   registerServiceWorkerNotifications() {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('service-worker.js').catch(() => {});
+      navigator.serviceWorker.register('service-worker.js').then((reg) => {
+        if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (nw) {
+            nw.addEventListener('statechange', () => {
+              if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                nw.postMessage({ type: 'SKIP_WAITING' });
+              }
+            });
+          }
+        });
+      }).catch(() => {});
     }
   },
 
@@ -1462,9 +1504,6 @@ const HomeCollectionApp = {
     }
   },
 
-  /* ==========================================================================
-     LOUDER DUAL-TONE SIREN + MAXIMUM VIBRATION + SCREEN WAKELOCK
-     ========================================================================== */
   async requestScreenWakeLock() {
     try {
       if ('wakeLock' in navigator && !this._wakeLock) {
@@ -1653,9 +1692,6 @@ const HomeCollectionApp = {
     }
   },
 
-  /* ==========================================================================
-     POST-ACCEPT TRIP CANCELLATION & TIERED WALLET PENALTY CALCULATOR
-     ========================================================================== */
   parseCollectionDateTime(trip) {
     const ymd = this.normalizeBookingDateYmd(trip.collectionDate || trip.date || trip.appointmentDate) || this.getLocalYmd(new Date());
     const parts = ymd.split('-').map(Number);
