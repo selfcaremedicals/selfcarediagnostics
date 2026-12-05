@@ -1,8 +1,9 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.6.0
+ * Selfcare Diagnostics - Service Worker v25.7.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
+ * - Works reliably for both already-logged-in and newly-logged-in sessions
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
@@ -22,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.6.0';
+const CACHE_VERSION = '25.7.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -209,6 +210,22 @@ function buildBookingNotificationDetails(bOrData) {
   return { bookingId, title, body };
 }
 
+async function notifyOpenClientsAboutPush(payload) {
+  const data = payload?.data || {};
+  const notif = payload?.notification || {};
+  const merged = { ...notif, ...data };
+  const bookingId = String(merged.bookingId || '').trim();
+
+  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  clients.forEach((client) => {
+    client.postMessage({
+      type: 'FCM_PUSH_RECEIVED',
+      bookingId,
+      payload: merged
+    });
+  });
+}
+
 /* =========================================================
    FIREBASE BACKGROUND / APP-CLOSED PUSH HANDLER (REPEAT LOOP)
    ========================================================= */
@@ -217,6 +234,8 @@ swMessaging.onBackgroundMessage((payload) => {
   const notif = payload.notification || {};
   const merged = { ...notif, ...data };
   const bookingId = String(merged.bookingId || 'LIVE_ORDER').trim();
+
+  notifyOpenClientsAboutPush(payload).catch(() => {});
 
   if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
     return;
@@ -277,7 +296,7 @@ swMessaging.onBackgroundMessage((payload) => {
    FALLBACK BACKGROUND ORDER CHECKER (ALL TECHNICIANS)
    ========================================================= */
 async function checkNearbyOrdersInBackground() {
-  if (!captainState.isOnline || !captainState.notificationsEnabled) return;
+  if (captainState.isOnline === false || captainState.notificationsEnabled === false) return;
   if (!captainState.apiUrl) return;
 
   try {
@@ -421,6 +440,7 @@ self.addEventListener('notificationclick', (event) => {
   if (bookingId) stopBgNotificationLoop(bookingId);
 
   if (action === 'decline' && bookingId) {
+    if (!Array.isArray(captainState.declinedIds)) captainState.declinedIds = [];
     if (!captainState.declinedIds.includes(bookingId)) {
       captainState.declinedIds.push(bookingId);
     }
