@@ -10,15 +10,18 @@ const PdfViewerApp = {
     if (!this.booking && bookingId && navigator.onLine && typeof Api !== 'undefined') {
       try {
         const res = await Api.getBookingDetails(bookingId);
-        this.booking = res?.booking || res;
+        this.booking = res?.booking || res?.data || res;
       } catch (e) {}
     }
 
     if (!this.booking) {
-      Utils.showToast('Invoice record not found.', 'error');
+      if (typeof Utils !== 'undefined' && Utils.showToast) {
+        Utils.showToast('Invoice record not found.', 'error');
+      }
       return;
     }
 
+    this.applySourceContext(this.booking);
     this.renderInvoice(this.booking);
   },
 
@@ -27,11 +30,55 @@ const PdfViewerApp = {
       const last = JSON.parse(localStorage.getItem('selfcare_last_generated_receipt') || 'null');
       if (last && (!bookingId || last.bookingId === bookingId)) return last;
 
+      const labBills = JSON.parse(localStorage.getItem('selfcare_lab_desk_bills_db') || '[]');
+      if (Array.isArray(labBills)) {
+        const foundLab = labBills.find(b => b && b.bookingId === bookingId);
+        if (foundLab) return foundLab;
+      }
+
       const db = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-      const found = db.find(b => b.bookingId === bookingId);
-      if (found) return found;
+      if (Array.isArray(db)) {
+        const found = db.find(b => b && b.bookingId === bookingId);
+        if (found) return found;
+      }
     } catch (e) {}
     return null;
+  },
+
+  applySourceContext(b) {
+    const isLabDesk =
+      b.collectionType === 'lab' ||
+      b.isLabDesk === true ||
+      String(b.bookingSource || '').toUpperCase() === 'LAB_DESK' ||
+      String(b.bookingId || '').toUpperCase().startsWith('SCDLAB');
+
+    const backBtn = document.getElementById('pdf-back-btn');
+    const badge = document.getElementById('pdf-visit-badge');
+    const subtitle = document.getElementById('pdf-service-subtitle');
+    const chargeLbl = document.getElementById('pdf-charge-label');
+    const addrRow = document.getElementById('pdf-address-row');
+
+    if (isLabDesk) {
+      if (backBtn) {
+        backBtn.textContent = '← Lab Desk';
+        backBtn.onclick = () => { window.location.href = 'technician.html'; };
+      }
+      if (badge) badge.textContent = b.branchName || 'Lab Walk-in';
+      if (subtitle) subtitle.textContent = 'Diagnostic Laboratory Services';
+      if (chargeLbl) chargeLbl.textContent = 'Lab Service Charge';
+      if (addrRow && (!b.address || String(b.address).startsWith('Lab Visit'))) {
+        addrRow.style.display = 'none';
+      }
+    } else {
+      if (backBtn) {
+        backBtn.textContent = '← Home';
+        backBtn.onclick = () => { window.location.href = 'home-collection.html'; };
+      }
+      if (badge) badge.textContent = 'Home Collection';
+      if (subtitle) subtitle.textContent = 'Diagnostic Home Sample Collection Services';
+      if (chargeLbl) chargeLbl.textContent = 'Home Collection Charge';
+      if (addrRow) addrRow.style.display = '';
+    }
   },
 
   formatDobDisplay(rawDob) {
@@ -64,15 +111,15 @@ const PdfViewerApp = {
     set('pdf-invoice-id', b.bookingId || '-');
     set('pdf-invoice-datetime', dateTimeStr);
     set('pdf-sample-id', `SC${billDate.toISOString().slice(2, 10).replace(/-/g, '')}${String(b.bookingId || '').slice(-3)}`);
-    set('pdf-captain-name', b.captainName || b.assignedTechName || 'Selfcare Captain');
+    set('pdf-captain-name', b.billedByTechName || b.captainName || b.assignedTechName || 'Selfcare Lab');
 
     const tbody = document.getElementById('pdf-items-tbody');
     if (tbody) {
       tbody.innerHTML = (b.items || []).map((item, idx) => `
         <tr>
           <td style="text-align:center;">${idx + 1}</td>
-          <td><strong>${Utils.escapeHtml(item.name || item.TestName || 'Diagnostic Item')}</strong></td>
-          <td style="text-align:center;">${Utils.escapeHtml(item.TAT || '6-12 Hours')}</td>
+          <td><strong>${this.escapeHtml(item.name || item.TestName || 'Diagnostic Item')}</strong></td>
+          <td style="text-align:center;">${this.escapeHtml(item.TAT || '6-12 Hours')}</td>
           <td style="text-align:right; font-weight:700;">${Number(item.price || 0).toLocaleString('en-IN')}</td>
         </tr>
       `).join('');
@@ -112,6 +159,13 @@ const PdfViewerApp = {
       if (strip) strip.style.display = 'flex';
       if (link) link.href = b.receiptDriveUrl;
     }
+  },
+
+  escapeHtml(str) {
+    if (typeof Utils !== 'undefined' && Utils.escapeHtml) return Utils.escapeHtml(str);
+    return String(str || '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+    }[m]));
   },
 
   getFileName() {
@@ -184,10 +238,14 @@ const PdfViewerApp = {
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 4000);
 
-      Utils.showToast(`Downloaded: ${fileName}`, 'success');
+      if (typeof Utils !== 'undefined' && Utils.showToast) {
+        Utils.showToast(`Downloaded: ${fileName}`, 'success');
+      }
     } catch (e) {
       console.error('PDF Download Error:', e);
-      Utils.showToast('PDF Error: ' + (e.message || 'Failed'), 'error');
+      if (typeof Utils !== 'undefined' && Utils.showToast) {
+        Utils.showToast('PDF Error: ' + (e.message || 'Failed'), 'error');
+      }
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = origText; }
     }
@@ -245,14 +303,15 @@ const PdfViewerApp = {
     if (btn) { btn.disabled = true; btn.textContent = 'Preparing PDF...'; }
 
     try {
-      // Auto-copy greeting text to clipboard so even if WhatsApp strips text when sharing a file, user can just tap Paste
       await this.copyGreetingToClipboard(caption);
 
       const pdfBlob = await this.generateExactPdfBlob();
       const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
       if (navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
-        Utils.showToast('Greeting copied! Paste in WhatsApp caption if needed.', 'info');
+        if (typeof Utils !== 'undefined' && Utils.showToast) {
+          Utils.showToast('Greeting copied! Paste in WhatsApp caption if needed.', 'info');
+        }
         await navigator.share({
           files: [pdfFile],
           title: `Selfcare Diagnostics Invoice - ${this.booking.bookingId || ''}`,
@@ -261,7 +320,6 @@ const PdfViewerApp = {
         return;
       }
 
-      // Fallback: download PDF & open customer WhatsApp chat with full greeting + Drive link
       const url = URL.createObjectURL(pdfBlob);
       const a = document.createElement('a');
       a.href = url;
@@ -275,7 +333,9 @@ const PdfViewerApp = {
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       console.error('WhatsApp Share Error:', e);
-      Utils.showToast('Share Error: ' + (e.message || 'Unable to create PDF'), 'error');
+      if (typeof Utils !== 'undefined' && Utils.showToast) {
+        Utils.showToast('Share Error: ' + (e.message || 'Unable to create PDF'), 'error');
+      }
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = origText; }
     }

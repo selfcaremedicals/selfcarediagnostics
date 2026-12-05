@@ -1,20 +1,24 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Master Lab Walk-in Desk Engine v6.2.0
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v7.0.0
  * Features:
- * 1. Pure Lab Desk Billing (Zero Home Collection & Zero Report Upload logic).
- * 2. Mandatory DOB & Referring Doctor / Hospital validation.
- * 3. Smart Salutation -> Gender Automation (Mr./Master -> Male, Mrs./Ms. -> Female, Baby/Dr. -> No auto-override).
- * 4. Full 2-Tier Test & Package Conflict Detection via ConflictValidator.
- * 5. Direct Razorpay Payment Link Flow + Automatic Invoice PDF WhatsApp Sharing & Google Drive Archiving.
+ * 1. Pure Lab Desk Billing ONLY (Zero Home Collection logic or cross-page leakage).
+ * 2. B2B + 20% Required Wallet Calculation (hidden as a single required wallet amount in staff UI).
+ * 3. Full Required Wallet Deduction upon bill generation + strict low-balance blocking & recharge.
+ * 4. Total Billed Price counter on Previous Lab Bills.
+ * 5. PDF uploaded to Drive & routed to pdf.html?bookingId=... (matching newbookings.js flow).
+ * 6. Mandatory DOB & Referring Doctor validation + Smart Salutation -> Gender automation.
  */
 
 const TechnicianApp = {
   RECEIPT_DRIVE_FOLDER_ID: '1wBorw9PqZIPhCO0cTJ6n2ecx-sYtbOEA',
+  LAB_BILLS_STORAGE_KEY: 'selfcare_lab_desk_bills_db',
+  WALLET_STORAGE_PREFIX: 'selfcare_lab_wallet_',
 
   currentTech: null,
   catalogueList: [],
   isSyncingCatalogue: false,
+  walletBalance: 0,
 
   // Lab Cart & Membership State
   inPageCart: [],
@@ -53,11 +57,13 @@ const TechnicianApp = {
 
   async init() {
     if (!this.checkSessionAndAuth()) return;
+    this.loadWalletBalance();
     this.injectFamilyPickerModal();
     this.initHistoryDateFilter();
     this.loadDoctorDirectory();
     this.loadPreviousBills();
     await this.loadCatalogueData();
+    this.renderWalletAndCheckoutState();
 
     document.addEventListener('click', (e) => {
       const drop = document.getElementById('doctor-custom-dropdown');
@@ -66,6 +72,224 @@ const TechnicianApp = {
         drop.style.display = 'none';
       }
     });
+  },
+
+  /* =========================================================
+     0. LAB WALLET (B2B + 20% FULL DEDUCTION & RECHARGE)
+     ========================================================= */
+  getWalletStorageKey() {
+    const staffKey = String(this.currentTech?.staffId || this.currentTech?.id || 'DEFAULT').trim();
+    return `${this.WALLET_STORAGE_PREFIX}${staffKey}`;
+  },
+
+  loadWalletBalance() {
+    try {
+      const raw = localStorage.getItem(this.getWalletStorageKey());
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        this.walletBalance = Math.max(0, Number(typeof parsed === 'object' ? parsed.balance : parsed) || 0);
+        return;
+      }
+    } catch (e) {}
+    this.walletBalance = 0;
+  },
+
+  saveWalletBalance(newBal, lastTxn = null) {
+    this.walletBalance = Math.max(0, Number(newBal) || 0);
+    try {
+      localStorage.setItem(this.getWalletStorageKey(), JSON.stringify({
+        balance: this.walletBalance,
+        updatedAt: new Date().toISOString(),
+        lastTxn
+      }));
+    } catch (e) {}
+    this.renderWalletAndCheckoutState();
+  },
+
+  getItemUnitB2bCost(item) {
+    if (!item) return 0;
+    const directB2b = Number(item.b2bCost ?? item.B2BCost ?? item.b2b_cost ?? 0);
+    if (directB2b > 0) return directB2b;
+
+    const code = String(item.code || item.TestCode || item.PackageCode || item.id || item.TestID || item.PackageID || '').trim();
+    const name = String(item.name || item.TestName || item.PackageName || '').trim().toLowerCase();
+
+    const matched = this.catalogueList.find(cat => {
+      const cCode = String(cat.TestCode || cat.PackageCode || cat.TestID || cat.PackageID || cat.code || '').trim();
+      const cName = String(cat.TestName || cat.PackageName || cat.name || '').trim().toLowerCase();
+      return (code && cCode === code) || (name && cName === name);
+    });
+
+    if (matched) {
+      const mB2b = Number(matched.B2BCost ?? matched.b2bCost ?? 0);
+      if (mB2b > 0) return mB2b;
+    }
+
+    const offerPrice = Number(item.price || item.OfferPrice || 0);
+    return Math.round(offerPrice * 0.35);
+  },
+
+  calculateCartWalletRequirement(cartItems = this.inPageCart) {
+    let baseB2bTotal = 0;
+    let requiredWalletTotal = 0;
+
+    (cartItems || []).forEach(item => {
+      const unitB2b = this.getItemUnitB2bCost(item);
+      const itemRequired = Math.round(unitB2b * 1.2);
+      baseB2bTotal += unitB2b;
+      requiredWalletTotal += itemRequired;
+    });
+
+    return {
+      baseB2bTotal,
+      requiredWalletTotal,
+      isSufficient: this.walletBalance >= requiredWalletTotal,
+      shortfall: Math.max(0, requiredWalletTotal - this.walletBalance)
+    };
+  },
+
+  renderWalletAndCheckoutState() {
+    const { requiredWalletTotal, isSufficient, shortfall } = this.calculateCartWalletRequirement();
+
+    const hdrBalEl = document.getElementById('header-wallet-balance');
+    const bigBalEl = document.getElementById('disp-wallet-balance-big');
+    const bigReqEl = document.getElementById('disp-wallet-required-big');
+    const billReqEl = document.getElementById('lab-bill-wallet-required');
+    const billAvailEl = document.getElementById('lab-bill-wallet-available');
+    const alertBanner = document.getElementById('wallet-balance-alert-banner');
+    const submitBtn = document.getElementById('btn-submit-lab-booking');
+
+    if (hdrBalEl) hdrBalEl.textContent = Utils.formatCurrency(this.walletBalance);
+    if (bigBalEl) bigBalEl.textContent = Utils.formatCurrency(this.walletBalance);
+    if (bigReqEl) bigReqEl.textContent = Utils.formatCurrency(requiredWalletTotal);
+    if (billReqEl) billReqEl.textContent = Utils.formatCurrency(requiredWalletTotal);
+    if (billAvailEl) billAvailEl.textContent = Utils.formatCurrency(this.walletBalance);
+
+    const hasItems = this.inPageCart.length > 0;
+    if (alertBanner) {
+      if (hasItems && !isSufficient) {
+        alertBanner.style.display = 'block';
+        alertBanner.innerHTML = `Low Wallet Balance: Required <strong>${Utils.formatCurrency(requiredWalletTotal)}</strong>, Available <strong>${Utils.formatCurrency(this.walletBalance)}</strong> (Add <strong>${Utils.formatCurrency(shortfall)}</strong> to generate bill).`;
+      } else {
+        alertBanner.style.display = 'none';
+        alertBanner.innerHTML = '';
+      }
+    }
+
+    if (submitBtn) {
+      const blocked = hasItems && !isSufficient;
+      submitBtn.classList.toggle('btn-blocked', blocked);
+      submitBtn.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+    }
+  },
+
+  openWalletModal(prefillShortfall = 0) {
+    const curEl = document.getElementById('modal-wallet-current-bal');
+    const noteEl = document.getElementById('modal-wallet-shortfall-note');
+    const amtInput = document.getElementById('wallet-recharge-amount-input');
+
+    if (curEl) curEl.textContent = Utils.formatCurrency(this.walletBalance);
+
+    if (noteEl) {
+      if (prefillShortfall > 0) {
+        noteEl.style.display = 'block';
+        noteEl.innerHTML = `Required wallet amount is not available. Please recharge at least <strong>${Utils.formatCurrency(prefillShortfall)}</strong>.`;
+      } else {
+        noteEl.style.display = 'none';
+        noteEl.innerHTML = '';
+      }
+    }
+
+    if (amtInput) {
+      amtInput.value = prefillShortfall > 0 ? String(prefillShortfall) : '1000';
+    }
+
+    this.openModal('wallet-recharge-modal');
+  },
+
+  setRechargePreset(amt) {
+    const amtInput = document.getElementById('wallet-recharge-amount-input');
+    if (amtInput) amtInput.value = String(amt);
+  },
+
+  async processWalletRecharge() {
+    const amtInput = document.getElementById('wallet-recharge-amount-input');
+    const amount = Math.round(Number(amtInput?.value || 0));
+
+    if (!amount || amount <= 0) {
+      Utils.showToast('Please enter a valid recharge amount', 'error');
+      amtInput?.focus();
+      return;
+    }
+
+    const creditWalletNow = async (txnRef = '') => {
+      const updatedBal = this.walletBalance + amount;
+      this.saveWalletBalance(updatedBal, {
+        type: 'RECHARGE',
+        amount,
+        ref: txnRef,
+        date: new Date().toISOString()
+      });
+
+      if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
+        Api.request('rechargeLabWallet', {
+          staffId: this.currentTech?.staffId || 'SCDTECH001',
+          staffName: this.currentTech?.name || 'Mohamed Adamkani',
+          branchId: this.currentTech?.branchId || 'VETTUVANKENI_BRANCH',
+          branchName: this.currentTech?.branchName || 'Vettuvankeni Branch',
+          amount,
+          newBalance: updatedBal,
+          paymentRef: txnRef
+        }).catch(() => {});
+      }
+
+      this.closeModal('wallet-recharge-modal');
+      Utils.showToast(`${Utils.formatCurrency(amount)} added to Wallet!`, 'success');
+    };
+
+    const btn = document.getElementById('btn-confirm-wallet-recharge');
+    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.createRazorpayOrder === 'function' && typeof Razorpay !== 'undefined') {
+      try {
+        if (btn) btn.disabled = true;
+
+        const orderRes = await Api.createRazorpayOrder({
+          bookingId: `WLT_${Date.now()}`,
+          finalAmount: amount,
+          patientName: this.currentTech?.name || 'Lab Staff',
+          patientPhone: String(this.currentTech?.branchPhone || '7010174890').replace(/\D/g, '').slice(-10)
+        });
+
+        if (orderRes && orderRes.orderId) {
+          const rzp = new Razorpay({
+            key: orderRes.keyId || (typeof Config !== 'undefined' && Config.RAZORPAY_KEY_ID) || 'rzp_live_Tq9S3sQhh5B3hW',
+            amount: orderRes.amount,
+            currency: orderRes.currency || 'INR',
+            name: 'Selfcare Diagnostics',
+            description: 'Lab Desk Wallet Recharge',
+            order_id: orderRes.orderId,
+            handler: async (response) => {
+              await creditWalletNow(response.razorpay_payment_id || orderRes.orderId);
+            },
+            theme: { color: '#111827' },
+            modal: {
+              ondismiss: () => {
+                if (btn) btn.disabled = false;
+              }
+            }
+          });
+          rzp.open();
+          if (btn) btn.disabled = false;
+          return;
+        }
+      } catch (e) {
+        Utils.showToast('Unable to start online recharge. Please try again.', 'error');
+        if (btn) btn.disabled = false;
+        return;
+      }
+      if (btn) btn.disabled = false;
+    }
+
+    Utils.showToast('Payment gateway unavailable right now. Please try again.', 'error');
   },
 
   /* =========================================================
@@ -212,9 +436,6 @@ const TechnicianApp = {
 
   /* =========================================================
      2. SALUTATION -> GENDER AUTO-SELECTION RULE
-        - Mr. / Master -> Male
-        - Mrs. / Ms. -> Female
-        - Baby / Dr. -> No automation
      ========================================================= */
   handleSalutationChange(salutation) {
     const genderSelect = document.getElementById('cust-gender-select');
@@ -432,7 +653,7 @@ const TechnicianApp = {
       }
 
       if (navigator.onLine) {
-        this.fetchLiveCatalogueFromServer();
+        await this.fetchLiveCatalogueFromServer();
       }
     } catch (err) {
       console.error(err);
@@ -449,9 +670,12 @@ const TechnicianApp = {
 
       if (typeof Api !== 'undefined') {
         try {
-          const resT = await (Api.getTests ? Api.getTests() : Api.request('getTests'));
+          const resT = await (Api.request ? Api.request('getAdminTests', {}, false).catch(() => null) : null) ||
+                       await (Api.getTests ? Api.getTests() : Api.request('getTests'));
           freshTests = resT?.tests || resT?.data?.tests || (Array.isArray(resT?.data) ? resT.data : (Array.isArray(resT) ? resT : []));
-          const resP = await (Api.getPackages ? Api.getPackages() : Api.request('getPackages'));
+
+          const resP = await (Api.request ? Api.request('getAdminPackages', {}, false).catch(() => null) : null) ||
+                       await (Api.getPackages ? Api.getPackages() : Api.request('getPackages'));
           freshPkgs = resP?.packages || resP?.data?.packages || (Array.isArray(resP?.data) ? resP.data : (Array.isArray(resP) ? resP : []));
         } catch (apiErr) {}
       }
@@ -467,10 +691,17 @@ const TechnicianApp = {
           if (freshPkgs.length > 0 && typeof OfflineDB.save === 'function') await OfflineDB.save('packages', freshPkgs);
         }
 
-        if (freshTests.length > 0) localStorage.setItem('cache_tests', JSON.stringify(freshTests));
-        if (freshPkgs.length > 0) localStorage.setItem('cache_packages', JSON.stringify(freshPkgs));
+        if (freshTests.length > 0) {
+          localStorage.setItem('selfcare_tests_admin_db', JSON.stringify(freshTests));
+          localStorage.setItem('cache_tests', JSON.stringify(freshTests));
+        }
+        if (freshPkgs.length > 0) {
+          localStorage.setItem('selfcare_packages_admin_db', JSON.stringify(freshPkgs));
+          localStorage.setItem('cache_packages', JSON.stringify(freshPkgs));
+        }
 
         this.updateCounterBadge(this.catalogueList.length);
+        this.renderWalletAndCheckoutState();
       }
     } catch (err) {
       console.warn(err);
@@ -483,8 +714,8 @@ const TechnicianApp = {
   updateCounterBadge(count) {
     const counterBadge = document.getElementById('cat-items-counter');
     if (counterBadge) {
-      counterBadge.innerHTML = count > 0 
-        ? `${count} Live Items (Tap to sync)` 
+      counterBadge.innerHTML = count > 0
+        ? `${count} Live Items (Tap to sync)`
         : `Unified Catalogue`;
     }
   },
@@ -524,10 +755,10 @@ const TechnicianApp = {
 
   addItemToInPageCart(itemCode) {
     const item = this.catalogueList.find(i => (
-      String(i.TestCode).trim() === String(itemCode).trim() || 
-      String(i.PackageCode).trim() === String(itemCode).trim() || 
-      String(i.TestID).trim() === String(itemCode).trim() || 
-      String(i.PackageID).trim() === String(itemCode).trim() || 
+      String(i.TestCode).trim() === String(itemCode).trim() ||
+      String(i.PackageCode).trim() === String(itemCode).trim() ||
+      String(i.TestID).trim() === String(itemCode).trim() ||
+      String(i.PackageID).trim() === String(itemCode).trim() ||
       String(i.code).trim() === String(itemCode).trim()
     ));
     if (!item) return;
@@ -535,6 +766,7 @@ const TechnicianApp = {
     const id = item.PackageID || item.TestID || item.PackageCode || item.TestCode || item.id;
     const name = item.PackageName || item.TestName || item.name;
     const isPkg = item.itemType === 'package';
+    const b2bCost = Number(item.B2BCost ?? item.b2bCost ?? Math.round(Number(item.OfferPrice || item.price || 0) * 0.35));
 
     const cartItem = {
       id: id,
@@ -542,6 +774,7 @@ const TechnicianApp = {
       name: name,
       price: Number(item.OfferPrice || item.price || 0),
       mrp: Number(item.MRP || item.mrp || item.OfferPrice || 0),
+      b2bCost: b2bCost,
       type: isPkg ? 'package' : 'test',
       TAT: item.TAT || '6–12 Hours'
     };
@@ -663,6 +896,7 @@ const TechnicianApp = {
       if (memRow) memRow.style.display = 'none';
       if (couponRow) couponRow.style.display = 'none';
       if (grandTotalEl) grandTotalEl.textContent = '₹0';
+      this.renderWalletAndCheckoutState();
       return;
     }
 
@@ -712,6 +946,7 @@ const TechnicianApp = {
 
     if (grandTotalEl) grandTotalEl.textContent = Utils.formatCurrency(finalPayable);
     this.calculateCashChange(this.activeCashTendered);
+    this.renderWalletAndCheckoutState();
   },
 
   /* =========================================================
@@ -721,7 +956,7 @@ const TechnicianApp = {
     if (document.getElementById('family-member-picker-modal')) return;
     const modalHtml = `
       <div id="family-member-picker-modal" class="sia-modal-overlay no-print-section" style="display: none; z-index: 4500;">
-        <div class="sia-modal-content minimal-modal" style="max-width: 440px; padding: 20px;">
+        <div class="sia-modal-content minimal-modal glass-modal-3d" style="max-width: 440px; padding: 20px;">
           <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #E5E7EB; padding-bottom: 10px; margin-bottom: 12px;">
             <div>
               <h3 style="color: #111827; margin: 0; font-size: 15.5px;">Select Patient for Billing</h3>
@@ -932,8 +1167,8 @@ const TechnicianApp = {
     } catch (e) {}
 
     try {
-      const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-      bookings.forEach(b => {
+      const labBills = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
+      labBills.forEach(b => {
         const bPhone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
         if (bPhone === mobile) {
           pushUnique({
@@ -1155,11 +1390,18 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     10. CHECKOUT ENGINE (WITH MANDATORY DOB & REFERRING DOCTOR)
+     10. CHECKOUT ENGINE (WITH WALLET BALANCE GUARD & MANDATORY FIELDS)
      ========================================================= */
   handleCheckoutClick() {
     if (this.inPageCart.length === 0) {
       Utils.showToast('Please add at least one test to bill', 'error');
+      return;
+    }
+
+    const walletReq = this.calculateCartWalletRequirement();
+    if (!walletReq.isSufficient) {
+      Utils.showToast(`Insufficient Wallet Balance (Required ${Utils.formatCurrency(walletReq.requiredWalletTotal)})`, 'error');
+      this.openWalletModal(walletReq.shortfall);
       return;
     }
 
@@ -1206,6 +1448,8 @@ const TechnicianApp = {
     const subtotal = this.inPageCart.reduce((sum, it) => sum + it.price, 0);
     const { membershipDiscount, couponDiscount } = this.calculateDiscountsForSubtotal(subtotal);
     const finalAmount = Math.max(0, subtotal - membershipDiscount - couponDiscount);
+    const walletDeductAmount = walletReq.requiredWalletTotal;
+    const extraMarginAmount = Math.max(0, walletDeductAmount - walletReq.baseB2bTotal);
 
     this.pendingBookingData = {
       bookingId: `SCDLAB${Math.floor(100000 + Math.random() * 900000)}`,
@@ -1229,6 +1473,9 @@ const TechnicianApp = {
       couponCode: this.appliedCoupon?.code || '',
       couponLabel: this.appliedCoupon?.label || '',
       isReferralDiscount: Boolean(this.appliedCoupon?.isReferral),
+      b2bCost: walletReq.baseB2bTotal,
+      walletDeductAmount,
+      extraMarginAmount,
       billedByTechId: this.currentTech?.staffId || 'SCDTECH001',
       billedByTechName: this.currentTech?.name || 'Mohamed Adamkani',
       technicianName: this.currentTech?.name || 'Mohamed Adamkani',
@@ -1410,7 +1657,7 @@ const TechnicianApp = {
 
     try {
       this.clearLinkTimers();
-      Utils.showToast('Payment Received! Closing bill & sending invoice to customer WhatsApp...', 'success');
+      Utils.showToast('Payment Received! Closing bill & preparing invoice...', 'success');
 
       const bookingToFinalize = { ...this.pendingBookingData };
       this.saveDoctorToDirectory(bookingToFinalize.doctor);
@@ -1431,10 +1678,6 @@ const TechnicianApp = {
       this.activePaymentShortUrl = '';
       this.linkExpiryTimestamp = null;
       this.pendingBookingData = null;
-
-      setTimeout(() => {
-        this.shareInvoicePDFOnWhatsApp();
-      }, 600);
     } finally {
       this.isFinalizingOnlineBill = false;
     }
@@ -1531,9 +1774,25 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     12. FINALIZE BILL, SAVE RECEIPT TO GOOGLE DRIVE & OPEN RECEIPT MODAL
+     12. FINALIZE BILL, DEDUCT FULL WALLET & ROUTE TO pdf.html
      ========================================================= */
+  openPdfPage(bookingId = null) {
+    const targetId = bookingId || this.lastGeneratedBooking?.bookingId;
+    if (!targetId) return;
+    window.location.href = `pdf.html?bookingId=${encodeURIComponent(targetId)}`;
+  },
+
   async finalizeAndStoreBooking(data) {
+    const itemsList = Array.isArray(data.itemsSnapshot) && data.itemsSnapshot.length > 0 ? data.itemsSnapshot : [...this.inPageCart];
+    const reqCalc = this.calculateCartWalletRequirement(itemsList);
+    const walletDeductAmount = Number(data.walletDeductAmount ?? reqCalc.requiredWalletTotal);
+
+    if (this.walletBalance < walletDeductAmount) {
+      Utils.showToast(`Insufficient Wallet Balance (${Utils.formatCurrency(walletDeductAmount)} required)`, 'error');
+      this.openWalletModal(walletDeductAmount - this.walletBalance);
+      return;
+    }
+
     const techName = data.billedByTechName || this.currentTech?.name || 'Mohamed Adamkani';
     const branchName = data.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
     const branchId = data.branchId || this.currentTech?.branchId || 'VETTUVANKENI_BRANCH';
@@ -1560,7 +1819,7 @@ const TechnicianApp = {
       isLabDesk: true,
       collectionType: 'lab',
       address: `Lab Visit (${branchName})`,
-      items: Array.isArray(data.itemsSnapshot) && data.itemsSnapshot.length > 0 ? data.itemsSnapshot : [...this.inPageCart],
+      items: itemsList,
       totalAmount: data.totalMrp,
       subtotal: data.subtotal || (data.finalAmount + (data.membershipDiscount || 0) + (data.couponDiscount || 0)),
       membershipDiscount: data.membershipDiscount || 0,
@@ -1570,6 +1829,9 @@ const TechnicianApp = {
       couponCode: data.couponCode || '',
       couponLabel: data.couponLabel || '',
       finalAmount: data.finalAmount,
+      b2bCost: reqCalc.baseB2bTotal,
+      walletDeducted: walletDeductAmount,
+      marginAmount: Math.max(0, walletDeductAmount - reqCalc.baseB2bTotal),
       cashTendered: data.cashTendered || 0,
       changeReturned: data.changeReturned || 0,
       paymentMode: data.paymentMode,
@@ -1590,10 +1852,22 @@ const TechnicianApp = {
       createdAt: new Date().toISOString()
     };
 
+    // Deduct full required wallet amount immediately
+    const remainingWallet = Math.max(0, this.walletBalance - walletDeductAmount);
+    this.saveWalletBalance(remainingWallet, {
+      type: 'BILL_DEDUCTION',
+      bookingId: bookingRecord.bookingId,
+      walletDeducted: walletDeductAmount,
+      b2bCost: reqCalc.baseB2bTotal,
+      marginAmount: bookingRecord.marginAmount,
+      date: new Date().toISOString()
+    });
+
     try {
-      const db = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+      const db = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
       db.unshift(bookingRecord);
-      localStorage.setItem('selfcare_bookings_db', JSON.stringify(db));
+      localStorage.setItem(this.LAB_BILLS_STORAGE_KEY, JSON.stringify(db));
+      localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(bookingRecord));
     } catch (e) {}
 
     if (navigator.onLine && typeof Api !== 'undefined') {
@@ -1602,27 +1876,48 @@ const TechnicianApp = {
       } else {
         Api.request('createBooking', bookingRecord).catch(console.warn);
       }
+      if (typeof Api.request === 'function') {
+        Api.request('deductLabWallet', {
+          bookingId: bookingRecord.bookingId,
+          staffId: bookingRecord.billedByTechId,
+          staffName: techName,
+          walletDeducted: walletDeductAmount,
+          b2bCost: reqCalc.baseB2bTotal,
+          marginAmount: bookingRecord.marginAmount,
+          remainingBalance: remainingWallet
+        }).catch(() => {});
+      }
     }
 
     this.lastGeneratedBooking = bookingRecord;
-    this.renderReceiptModal(bookingRecord);
     this.clearInPageCart();
     this.loadPreviousBills();
 
-    this.uploadReceiptPdfToDrive(bookingRecord);
+    const driveUrl = await this.uploadReceiptPdfToDrive(bookingRecord);
+    if (driveUrl) {
+      bookingRecord.receiptDriveUrl = driveUrl;
+      try {
+        const updatedDb = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]').map(item =>
+          item.bookingId === bookingRecord.bookingId ? { ...item, receiptDriveUrl: driveUrl } : item
+        );
+        localStorage.setItem(this.LAB_BILLS_STORAGE_KEY, JSON.stringify(updatedDb));
+        localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(bookingRecord));
+      } catch (e) {}
+    }
 
-    Utils.showToast('Lab bill generated! Invoice ready to share on WhatsApp.', 'success');
+    Utils.showToast('Lab bill generated! Opening PDF invoice...', 'success');
+    this.openPdfPage(bookingRecord.bookingId);
   },
 
   async uploadReceiptPdfToDrive(b) {
-    if (!navigator.onLine || typeof Api === 'undefined') return;
+    if (!navigator.onLine || typeof Api === 'undefined') return '';
     try {
       const doc = await this.buildVectorInvoicePDF(b);
       const dataUri = doc.output('datauristring');
       const pdfBase64 = dataUri.split(',')[1] || '';
       const fileName = this.getInvoiceFileName(b);
 
-      await Api.request('uploadFileToDrive', {
+      const res = await Api.request('uploadFileToDrive', {
         folderId: this.RECEIPT_DRIVE_FOLDER_ID,
         fileName: fileName,
         mimeType: 'application/pdf',
@@ -1632,8 +1927,10 @@ const TechnicianApp = {
         patientPhone: b.patientPhone,
         fileCategory: 'RECEIPT'
       });
+      return res?.fileUrl || res?.data?.fileUrl || '';
     } catch (e) {
       console.warn('Receipt Drive upload deferred:', e);
+      return '';
     }
   },
 
@@ -1812,7 +2109,6 @@ const TechnicianApp = {
     }) + ', ' + billDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     const sampleId = `SC${billDate.toISOString().slice(2, 10).replace(/-/g, '')}${String(b.bookingId).slice(-3)}`;
 
-    // 1. Compact Header
     const logoAsset = await this.loadImageAsDataUrl('assets/images/logo.png');
     if (logoAsset && logoAsset.dataUrl) {
       const logoH = 12;
@@ -1839,7 +2135,6 @@ const TechnicianApp = {
     doc.setLineWidth(0.45);
     doc.line(margin, y, pageW - margin, y);
 
-    // 2. Title
     y += 6.5;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
@@ -1851,7 +2146,6 @@ const TechnicianApp = {
     doc.setTextColor(75, 85, 99);
     doc.text('Diagnostic Laboratory Services', pageW - margin, y, { align: 'right' });
 
-    // 3. Compact Patient & Visit Details Boxes
     y += 4;
     const boxGap = 4;
     const boxW = (contentW - boxGap) / 2;
@@ -1930,7 +2224,6 @@ const TechnicianApp = {
       vy += 5.1;
     });
 
-    // 4. Compact Items Table
     y += boxH + 4.5;
     const colX = {
       idx: margin + 5,
@@ -2004,7 +2297,6 @@ const TechnicianApp = {
       y += rowH;
     });
 
-    // 5. Compact Bottom Summary & Totals
     y += 4.5;
     if (y + 66 > pageH - 10) {
       doc.addPage();
@@ -2078,7 +2370,6 @@ const TechnicianApp = {
 
     y = Math.max(y + 29, ty + 8.5);
 
-    // 6. Payment Strip
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(17, 24, 39);
     doc.setLineWidth(0.42);
@@ -2101,7 +2392,6 @@ const TechnicianApp = {
     doc.setTextColor(17, 24, 39);
     doc.text(b.paymentStatus || 'PAID', pageW - margin - 12.5, y + 5, { align: 'center' });
 
-    // 7. Compact Footer pinned neatly inside Page 1
     const addrY = Math.max(y + 11, pageH - 32);
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(209, 213, 219);
@@ -2167,9 +2457,9 @@ const TechnicianApp = {
   },
 
   buildWhatsAppInvoiceCaption(b) {
-    const trackUrl = `https://selfcarediagnostics.in/bookings.html?bookingId=${b.bookingId}`;
+    const trackUrl = `https://selfcarediagnostics.in/pdf.html?bookingId=${b.bookingId}`;
     const branchName = b.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
-    const branchAddress = b.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Vettuvankeni, ECR, Chennai - 600115';
+    const branchAddress = b.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
     const branchPhone = b.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
     const itemsList = (b.items || []).map(i => `• ${i.name} (Rs. ${i.price})`).join('\n');
 
@@ -2233,7 +2523,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     14. DATE-TO-DATE FILTER & BILLS HISTORY (INVOICE ONLY)
+     14. DATE-TO-DATE FILTER, TOTAL BILLED & LAB BILLS HISTORY
      ========================================================= */
   initHistoryDateFilter() {
     const today = new Date().toISOString().split('T')[0];
@@ -2277,21 +2567,28 @@ const TechnicianApp = {
     const container = document.getElementById('previous-bills-container');
     if (!container) return;
 
-    let allBookings = [];
+    let allLabBills = [];
     try {
-      allBookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+      allLabBills = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
     } catch (e) {}
 
     const from = fromDate || document.getElementById('history-from-date')?.value || '';
     const to = toDate || document.getElementById('history-to-date')?.value || from;
 
-    const filtered = allBookings.filter(b => {
+    const filtered = (Array.isArray(allLabBills) ? allLabBills : []).filter(b => {
+      if (!b || b.collectionType === 'home') return false;
       const bDate = String(b.collectionDate || b.date || b.createdAt || '').split('T')[0];
       if (!from && !to) return true;
       if (from && !to) return bDate >= from;
       if (!from && to) return bDate <= to;
       return bDate >= from && bDate <= to;
     });
+
+    const totalBilledPrice = filtered.reduce((sum, b) => sum + Number(b.finalAmount || b.totalAmount || 0), 0);
+    const totalBilledEl = document.getElementById('disp-total-billed-amount');
+    const totalCountEl = document.getElementById('disp-total-billed-count');
+    if (totalBilledEl) totalBilledEl.textContent = Utils.formatCurrency(totalBilledPrice);
+    if (totalCountEl) totalCountEl.textContent = String(filtered.length);
 
     if (filtered.length === 0) {
       container.innerHTML = `<div style="text-align:center; padding:18px; color:#6B7280; font-size:12px;">No lab bills found between ${from} and ${to}.</div>`;
@@ -2305,13 +2602,13 @@ const TechnicianApp = {
           <span class="past-bill-amt">${Utils.formatCurrency(b.finalAmount)}</span>
         </div>
         <div class="past-bill-meta">
-          <span>${Utils.escapeHtml(b.patientName)} (+91 ${b.patientPhone})</span> • 
+          <span>${Utils.escapeHtml(b.patientName)} (+91 ${b.patientPhone})</span> •
           <span>${Utils.escapeHtml(b.referringDoctor || 'Self')}</span>
           <span style="float:right; font-size:10px; color:#6B7280;">${new Date(b.createdAt || b.date).toLocaleDateString('en-GB')}</span>
         </div>
         <div class="past-bill-actions-grid">
           <button type="button" class="btn-view-receipt-mini btn-mini-dark" onclick="TechnicianApp.openPastBillReceipt('${b.bookingId}')">
-            View Invoice
+            View PDF
           </button>
           <button type="button" class="btn-view-receipt-mini" onclick="TechnicianApp.sharePastBillWhatsApp('${b.bookingId}')">
             Share PDF
@@ -2322,16 +2619,19 @@ const TechnicianApp = {
   },
 
   openPastBillReceipt(bookingId) {
-    const all = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+    const all = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
     const b = all.find(item => item.bookingId === bookingId);
     if (b) {
       this.lastGeneratedBooking = b;
-      this.renderReceiptModal(b);
+      try {
+        localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(b));
+      } catch (e) {}
+      this.openPdfPage(bookingId);
     }
   },
 
   async sharePastBillWhatsApp(bookingId) {
-    const all = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+    const all = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
     const b = all.find(item => item.bookingId === bookingId);
     if (b) {
       this.lastGeneratedBooking = b;
