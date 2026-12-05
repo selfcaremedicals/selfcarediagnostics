@@ -1,6 +1,6 @@
 /* file: assets/js/app.js */
 /**
- * Selfcare Diagnostics - Main Application Controller v4.6.0
+ * Selfcare Diagnostics - Main Application Controller v4.7.0
  */
 
 const App = {
@@ -152,7 +152,7 @@ const App = {
 
       const primaryNameEls = document.querySelectorAll('[data-user-name], #profile-user-name, #header-user-name, .user-display-name');
       primaryNameEls.forEach(el => {
-        const rawName = el.getAttribute('data-raw-name') || el.textContent.replace('👑', '').trim();
+        const rawName = el.getAttribute('data-raw-name') || el.textContent.replace(/[👑]/g, '').trim();
         el.setAttribute('data-raw-name', rawName);
         el.innerHTML = this.formatVipName(rawName, isPrimaryVip);
       });
@@ -180,7 +180,7 @@ const App = {
           if (member && this.isVipActive(member)) {
             const nameTarget = card.querySelector('.member-name, [data-member-name]');
             if (nameTarget) {
-              const rawFamName = nameTarget.getAttribute('data-raw-name') || nameTarget.textContent.replace('👑', '').trim();
+              const rawFamName = nameTarget.getAttribute('data-raw-name') || nameTarget.textContent.replace(/[👑]/g, '').trim();
               nameTarget.setAttribute('data-raw-name', rawFamName);
               nameTarget.innerHTML = this.formatVipName(rawFamName, true);
             }

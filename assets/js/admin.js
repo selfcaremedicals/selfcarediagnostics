@@ -1,6 +1,6 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Mobile-First Master Admin OS v10.1.0
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.0
  * Features:
  * 1. Today Collections (Automatic Technician Assign + Live Notifications)
  * 2. Technician Details (Area, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
@@ -16,14 +16,20 @@ const AdminApp = {
   currentPackageMappingId: null,
   unreadNotificationsCount: 0,
 
+  getLocalYmd(dateObj = new Date()) {
+    const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  },
+
   async init() {
     this.seedDefaultDataIfEmpty();
     this.initCurrentDateLabel();
 
-    // Instant cached render
     this.refreshAllViews();
 
-    // Full Backend Sync
     await this.syncEverythingFromBackend();
     this.refreshAllViews();
   },
@@ -92,9 +98,6 @@ const AdminApp = {
     localStorage.setItem('selfcare_admin_captains', JSON.stringify(normalized));
   },
 
-  /* =========================================================
-     BACKEND SYNC (BOOKINGS, CUSTOMERS, TECHS, WITHDRAWALS, CATALOG)
-     ========================================================= */
   async syncEverythingFromBackend() {
     await Promise.all([
       this.loadAllBookings(),
@@ -124,26 +127,28 @@ const AdminApp = {
     ];
     const mergedMap = new Map();
 
-    cloudList.forEach(b => {
-      const id = b.bookingId || b.id;
-      if (id) mergedMap.set(id, b);
-    });
-
+    // Merge local sources first so recent local bookings are never wiped by delayed cloud reads
     sources.forEach(key => {
       try {
         const arr = JSON.parse(localStorage.getItem(key) || '[]');
         if (Array.isArray(arr)) {
           arr.forEach(b => {
             const id = b.bookingId || b.id;
-            if (id && !mergedMap.has(id)) {
-              mergedMap.set(id, b);
+            if (id) {
+              mergedMap.set(id, { ...(mergedMap.get(id) || {}), ...b });
             }
           });
         }
       } catch (e) {}
     });
 
-    // Ensure Automatic Technician Assignment reflection if unassigned
+    cloudList.forEach(b => {
+      const id = b.bookingId || b.id;
+      if (id) {
+        mergedMap.set(id, { ...(mergedMap.get(id) || {}), ...b });
+      }
+    });
+
     const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
     const activeTechs = techs.filter(t => t.status === 'Active');
 
@@ -176,7 +181,6 @@ const AdminApp = {
       };
     });
 
-    // Latest first
     finalBookings.sort((a, b) => new Date(b.date) - new Date(a.date));
     localStorage.setItem('selfcare_bookings_db', JSON.stringify(finalBookings));
     return finalBookings;
@@ -193,6 +197,7 @@ const AdminApp = {
     }
 
     const custMap = new Map();
+    const todayStr = this.getLocalYmd(new Date());
     cloudCustomers.forEach(u => {
       const phone = String(u.phone || u.mobile || u.userId || '').replace(/\D/g, '').slice(-10);
       if (!phone) return;
@@ -202,7 +207,7 @@ const AdminApp = {
         phone,
         password: u.password || u.pass || '—',
         address: u.address || u.city || 'Chennai',
-        registeredDate: (u.createdAt || u.registeredDate || new Date().toISOString()).slice(0, 10)
+        registeredDate: String(u.createdAt || u.registeredDate || todayStr).slice(0, 10)
       });
     });
 
@@ -219,7 +224,7 @@ const AdminApp = {
             phone,
             password: u.password || u.pass || prev.password || '—',
             address: u.address || prev.address || 'Chennai',
-            registeredDate: (u.createdAt || prev.registeredDate || new Date().toISOString()).slice(0, 10)
+            registeredDate: String(u.createdAt || prev.registeredDate || todayStr).slice(0, 10)
           });
         });
       }
@@ -236,7 +241,7 @@ const AdminApp = {
           phone,
           password: b.userPassword || 'OTP Login',
           address: b.location || 'Chennai',
-          registeredDate: (b.date || new Date().toISOString()).slice(0, 10)
+          registeredDate: String(b.date || todayStr).slice(0, 10)
         });
       }
     });
@@ -345,9 +350,6 @@ const AdminApp = {
     }
   },
 
-  /* =========================================================
-     FINANCIAL ENGINE (BILL, B2B COST & NET PROFIT)
-     ========================================================= */
   computeBookingFinancials(b, adminTests, adminPackages) {
     const rev = Number(b.totalAmount || b.finalAmount || 0);
     let orderMrp = Number(b.totalMrp || b.mrp || 0);
@@ -389,9 +391,6 @@ const AdminApp = {
     return { mrp: orderMrp, revenue: rev, b2b: orderB2b, profit: netProfit, items };
   },
 
-  /* =========================================================
-     HOME DASHBOARD (4 FRONT OPTIONS)
-     ========================================================= */
   refreshAllViews() {
     this.renderHomeFourCards();
     this.renderTodayCollections();
@@ -415,15 +414,13 @@ const AdminApp = {
     const adminPackages = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || '[]');
     const withdrawReqs = JSON.parse(localStorage.getItem('selfcare_captain_withdraw_requests') || '[]');
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const todayBookings = bookings.filter(b => (b.date || '').slice(0, 10) === todayStr);
+    const todayStr = this.getLocalYmd(new Date());
+    const todayBookings = bookings.filter(b => this.getLocalYmd(new Date(b.date || Date.now())) === todayStr);
 
-    // 1. Today Collections & Notifications
     this.safeSetText('card-today-count', `${todayBookings.length} Orders`);
     this.safeSetText('card-today-notif-badge', `🔔 ${todayBookings.length} Today`);
     this.safeSetText('topbar-notif-count', todayBookings.length);
 
-    // 2. Technician Cash in Hand & Settled
     let totalCashHand = 0;
     let totalSettled = 0;
     techs.forEach(t => {
@@ -446,7 +443,6 @@ const AdminApp = {
     this.safeSetText('card-tech-total-count', `${techs.length} Technicians`);
     this.safeSetText('card-tech-cash-summary', `Cash in Hand: ₹${totalCashHand.toLocaleString('en-IN')} • Settled: ₹${totalSettled.toLocaleString('en-IN')}`);
 
-    // 3. Today Bill, B2B & Profit
     let todayBill = 0, todayB2b = 0, todayProfit = 0;
     todayBookings.forEach(b => {
       const fin = this.computeBookingFinancials(b, adminTests, adminPackages);
@@ -457,7 +453,6 @@ const AdminApp = {
     this.safeSetText('card-today-profit', `₹${todayProfit.toLocaleString('en-IN')} Profit`);
     this.safeSetText('card-today-bill-b2b', `Today Bill: ₹${todayBill.toLocaleString('en-IN')} • B2B: ₹${todayB2b.toLocaleString('en-IN')}`);
 
-    // 4. Top Booked Test/Package
     const rankings = this.computeItemRankings(bookings);
     if (rankings.length > 0) {
       this.safeSetText('card-top-item-name', rankings[0].name);
@@ -468,14 +463,10 @@ const AdminApp = {
     }
   },
 
-  /* =========================================================
-     OPTION 1: TODAY COLLECTIONS (AUTO-ASSIGNED + NOTIFICATIONS)
-     ========================================================= */
   renderTodayCollections(filterMode = 'today') {
     const bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = this.getLocalYmd(new Date());
 
-    // Notifications Feed
     const notifBox = document.getElementById('today-notifications-list');
     if (notifBox) {
       const recent = bookings.slice(0, 8);
@@ -493,7 +484,7 @@ const AdminApp = {
 
     let list = bookings;
     if (filterMode === 'today') {
-      list = bookings.filter(b => (b.date || '').slice(0, 10) === todayStr);
+      list = bookings.filter(b => this.getLocalYmd(new Date(b.date || Date.now())) === todayStr);
     } else if (filterMode === 'completed') {
       list = bookings.filter(b => String(b.bookingStatus || '').toUpperCase().includes('COMPLETED') || b.reportUrl);
     }
@@ -534,9 +525,6 @@ const AdminApp = {
     this.showToast('Notifications marked as read ✓');
   },
 
-  /* =========================================================
-     OPTION 2: TECHNICIAN DETAILS, CASH IN HAND -> 0 ("CASH SETTLED") & WITHDRAWALS
-     ========================================================= */
   computeTechStats(tech, bookings) {
     const tId = String(tech.id || '').toLowerCase();
     const tName = String(tech.name || '').toLowerCase();
@@ -550,7 +538,6 @@ const AdminApp = {
     const acceptedCount = techOrders.filter(b => !String(b.bookingStatus || '').toUpperCase().includes('REJECT')).length;
     const rejectedCount = techOrders.filter(b => String(b.bookingStatus || '').toUpperCase().includes('REJECT')).length;
 
-    // Total Cash Collected by this technician (Cash orders)
     const totalCashCollected = techOrders
       .filter(b => String(b.paymentMode || '').toUpperCase().includes('CASH'))
       .reduce((sum, b) => sum + Number(b.totalAmount || 0), 0);
@@ -619,7 +606,6 @@ const AdminApp = {
     this.safeSetText('tech-stat-cash-hand', `₹${grandCashInHand.toLocaleString('en-IN')}`);
     this.safeSetText('tech-stat-settled', `₹${grandSettled.toLocaleString('en-IN')}`);
 
-    // Withdraw Requests Render
     const wContainer = document.getElementById('tech-withdraw-requests-list');
     this.safeSetText('withdraw-req-count', withdrawReqs.length);
     if (wContainer) {
@@ -658,7 +644,6 @@ const AdminApp = {
 
     const nowIso = new Date().toISOString();
 
-    // 1. Update local storage immediately so UI shows ₹0 right away
     tech.cashSettledTotal = totalCashCollected;
     tech.cashSettlementStatus = 'Cash Settled';
     tech.lastSettledAt = nowIso;
@@ -677,7 +662,6 @@ const AdminApp = {
     this.syncDualStaffStorage(techs);
     this.refreshAllViews();
 
-    // 2. Persist to Google Sheet via Apps Script & wait for confirmation
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       try {
         const res = await Api.request('settleTechnicianCash', {
@@ -725,9 +709,6 @@ const AdminApp = {
     }
   },
 
-  /* =========================================================
-     OPTION 3: B2B & PROFIT (TODAY / WEEKLY / MONTHLY / YEARLY)
-     ========================================================= */
   setFinancialPeriod(period) {
     this.currentFinancialPeriod = period;
     ['today', 'weekly', 'monthly', 'yearly'].forEach(p => {
@@ -742,7 +723,7 @@ const AdminApp = {
     const now = new Date();
 
     if (period === 'today') {
-      return d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10);
+      return this.getLocalYmd(d) === this.getLocalYmd(now);
     }
     if (period === 'weekly') {
       const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -820,9 +801,6 @@ const AdminApp = {
     `).join('');
   },
 
-  /* =========================================================
-     OPTION 4: MOST BOOKED TESTS & PACKAGES
-     ========================================================= */
   computeItemRankings(bookings) {
     const map = new Map();
     bookings.forEach(b => {
@@ -889,9 +867,6 @@ const AdminApp = {
     `).join('');
   },
 
-  /* =========================================================
-     SIDEBAR: CUSTOMERS (ID, PASSWORD, DATE FILTER & TAP FOR PROFIT)
-     ========================================================= */
   renderCustomersList() {
     const container = document.getElementById('customers-cards-list');
     if (!container) return;
@@ -1014,9 +989,6 @@ const AdminApp = {
     document.getElementById('customer-detail-modal').style.display = 'flex';
   },
 
-  /* =========================================================
-     STAFFS & CAPTAINS CRUD
-     ========================================================= */
   renderTechniciansList() {
     const container = document.getElementById('technicians-card-container');
     if (!container) return;
@@ -1125,9 +1097,6 @@ const AdminApp = {
     this.refreshAllViews();
   },
 
-  /* =========================================================
-     LAB CATALOG (TESTS & PACKAGES REFLECTING BACKEND)
-     ========================================================= */
   syncPublicTestsCache(adminTests) {
     const publicTests = adminTests.map(({ B2BCost, ...rest }) => rest);
     localStorage.setItem('cache_tests', JSON.stringify(publicTests));
@@ -1369,9 +1338,6 @@ const AdminApp = {
     this.renderPackages();
   },
 
-  /* =========================================================
-     PACKAGE MAPPING, REPORTS, CAROUSEL & SOCIAL
-     ========================================================= */
   initPackageMappingEngine() {
     const select = document.getElementById('map-target-package-select');
     if (!select) return;
@@ -1583,9 +1549,6 @@ const AdminApp = {
     this.showToast('Caption copied ✓');
   },
 
-  /* =========================================================
-     NAVIGATION & HELPERS
-     ========================================================= */
   toggleDrawer() {
     document.getElementById('admin-drawer')?.classList.toggle('open');
     document.getElementById('admin-drawer-overlay')?.classList.toggle('active');

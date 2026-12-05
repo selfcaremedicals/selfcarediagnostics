@@ -1,13 +1,13 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v7.0.0
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v7.1.0
  * Features:
  * 1. Pure Lab Desk Billing ONLY (Zero Home Collection logic or cross-page leakage).
  * 2. B2B + 20% Required Wallet Calculation (hidden as a single required wallet amount in staff UI).
  * 3. Full Required Wallet Deduction upon bill generation + strict low-balance blocking & recharge.
  * 4. Total Billed Price counter on Previous Lab Bills.
  * 5. PDF uploaded to Drive & routed to pdf.html?bookingId=... (matching newbookings.js flow).
- * 6. Mandatory DOB & Referring Doctor validation + Smart Salutation -> Gender automation.
+ * 6. Strictly Local DOB & Date parsing (prevents 1-day UTC timezone shift).
  */
 
 const TechnicianApp = {
@@ -72,6 +72,14 @@ const TechnicianApp = {
         drop.style.display = 'none';
       }
     });
+  },
+
+  getLocalYmd(dateObj = new Date()) {
+    const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   },
 
   /* =========================================================
@@ -450,31 +458,29 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     3. DOB NORMALIZER & DOB-TO-AGE AUTO-CALCULATION
+     3. STRICT LOCAL DOB NORMALIZER & AGE AUTO-CALCULATION
      ========================================================= */
   normalizeDobForDateInput(rawDob) {
     if (!rawDob) return '';
-    const s = String(rawDob).trim();
-    if (!s || s === 'undefined' || s === 'null') return '';
+    if (rawDob instanceof Date && !isNaN(rawDob.getTime())) {
+      return this.getLocalYmd(rawDob);
+    }
+    const s = String(rawDob).trim().replace(/^'/, '');
+    if (!s || s.toLowerCase() === 'undefined' || s.toLowerCase() === 'null') return '';
 
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-      return s.slice(0, 10);
+    const ymdMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymdMatch) {
+      return `${ymdMatch[1]}-${String(Number(ymdMatch[2])).padStart(2, '0')}-${String(Number(ymdMatch[3])).padStart(2, '0')}`;
     }
 
-    const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/);
+    const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
     if (dmy) {
-      const dd = dmy[1].padStart(2, '0');
-      const mm = dmy[2].padStart(2, '0');
-      const yyyy = dmy[3];
-      return `${yyyy}-${mm}-${dd}`;
+      return `${dmy[3]}-${String(Number(dmy[2])).padStart(2, '0')}-${String(Number(dmy[1])).padStart(2, '0')}`;
     }
 
     const parsed = new Date(s);
     if (!isNaN(parsed.getTime())) {
-      const y = parsed.getFullYear();
-      const m = String(parsed.getMonth() + 1).padStart(2, '0');
-      const d = String(parsed.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
+      return this.getLocalYmd(parsed);
     }
 
     return '';
@@ -483,7 +489,9 @@ const TechnicianApp = {
   calculateAgeFromDob(dobString) {
     const normalized = this.normalizeDobForDateInput(dobString);
     if (!normalized) return '';
-    const dob = new Date(normalized);
+    const [y, m, d] = normalized.split('-').map(Number);
+    if (!y || !m || !d) return '';
+    const dob = new Date(y, m - 1, d);
     if (isNaN(dob.getTime())) return '';
     const today = new Date();
     let age = today.getFullYear() - dob.getFullYear();
@@ -1800,6 +1808,7 @@ const TechnicianApp = {
     const branchPhone = data.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
     const branchGstin = data.branchGstin || this.currentTech?.branchGstin || 'Verified';
     const docName = data.doctor || data.referringDoctor || 'Self';
+    const todayLocalYmd = this.getLocalYmd(new Date());
 
     const bookingRecord = {
       bookingId: data.bookingId,
@@ -1848,11 +1857,10 @@ const TechnicianApp = {
       branchPhone: branchPhone,
       branchGstin: branchGstin,
       techStatus: `Billed at Lab Desk by ${techName} (${branchName})`,
-      collectionDate: new Date().toISOString().split('T')[0],
+      collectionDate: todayLocalYmd,
       createdAt: new Date().toISOString()
     };
 
-    // Deduct full required wallet amount immediately
     const remainingWallet = Math.max(0, this.walletBalance - walletDeductAmount);
     this.saveWalletBalance(remainingWallet, {
       type: 'BILL_DEDUCTION',
@@ -2526,7 +2534,7 @@ const TechnicianApp = {
      14. DATE-TO-DATE FILTER, TOTAL BILLED & LAB BILLS HISTORY
      ========================================================= */
   initHistoryDateFilter() {
-    const today = new Date().toISOString().split('T')[0];
+    const today = this.getLocalYmd(new Date());
     const fromInput = document.getElementById('history-from-date');
     const toInput = document.getElementById('history-to-date');
     if (fromInput) fromInput.value = today;
@@ -2538,16 +2546,16 @@ const TechnicianApp = {
     document.getElementById(`qf-${type}`)?.classList.add('active');
 
     const today = new Date();
-    const toDate = today.toISOString().split('T')[0];
+    const toDate = this.getLocalYmd(today);
     let fromDate = toDate;
 
     if (type === '7days') {
       const d = new Date();
       d.setDate(d.getDate() - 7);
-      fromDate = d.toISOString().split('T')[0];
+      fromDate = this.getLocalYmd(d);
     } else if (type === 'month') {
       const d = new Date(today.getFullYear(), today.getMonth(), 1);
-      fromDate = d.toISOString().split('T')[0];
+      fromDate = this.getLocalYmd(d);
     } else if (type === 'all') {
       fromDate = '2024-01-01';
     }

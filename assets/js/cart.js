@@ -1,12 +1,12 @@
 /* file: assets/js/cart.js */
 /**
- * Selfcare Diagnostics - Direct Booking Cart Engine v15.5.0
+ * Selfcare Diagnostics - Direct Booking Cart Engine v15.6.0
  * Features:
  * 1. Open Time Slots: Slot blocking fully removed. Any customer can choose any slot freely.
  * 2. Server-Side Referral Verification: Calls Apps Script 'validateReferralCode' with cold-start tolerance.
  * 3. One-Time Use Guard: Prevents repeat referral code usage by the same customer.
  * 4. Refer Reward Reset: Calls 'claimReferralReward' upon booking to reset the referrer's milestone back to 0%.
- * 5. Dedicated Multi-Patient Payload Binding, Clean Unselect Removal & VIP 10% Membership Engine.
+ * 5. Dedicated Multi-Patient Payload Binding, Clean Unselect Removal, VIP 10% Engine & Local Timezone Date Fix.
  */
 
 const CartPage = {
@@ -44,6 +44,14 @@ const CartPage = {
   appliedReferral: null,
   isProcessingCheckout: false,
 
+  getLocalYmd(dateObj = new Date()) {
+    const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  },
+
   formatMoney(amount) {
     const val = Number(amount) || 0;
     if (typeof Utils !== 'undefined' && typeof Utils.formatCurrency === 'function') {
@@ -57,7 +65,7 @@ const CartPage = {
       return Utils.escapeHtml(str);
     }
     return String(str || '').replace(/[&<>"']/g, m => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
     })[m]);
   },
 
@@ -74,21 +82,30 @@ const CartPage = {
 
   calculateAge(dobOrAge) {
     if (!dobOrAge) return '';
-    const cleanStr = String(dobOrAge).trim();
+    if (dobOrAge instanceof Date && !isNaN(dobOrAge.getTime())) {
+      dobOrAge = this.getLocalYmd(dobOrAge);
+    }
+    const cleanStr = String(dobOrAge).trim().replace(/^'/, '');
     if (!cleanStr) return '';
 
     const num = Number(cleanStr);
-    if (!isNaN(num) && num > 0 && num < 125) {
+    if (!isNaN(num) && num > 0 && num < 125 && !cleanStr.includes('-') && !cleanStr.includes('/')) {
       return String(Math.floor(num));
     }
 
-    let birthDate = new Date(cleanStr);
-    if (isNaN(birthDate.getTime()) && /^\d{1,2}[/-]\d{1,2}[/-]\d{4}$/.test(cleanStr)) {
+    let birthDate = null;
+    const ymdMatch = cleanStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymdMatch) {
+      birthDate = new Date(Number(ymdMatch[1]), Number(ymdMatch[2]) - 1, Number(ymdMatch[3]));
+    } else if (/^\d{1,2}[/-]\d{1,2}[/-]\d{4}$/.test(cleanStr)) {
       const parts = cleanStr.split(/[/-]/);
-      birthDate = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+      birthDate = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+    } else {
+      const d2 = new Date(cleanStr);
+      if (!isNaN(d2.getTime())) birthDate = d2;
     }
 
-    if (isNaN(birthDate.getTime())) return '';
+    if (!birthDate || isNaN(birthDate.getTime())) return '';
 
     const today = new Date();
     let age = today.getFullYear() - birthDate.getFullYear();
@@ -183,7 +200,6 @@ const CartPage = {
     const myMobile = this.getPrimaryUserMobile();
     const myOwnCode = `SCD${myMobile.slice(-6)}`;
 
-    // 1. Sontha code check
     if (code === myOwnCode) {
       this.safeShowToast('Ungaludaiya sontha referral code-ah neengale use panna mudiyathu!', 'error');
       return;
@@ -295,7 +311,6 @@ const CartPage = {
         } catch (e) {}
       }
 
-      // Ensure any patient who already has items in the cart stays selected
       this.cart.forEach(item => {
         if (item && item.patientId) {
           const pid = String(item.patientId).toUpperCase();
@@ -676,7 +691,6 @@ const CartPage = {
     const standardSavings = Math.max(0, totalGrossMrp - totalGrossPrice);
     if (labSavingsEl) labSavingsEl.textContent = `- ${this.formatMoney(standardSavings)}`;
 
-    // VIP Discount Line
     let vipRow = document.getElementById('bill-vip-discount-row');
     if (!vipRow && totalVipDiscount > 0) {
       vipRow = document.createElement('div');
@@ -698,7 +712,6 @@ const CartPage = {
       }
     }
 
-    // Referral Discount Line
     const refRow = document.getElementById('bill-referral-discount-row');
     const refVal = document.getElementById('bill-referral-val');
     const refLabel = document.getElementById('bill-referral-label');
@@ -802,10 +815,8 @@ const CartPage = {
         if (!confirmed) return;
       }
 
-      // Remove patient from selected list
       this.selectedPatientIds.splice(index, 1);
 
-      // Remove only that unselected patient's tests (do NOT reassign them to another patient)
       if (assignedItems.length > 0) {
         this.cart = this.cart.filter(
           item => item && String(item.patientId || '').toUpperCase() !== normId
@@ -821,7 +832,6 @@ const CartPage = {
     sessionStorage.setItem('selfcare_cart_patient_ids', JSON.stringify(this.selectedPatientIds));
     this.syncPrimaryPatientDetails();
 
-    // If cart became empty after removing that patient's tests, show empty cart UI cleanly
     if (!this.cart || this.cart.length === 0) {
       this.renderCartUI();
       this.updateBottomControlBarUI();
@@ -1018,7 +1028,6 @@ const CartPage = {
     
     const fallbackPatientId = effectiveMembers[0].id || this.selectedPatientId || 'SELF';
 
-    // Only assign fallback patientId if an item has NO patientId at all (never overwrite existing patient assignments)
     this.cart.forEach(item => {
       if (item && !String(item.patientId || '').trim()) {
         item.patientId = fallbackPatientId;
@@ -1387,9 +1396,6 @@ const CartPage = {
     }
   },
 
-  /**
-   * OPEN SLOTS: Slot-locking logic removed. Any customer can choose any slot freely.
-   */
   populateTimeSlotsDropdown() {
     const select = document.getElementById('cart-slot-select');
     if (!select) return;
@@ -1407,7 +1413,7 @@ const CartPage = {
     select.innerHTML = '';
     const now = new Date();
     const isToday = this.selectedSlotDay === 'Today';
-    const bufferTime = new Date(now.getTime() + 60 * 60 * 1000); // 1-hour buffer for today
+    const bufferTime = new Date(now.getTime() + 60 * 60 * 1000);
 
     let firstSelectableSlot = '';
 
@@ -1602,7 +1608,7 @@ const CartPage = {
     }
     const collectionDateStr = (this.isAddonMode && this.addonBooking)
       ? (this.addonBooking.lockedCollectionDate || this.addonBooking.collectionDate)
-      : targetDate.toISOString().split('T')[0];
+      : this.getLocalYmd(targetDate);
 
     const finalAddress = (this.collectionType === 'lab') 
       ? 'Direct Lab Visit (Selfcare Diagnostics, Chennai)' 
@@ -1685,7 +1691,6 @@ const CartPage = {
       targetBookingId: this.addonBookingId
     };
 
-    // Helper: Mark referral reward as redeemed if earned discount was used
     const claimRewardIfEarned = async () => {
       if (this.appliedReferral && String(this.appliedReferral.code || '').startsWith('REFER_')) {
         try {
@@ -1712,14 +1717,15 @@ const CartPage = {
 
         await claimRewardIfEarned();
 
-        this.persistConfirmedBookingLocally({
+        const finalRecord = {
           ...bookingPayload,
           bookingId: resBookingId,
           currentStage: 1
-        });
+        };
 
+        this.persistConfirmedBookingLocally(finalRecord);
         this.safeShowToast('Booking confirmed successfully!', 'success');
-        this.finalizeConfirmedMultiBooking([bookingPayload]);
+        this.finalizeConfirmedMultiBooking([finalRecord]);
       } catch (err) {
         console.error('Booking confirmation failed:', err);
         this.safeShowToast(err.message || 'Failed to update booking. Please try again.', 'error');

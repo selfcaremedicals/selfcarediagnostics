@@ -1,8 +1,9 @@
 /* file: assets/js/profile.js */
 /**
- * Selfcare Diagnostics - My Account Controller v16.0.0
+ * Selfcare Diagnostics - My Account Controller v16.1.0
  * Features:
  * - Supports Salutation (Mr., Mrs., Ms., Master, Baby, Dr.) & Date of Birth (DOB)
+ * - Strictly Local Timezone DOB parsing & formatting (prevents 1-day UTC shift)
  * - Instantly calculates exact Age from DOB on input & dynamically updates age every year on page load
  * - Unwraps both nested (res.data) and top-level backend responses on initial load
  * - Resolves mobile number across all session/auth storage keys automatically
@@ -15,6 +16,14 @@ const ProfilePage = {
   membershipInfo: null,
   _isSavingMember: false,
   _isSavingProfile: false,
+
+  getLocalIsoDate(dateObj = new Date()) {
+    const d = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  },
 
   normalizeMobile(raw) {
     if (!raw) return '';
@@ -108,7 +117,7 @@ const ProfilePage = {
   },
 
   setMaxDobLimits() {
-    const todayIso = new Date().toISOString().split('T')[0];
+    const todayIso = this.getLocalIsoDate(new Date());
     const selfDob = document.getElementById('self-edit-dob');
     const famDob = document.getElementById('family-dob-input');
     if (selfDob) selfDob.max = todayIso;
@@ -125,40 +134,33 @@ const ProfilePage = {
 
   normalizeDobInput(rawDob) {
     if (!rawDob) return '';
-    const cleanStr = String(rawDob).trim();
-    if (!cleanStr) return '';
-
-    // Already YYYY-MM-DD
-    if (/^\d{4}-\d{2}-\d{2}$/.test(cleanStr)) {
-      return cleanStr;
+    if (rawDob instanceof Date && !isNaN(rawDob.getTime())) {
+      return this.getLocalIsoDate(rawDob);
     }
+    const cleanStr = String(rawDob).trim().replace(/^'/, '');
+    if (!cleanStr || cleanStr.toLowerCase() === 'undefined' || cleanStr.toLowerCase() === 'null') return '';
 
-    // ISO Timestamp e.g. 1999-07-05T00:00:00.000Z
-    if (/^\d{4}-\d{2}-\d{2}T/.test(cleanStr)) {
-      const d = new Date(cleanStr);
-      if (!isNaN(d.getTime())) {
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${y}-${m}-${day}`;
-      }
+    // Already YYYY-MM-DD (keep exact day without timezone shift)
+    const ymdMatch = cleanStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymdMatch) {
+      const y = ymdMatch[1];
+      const m = String(Number(ymdMatch[2])).padStart(2, '0');
+      const d = String(Number(ymdMatch[3])).padStart(2, '0');
+      return `${y}-${m}-${d}`;
     }
 
     // DD/MM/YYYY or DD-MM-YYYY
-    if (/^\d{1,2}[/-]\d{1,2}[/-]\d{4}$/.test(cleanStr)) {
-      const parts = cleanStr.split(/[/-]/);
-      const day = parts[0].padStart(2, '0');
-      const month = parts[1].padStart(2, '0');
-      const year = parts[2];
-      return `${year}-${month}-${day}`;
+    const dmyMatch = cleanStr.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmyMatch) {
+      const d = String(Number(dmyMatch[1])).padStart(2, '0');
+      const m = String(Number(dmyMatch[2])).padStart(2, '0');
+      const y = dmyMatch[3];
+      return `${y}-${m}-${d}`;
     }
 
     const parsed = new Date(cleanStr);
     if (!isNaN(parsed.getTime())) {
-      const y = parsed.getFullYear();
-      const m = String(parsed.getMonth() + 1).padStart(2, '0');
-      const day = String(parsed.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
+      return this.getLocalIsoDate(parsed);
     }
 
     return '';
@@ -178,7 +180,6 @@ const ProfilePage = {
     const cleanStr = String(dobOrAge).trim();
     if (!cleanStr) return '';
 
-    // Legacy direct numeric age fallback
     const num = Number(cleanStr);
     if (!isNaN(num) && num >= 0 && num < 125 && !cleanStr.includes('-') && !cleanStr.includes('/')) {
       return String(Math.floor(num));

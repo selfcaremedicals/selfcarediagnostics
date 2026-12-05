@@ -81,11 +81,12 @@ const NewBookingsApp = {
   },
 
   getLocalYmd(d = new Date()) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const dt = (d instanceof Date && !isNaN(d.getTime())) ? d : new Date();
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
   },
 
   /* =========================================================
-     SALUTATION & DOB AUTOMATION
+     SALUTATION & DOB AUTOMATION (STRICT LOCAL DATE PARSING)
      ========================================================= */
   handleSalutationChange(sal) {
     const g = document.getElementById('cust-gender-select');
@@ -96,11 +97,22 @@ const NewBookingsApp = {
 
   normalizeDobForDateInput(rawDob) {
     if (!rawDob) return '';
-    const s = String(rawDob).trim();
-    if (!s || s === 'undefined' || s === 'null') return '';
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-    const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/);
-    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    if (rawDob instanceof Date && !isNaN(rawDob.getTime())) {
+      return this.getLocalYmd(rawDob);
+    }
+    const s = String(rawDob).trim().replace(/^'/, '');
+    if (!s || s.toLowerCase() === 'undefined' || s.toLowerCase() === 'null') return '';
+
+    const ymdMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymdMatch) {
+      return `${ymdMatch[1]}-${String(Number(ymdMatch[2])).padStart(2, '0')}-${String(Number(ymdMatch[3])).padStart(2, '0')}`;
+    }
+
+    const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
+    if (dmy) {
+      return `${dmy[3]}-${String(Number(dmy[2])).padStart(2, '0')}-${String(Number(dmy[1])).padStart(2, '0')}`;
+    }
+
     const p = new Date(s);
     return !isNaN(p.getTime()) ? this.getLocalYmd(p) : '';
   },
@@ -108,12 +120,14 @@ const NewBookingsApp = {
   calculateAgeFromDob(dobString) {
     const norm = this.normalizeDobForDateInput(dobString);
     if (!norm) return '';
-    const dob = new Date(norm);
+    const [y, m, d] = norm.split('-').map(Number);
+    if (!y || !m || !d) return '';
+    const dob = new Date(y, m - 1, d);
     if (isNaN(dob.getTime())) return '';
     const today = new Date();
     let age = today.getFullYear() - dob.getFullYear();
-    const m = today.getMonth() - dob.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+    const monthDiff = today.getMonth() - dob.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) age--;
     return age >= 0 ? age : 0;
   },
 
@@ -345,12 +359,6 @@ const NewBookingsApp = {
     this.renderInPageCart();
   },
 
-  /* =========================================================
-     PRICING (VIP = FREE HOME COLLECTION) & CAPTAIN WALLET CREDIT
-     - First visit on any day: ₹150 (Single) / ₹250 (Multi)
-     - Same-day add-on (same house / same mobile / same person / family): ₹50
-     - Next day / other day: Regular ₹150 / ₹250
-     ========================================================= */
   async fetchTodayBookingsForHousehold(mobile) {
     if (!navigator.onLine || typeof Api === 'undefined' || mobile.length !== 10) return;
     try {
@@ -431,7 +439,6 @@ const NewBookingsApp = {
     const address = String(document.getElementById('cust-address-input')?.value || '').trim();
     const todayYmd = this.getLocalYmd(new Date());
 
-    // Check if ANY booking/bill already exists TODAY for this mobile OR same house address (Main user, Family member, or Same person)
     const todayHouseholdOrders = this.getTodayBookingsForHousehold(mobile, address, todayYmd);
     const isSameDayHouseholdAddon = todayHouseholdOrders.length > 0;
 
@@ -529,9 +536,6 @@ const NewBookingsApp = {
     this.calculateCashChange(this.activeCashTendered);
   },
 
-  /* =========================================================
-     EXACT BACKEND SALUTATION, DOB & VIP SYNC
-     ========================================================= */
   injectFamilyPickerModal() {
     if (document.getElementById('family-member-picker-modal')) return;
     document.body.insertAdjacentHTML('beforeend', `
@@ -733,7 +737,6 @@ const NewBookingsApp = {
       return;
     }
 
-    // Check live cloud bookings for this mobile to detect same-day add-on (₹50)
     this.fetchTodayBookingsForHousehold(mobile);
 
     const localMembers = this.collectLocalCustomerAndFamily(mobile);
@@ -811,9 +814,6 @@ const NewBookingsApp = {
     }
   },
 
-  /* =========================================================
-     DOCTOR DIRECTORY & PAYMENT MODES
-     ========================================================= */
   loadDoctorDirectory() {
     try {
       const stored = JSON.parse(localStorage.getItem('selfcare_doctor_directory') || '[]');
@@ -858,9 +858,6 @@ const NewBookingsApp = {
     document.getElementById('disp-change-return-amount').textContent = `₹${this.activeChangeReturned}`;
   },
 
-  /* =========================================================
-     VALIDATE FORM & BUILD PENDING BOOKING
-     ========================================================= */
   validateAndPrepareBooking() {
     if (this.inPageCart.length === 0) {
       Utils.showToast('Please add at least one test to bill', 'error');
@@ -949,9 +946,6 @@ const NewBookingsApp = {
     });
   },
 
-  /* =========================================================
-     5-MINUTE WHATSAPP RAZORPAY LINK FLOW
-     ========================================================= */
   async startWhatsAppPaymentLinkFlow() {
     const data = this.validateAndPrepareBooking();
     if (!data) return;
@@ -1097,9 +1091,6 @@ const NewBookingsApp = {
     }
   },
 
-  /* =========================================================
-     FINALIZE BOOKING, SAVE PDF TO DRIVE RECEIPTS & OPEN pdf.html
-     ========================================================= */
   async buildVectorInvoicePDF(b) {
     const JsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
     if (!JsPDFClass) return null;

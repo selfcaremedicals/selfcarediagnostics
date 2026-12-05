@@ -1,12 +1,12 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v5.9.6
+ * Selfcare Diagnostics - Home Collection Captain Portal v6.0.0
  * Features:
- * - Broadcasts new bookings from anywhere to ALL online technicians (no radius block)
- * - Auto-opens New Bookings tab + matches Technician GPS & Customer GPS for exact distance on notification click
+ * - Broadcasts new bookings from anywhere to ALL online technicians (zero radius drop)
+ * - Auto-opens New Bookings tab + forces Rapido popup & loud siren on notification tap (even if seen earlier)
+ * - Ensures Duty defaults to ONLINE when opened from notification so New Bookings never shows 0
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot everywhere
  * - Continuous loud dual-tone siren + vibration loop until Accept, Decline, or another technician accepts
- * - Forces FCM token registration & Duty sync even for already logged-in sessions
  */
 
 const HomeCollectionApp = {
@@ -24,7 +24,7 @@ const HomeCollectionApp = {
   },
 
   activeDeliveryLab: null,
-  isOnline: false,
+  isOnline: true,
   notificationsEnabled: false,
   pollTimer: null,
   silentGpsTimer: null,
@@ -249,8 +249,12 @@ const HomeCollectionApp = {
       batBar.style.display = 'flex';
     }
 
+    const params = new URLSearchParams(window.location.search);
+    const hasNotifAction = Boolean(params.get('hc_action'));
+
+    // Default to ONLINE unless explicitly turned OFF by user (and force ONLINE if opened via notification)
     const dutyStored = localStorage.getItem('selfcare_hc_online');
-    const savedOnline = dutyStored === null ? true : (dutyStored === 'true');
+    const savedOnline = hasNotifAction ? true : (dutyStored === 'false' ? false : true);
     this.isOnline = savedOnline;
 
     const notifStored = localStorage.getItem('selfcare_hc_notif_enabled');
@@ -280,9 +284,9 @@ const HomeCollectionApp = {
     this.renderProfileView();
     this.updateCashSettlementLockBanner();
     this.updateDashboardBoxCounts();
-    this.selectDashboardBox(this.activeTrips.length > 0 ? 'ACTIVE' : 'NEW');
+    this.selectDashboardBox(hasNotifAction ? 'NEW' : (this.activeTrips.length > 0 ? 'ACTIVE' : 'NEW'));
 
-    const urlTab = new URLSearchParams(window.location.search).get('tab');
+    const urlTab = params.get('tab');
     if (urlTab === 'history' || urlTab === 'profile') {
       this.switchTab(urlTab);
     }
@@ -296,7 +300,6 @@ const HomeCollectionApp = {
     this.updateNotifUiState();
     this.toggleDuty(savedOnline, true);
 
-    // Always re-sync FCM push token & listeners for already logged-in sessions
     this.initFcmPushNotifications();
     this.checkFirstTimeCaptainPermissions();
 
@@ -318,6 +321,18 @@ const HomeCollectionApp = {
         if (msg.type === 'SW_UPDATED') {
           this.syncStateToServiceWorker();
           this.initFcmPushNotifications();
+          return;
+        }
+        if (msg.type === 'FCM_PUSH_RECEIVED') {
+          const bid = String(msg.bookingId || '').trim();
+          this.switchTab('orders');
+          this.selectDashboardBox('NEW');
+          this.syncBookings(false).then(() => {
+            if (bid) {
+              const target = this.incomingOrders.find(o => String(o.bookingId) === bid) || this.incomingOrders[0];
+              if (target && !this.popupOrder) this.triggerRapidoIncomingAlert(target);
+            }
+          });
           return;
         }
         if (msg.type === 'CAPTAIN_POPUP_ACTION' && msg.bookingId) {
@@ -417,7 +432,7 @@ const HomeCollectionApp = {
           resolve({ lat, lng });
         },
         () => resolve({ lat: this.currentCaptain?.lat || null, lng: this.currentCaptain?.lng || null }),
-        { enableHighAccuracy: true, timeout: 5000, maximumAge: 2000 }
+        { enableHighAccuracy: true, timeout: 4000, maximumAge: 2000 }
       );
     });
   },
@@ -864,7 +879,12 @@ const HomeCollectionApp = {
             }).catch(() => {});
           }
 
-          this.syncBookings(false);
+          this.syncBookings(false).then(() => {
+            const target = (bookingId && this.incomingOrders.find(o => String(o.bookingId) === bookingId)) || this.incomingOrders[0];
+            if (target && !this.popupOrder) {
+              this.triggerRapidoIncomingAlert(target);
+            }
+          });
         });
       }
 
@@ -1469,15 +1489,47 @@ const HomeCollectionApp = {
   },
 
   async openBookingFromNotification(bookingId) {
+    this.isOnline = true;
+    localStorage.setItem('selfcare_hc_online', 'true');
+    const dutyToggle = document.getElementById('hc-duty-toggle');
+    if (dutyToggle) dutyToggle.checked = true;
+
     this.switchTab('orders');
     this.selectDashboardBox('NEW');
     await this.refreshCaptainGpsNow();
     await this.syncBookings(false);
 
-    let target = this.incomingOrders.find(o => String(o.bookingId) === String(bookingId));
+    let target = this.incomingOrders.find(o => String(o.bookingId).toUpperCase() === String(bookingId || '').toUpperCase());
+    if (!target && bookingId && navigator.onLine && typeof Api !== 'undefined') {
+      try {
+        const res = await Api.getBookingDetails(bookingId);
+        const raw = res?.booking || res?.data || res;
+        if (raw && raw.bookingId && this.isStrictCustomerHomeBooking(raw)) {
+          const feeInfo = this.evaluateVisitFee(raw, []);
+          target = {
+            ...raw,
+            custCoords: this.extractCustomerCoordinates(raw),
+            deliveryLab: this.extractDeliveryLabDetails(raw),
+            distanceKm: this.computeOrderDistanceKm(raw),
+            dateSlotLabel: this.formatBookingDateSlotLabel(raw),
+            techEarning: feeInfo.fee,
+            isMultiVisit: feeInfo.isMulti,
+            isSameDayAddon: feeInfo.isSameDayAddon,
+            visitLabel: feeInfo.label,
+            isCash: this.isCashPayment(raw)
+          };
+          if (!this.incomingOrders.some(o => o.bookingId === target.bookingId)) {
+            this.incomingOrders.unshift(target);
+            this.updateDashboardBoxCounts();
+          }
+        }
+      } catch (e) {}
+    }
+
     if (!target && this.incomingOrders.length > 0) {
       target = this.incomingOrders[0];
     }
+
     if (target) {
       target.distanceKm = this.computeOrderDistanceKm(target);
       target.dateSlotLabel = this.formatBookingDateSlotLabel(target);
@@ -1579,7 +1631,7 @@ const HomeCollectionApp = {
     const labInfo = this.extractDeliveryLabDetails(enrichedOrder);
 
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    setTxt('hc-rap-distance', enrichedOrder.distanceKm !== null ? `${enrichedOrder.distanceKm} km away` : 'GPS Pending');
+    setTxt('hc-rap-distance', enrichedOrder.distanceKm !== null ? `${enrichedOrder.distanceKm} km away` : 'Location Ready');
     setTxt('hc-rap-fee', `₹${enrichedOrder.techEarning}`);
     setTxt('hc-rap-visit-type', `${enrichedOrder.visitLabel} • Drop: ${labInfo.name}`);
     setTxt('hc-rap-patient', `${enrichedOrder.patientName || 'Customer'} (${enrichedOrder.bookingId})`);
@@ -1877,7 +1929,7 @@ const HomeCollectionApp = {
       const testSummary = items.map(i => i.name || i.TestName || 'Diagnostic Test').join(', ') || 'Lab Checkup';
       const labInfo = this.extractDeliveryLabDetails(o);
       const distKm = this.computeOrderDistanceKm(o);
-      const distBadge = distKm !== null ? `📍 ${distKm} km away` : '📍 GPS Match Pending';
+      const distBadge = distKm !== null ? `📍 ${distKm} km away` : '📍 Location Ready';
       const daySlotTxt = this.formatBookingDateSlotLabel(o);
 
       return `
