@@ -1,13 +1,13 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.8.0
+ * Selfcare Diagnostics - Service Worker v25.9.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - Works reliably for both already-logged-in and newly-logged-in sessions
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
- * - Network-First fresh fetch for all core JS modules (cart.js, profile.js, blood.js, home-collection.js, etc.)
+ * - Network-First fresh fetch for all core JS/CSS modules (technician.js, pdf.js, cart.js, profile.js, blood.js, home-collection.js, etc.)
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -24,7 +24,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.8.0';
+const CACHE_VERSION = '25.9.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -528,7 +528,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-First for all core dynamic app scripts so updates reflect immediately
+  // Network-First for all core dynamic app scripts/styles so updates reflect immediately
   if (
     url.pathname.endsWith('/technician.js') ||
     url.pathname.endsWith('/technician.css') ||

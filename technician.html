@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="assets/css/global.css?v=6.8.0">
   <link rel="stylesheet" href="assets/css/components.css?v=6.8.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=6.8.0">
-  <link rel="stylesheet" href="assets/css/technician.css?v=7.0.0">
+  <link rel="stylesheet" href="assets/css/technician.css?v=7.2.0">
 
   <!-- Native Vector PDF Engine (jsPDF) & Razorpay Checkout -->
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -89,9 +89,17 @@
         <!-- 1. Patient Registration & Identification -->
         <section class="minimal-card glass-card-3d patient-reg-card">
           <div class="group-title-row">
-            <h4>Patient Registration</h4>
-            <span class="id-tag-pill" id="disp-patient-id-tag">ID: Auto</span>
+            <h4>Patient Registration <span id="active-patient-slot-badge" class="slot-indicator-pill">Patient #1</span></h4>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span class="id-tag-pill" id="disp-patient-id-tag">ID: Auto</span>
+              <button type="button" class="btn-add-patient-mini" id="btn-add-another-patient" onclick="TechnicianApp.addCurrentPatientAndStartNew()">
+                + Add Patient
+              </button>
+            </div>
           </div>
+
+          <!-- Queued / Saved Patients Collapsible Dropdowns -->
+          <div id="queued-patients-accordion-list" class="queued-patients-list" style="display: none;"></div>
 
           <div class="mobile-stack-grid">
             <div class="form-field-unit">
@@ -114,7 +122,7 @@
                   <option value="Dr.">Dr.</option>
                   <option value="Baby">Baby</option>
                 </select>
-                <input type="text" id="cust-name-input" placeholder="e.g. MOHAMED ADAMKANI A" style="flex: 1; min-width: 0;" required>
+                <input type="text" id="cust-name-input" class="patient-name-flex-input" placeholder="Enter patient full name" required>
               </div>
             </div>
           </div>
@@ -198,7 +206,7 @@
         <!-- 3. Billing Cart & Calculations -->
         <section class="minimal-card glass-card-3d inpage-cart-card">
           <div class="group-title-row">
-            <h4>Selected Tests & Packages</h4>
+            <h4>Selected Tests & Packages <span id="cart-patient-tag" class="cart-patient-subtag">(Patient #1)</span></h4>
             <span class="cart-pill-counter" id="inpage-cart-count">0 Items</span>
           </div>
 
@@ -571,6 +579,6 @@
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/technician.js?v=7.0.0"></script>
+  <script src="assets/js/technician.js?v=7.2.0"></script>
 </body>
 </html>
