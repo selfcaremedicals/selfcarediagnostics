@@ -1,8 +1,9 @@
 /* file: assets/css/technician.css */
 /**
- * Selfcare Diagnostics - Adaptive Lab Desk & Billing Styling v7.0.0
+ * Selfcare Diagnostics - Adaptive Lab Desk & Billing Styling v7.3.0
  * - Responsive Mobile App Shell + Full-Screen Desktop Workstation
- * - 3D Elevation, Glassmorphism & Smooth Micro-Animations
+ * - Compact Salutation + Full Name Box
+ * - Multi-Patient Collapsible Dropdown Queue + Select-to-Print
  * - Wallet Balance, Recharge, Total Billed Summary & Print Support
  */
 
@@ -431,6 +432,7 @@ html, body.tech-body-bg {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 11px;
+  gap: 6px;
 }
 
 .group-title-row h4 {
@@ -467,7 +469,176 @@ html, body.tech-body-bg {
 }
 
 /* =========================================================
-   3. FORM GRIDS & GLASS INPUTS
+   3. MULTI-PATIENT QUEUE, DROPDOWNS & SELECT-TO-PRINT
+   ========================================================= */
+.slot-indicator-pill {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--accent-emerald-dark);
+  background: rgba(7, 136, 102, 0.12);
+  border: 1px solid rgba(7, 136, 102, 0.3);
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.cart-patient-subtag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+
+.btn-add-patient-mini {
+  background: #FFFFFF;
+  color: #111827;
+  border: 1.5px solid #111827;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.18s var(--ease-spring), background-color 0.18s ease, color 0.18s ease;
+}
+
+.btn-add-patient-mini:hover {
+  background: #111827;
+  color: #FFFFFF;
+  transform: translateY(-1px);
+}
+
+.btn-add-patient-mini:active {
+  transform: scale(0.96);
+}
+
+.queued-patients-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.queued-patient-dropdown {
+  border: 1.5px solid var(--border-strong);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  overflow: hidden;
+  box-shadow: 0 4px 10px -4px rgba(15, 23, 42, 0.08);
+  animation: rowSlideIn 0.2s var(--ease-spring) both;
+}
+
+.queued-patient-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  background: rgba(243, 246, 245, 0.92);
+  user-select: none;
+}
+
+.queued-patient-header:hover {
+  background: rgba(7, 136, 102, 0.08);
+}
+
+.queued-patient-select-check {
+  width: 16px;
+  height: 16px;
+  accent-color: #111827;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.queued-patient-title-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.queued-patient-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queued-patient-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.queued-patient-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.btn-qp-mini {
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: #FFFFFF;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.btn-qp-mini.danger:hover {
+  background: #FEE2E2;
+  color: #DC2626;
+  border-color: #FCA5A5;
+}
+
+.queued-patient-body {
+  padding: 9px 11px;
+  border-top: 1px solid var(--border-color);
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: #FFFFFF;
+}
+
+.queued-patient-tests {
+  margin: 5px 0 0 0;
+  padding-left: 15px;
+  font-size: 10.5px;
+  color: var(--text-main);
+}
+
+.btn-select-to-print {
+  background: #FFFFFF;
+  color: #111827;
+  border: 1.5px solid #111827;
+  padding: 11px 12px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.2s var(--ease-spring), background-color 0.2s ease, color 0.2s ease;
+}
+
+.btn-select-to-print:hover {
+  background: #111827;
+  color: #FFFFFF;
+  transform: translateY(-1px);
+}
+
+.btn-select-to-print:active {
+  transform: scale(0.97);
+}
+
+/* =========================================================
+   4. FORM GRIDS, COMPACT SALUTATION & GLASS INPUTS
    ========================================================= */
 .mobile-stack-grid {
   display: flex;
@@ -477,12 +648,21 @@ html, body.tech-body-bg {
 
 .name-salutation-row {
   display: flex;
+  align-items: stretch;
   gap: 6px;
+  width: 100%;
 }
 
 .salutation-select {
-  width: 82px;
-  flex-shrink: 0;
+  width: 74px !important;
+  flex: 0 0 74px !important;
+  padding: 9px 6px !important;
+}
+
+.patient-name-flex-input {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
 }
 
 .mobile-2col-grid {
@@ -633,7 +813,7 @@ html, body.tech-body-bg {
 }
 
 /* =========================================================
-   4. SEARCH CATALOGUE & DROPDOWN
+   5. SEARCH CATALOGUE & DROPDOWN
    ========================================================= */
 .search-input-group {
   position: relative;
@@ -761,7 +941,7 @@ html, body.tech-body-bg {
 }
 
 /* =========================================================
-   5. BILLING CART, PAYMENT MODES & ACTIONS
+   6. BILLING CART, PAYMENT MODES & ACTIONS
    ========================================================= */
 .conflict-alert-strip {
   background: rgba(254, 242, 242, 0.94);
@@ -1057,7 +1237,8 @@ html, body.tech-body-bg {
 
 .cart-bottom-actions {
   display: flex;
-  gap: 8px;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 .btn-clear-cart {
@@ -1065,10 +1246,10 @@ html, body.tech-body-bg {
   color: var(--text-secondary);
   border: 1.5px solid var(--border-strong);
   font-weight: 700;
-  padding: 11px 14px;
+  padding: 11px 12px;
   border-radius: 10px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 11.5px;
   transition: transform 0.2s var(--ease-spring), background-color 0.2s ease;
 }
 
@@ -1083,12 +1264,13 @@ html, body.tech-body-bg {
 
 .primary-action-btn {
   flex: 1;
+  min-width: 140px;
   background: linear-gradient(145deg, #1F2937, #090D16);
   color: #FFFFFF;
   border: 2px solid #111827;
   padding: 11px 14px;
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
   cursor: pointer;
   text-align: center;
@@ -1112,7 +1294,7 @@ html, body.tech-body-bg {
 }
 
 /* =========================================================
-   6. TOTAL BILLED BANNER & PREVIOUS BILLS LIST
+   7. TOTAL BILLED BANNER & PREVIOUS BILLS LIST
    ========================================================= */
 .total-billed-banner {
   display: flex;
@@ -1274,7 +1456,7 @@ html, body.tech-body-bg {
 }
 
 /* =========================================================
-   7. MODALS & MONOCHROME A4 INVOICE SHEET
+   8. MODALS & MONOCHROME A4 INVOICE SHEET
    ========================================================= */
 .sia-modal-overlay {
   display: none;
