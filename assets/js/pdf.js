@@ -1,10 +1,12 @@
 /* file: assets/js/pdf.js */
 const PdfViewerApp = {
   booking: null,
+  batchBookings: [],
 
   async init() {
     const params = new URLSearchParams(window.location.search);
     const bookingId = String(params.get('bookingId') || '').trim();
+    this.batchBookings = this.loadBatchFromStorage(bookingId);
     this.booking = this.loadBookingFromStorage(bookingId);
 
     if (!this.booking && bookingId && navigator.onLine && typeof Api !== 'undefined') {
@@ -14,6 +16,10 @@ const PdfViewerApp = {
       } catch (e) {}
     }
 
+    if (!this.booking && this.batchBookings.length > 0) {
+      this.booking = this.batchBookings[0];
+    }
+
     if (!this.booking) {
       if (typeof Utils !== 'undefined' && Utils.showToast) {
         Utils.showToast('Invoice record not found.', 'error');
@@ -21,12 +27,84 @@ const PdfViewerApp = {
       return;
     }
 
+    this.renderBatchSwitcherBar();
+    this.applySourceContext(this.booking);
+    this.renderInvoice(this.booking);
+  },
+
+  loadBatchFromStorage(bookingId) {
+    try {
+      const rawBatch = JSON.parse(localStorage.getItem('selfcare_multi_print_batch') || '[]');
+      if (!Array.isArray(rawBatch) || rawBatch.length <= 1) return [];
+      if (!bookingId) return rawBatch;
+      const found = rawBatch.some(b => b && b.bookingId === bookingId);
+      return found ? rawBatch : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  renderBatchSwitcherBar() {
+    if (!Array.isArray(this.batchBookings) || this.batchBookings.length <= 1) return;
+
+    let bar = document.getElementById('pdf-batch-switcher-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'pdf-batch-switcher-bar';
+      bar.className = 'pdf-drive-strip no-print';
+      bar.style.background = '#F8FAFC';
+      bar.style.borderColor = '#111827';
+      bar.style.color = '#111827';
+      bar.style.flexWrap = 'wrap';
+      bar.style.gap = '6px';
+
+      const container = document.querySelector('.pdf-sheet-container');
+      if (container && container.parentNode) {
+        container.parentNode.insertBefore(bar, container);
+      }
+    }
+
+    const buttonsHtml = this.batchBookings.map((b, idx) => {
+      const isActive = this.booking && b.bookingId === this.booking.bookingId;
+      const pName = String(b.patientName || `Patient ${idx + 1}`).trim();
+      return `
+        <button type="button"
+                class="pdf-btn ${isActive ? 'pdf-btn-dark' : 'pdf-btn-outline'}"
+                style="padding: 6px 10px; font-size: 11px;"
+                onclick="PdfViewerApp.switchToBatchBill('${this.escapeHtml(b.bookingId)}')">
+          #${idx + 1} ${this.escapeHtml(pName)} (${this.escapeHtml(b.bookingId)})
+        </button>
+      `;
+    }).join('');
+
+    bar.innerHTML = `
+      <strong style="font-size: 11px;">Generated Bills (${this.batchBookings.length}):</strong>
+      <div style="display: flex; gap: 6px; flex-wrap: wrap;">${buttonsHtml}</div>
+    `;
+  },
+
+  switchToBatchBill(bookingId) {
+    const target = this.batchBookings.find(b => b && b.bookingId === bookingId);
+    if (!target) return;
+    this.booking = target;
+    try {
+      localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(target));
+    } catch (e) {}
+    this.renderBatchSwitcherBar();
     this.applySourceContext(this.booking);
     this.renderInvoice(this.booking);
   },
 
   loadBookingFromStorage(bookingId) {
     try {
+      if (bookingId) {
+        const batch = JSON.parse(localStorage.getItem('selfcare_multi_print_batch') || '[]');
+        if (Array.isArray(batch)) {
+          const matchedBatch = batch.find(b => b && b.bookingId === bookingId);
+          if (matchedBatch) return matchedBatch;
+        }
+      }
+
       const last = JSON.parse(localStorage.getItem('selfcare_last_generated_receipt') || 'null');
       if (last && (!bookingId || last.bookingId === bookingId)) return last;
 
@@ -136,16 +214,24 @@ const PdfViewerApp = {
     set('pdf-offer-disc', `- Rs. ${offerDisc}`);
 
     const vipRow = document.getElementById('pdf-vip-row');
-    if (vipDisc > 0 && vipRow) {
-      vipRow.style.display = 'flex';
-      set('pdf-vip-disc', `- Rs. ${vipDisc}`);
+    if (vipRow) {
+      if (vipDisc > 0) {
+        vipRow.style.display = 'flex';
+        set('pdf-vip-disc', `- Rs. ${vipDisc}`);
+      } else {
+        vipRow.style.display = 'none';
+      }
     }
 
     const coupRow = document.getElementById('pdf-coupon-row');
-    if (coupDisc > 0 && coupRow) {
-      coupRow.style.display = 'flex';
-      set('pdf-coupon-lbl', b.couponCode ? `Coupon (${b.couponCode})` : 'Coupon Discount');
-      set('pdf-coupon-disc', `- Rs. ${coupDisc}`);
+    if (coupRow) {
+      if (coupDisc > 0) {
+        coupRow.style.display = 'flex';
+        set('pdf-coupon-lbl', b.couponCode ? `Coupon (${b.couponCode})` : 'Coupon Discount');
+        set('pdf-coupon-disc', `- Rs. ${coupDisc}`);
+      } else {
+        coupRow.style.display = 'none';
+      }
     }
 
     set('pdf-doorstep', doorstep > 0 ? `+ Rs. ${doorstep}` : 'FREE');
@@ -153,11 +239,15 @@ const PdfViewerApp = {
     set('pdf-pay-mode', b.paymentMode || 'CASH');
     set('pdf-pay-status', b.paymentStatus || 'PAID');
 
-    if (b.receiptDriveUrl) {
-      const strip = document.getElementById('pdf-drive-status-bar');
-      const link = document.getElementById('pdf-drive-open-link');
-      if (strip) strip.style.display = 'flex';
-      if (link) link.href = b.receiptDriveUrl;
+    const strip = document.getElementById('pdf-drive-status-bar');
+    const link = document.getElementById('pdf-drive-open-link');
+    if (strip && link) {
+      if (b.receiptDriveUrl) {
+        strip.style.display = 'flex';
+        link.href = b.receiptDriveUrl;
+      } else {
+        strip.style.display = 'none';
+      }
     }
   },
 

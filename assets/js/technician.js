@@ -1,13 +1,12 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v7.1.0
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v7.3.0
  * Features:
- * 1. Pure Lab Desk Billing ONLY (Zero Home Collection logic or cross-page leakage).
- * 2. B2B + 20% Required Wallet Calculation (hidden as a single required wallet amount in staff UI).
- * 3. Full Required Wallet Deduction upon bill generation + strict low-balance blocking & recharge.
- * 4. Total Billed Price counter on Previous Lab Bills.
- * 5. PDF uploaded to Drive & routed to pdf.html?bookingId=... (matching newbookings.js flow).
- * 6. Strictly Local DOB & Date parsing (prevents 1-day UTC timezone shift).
+ * 1. Pure Lab Desk Billing ONLY (Isolated from Customer & Home Collection navigation).
+ * 2. Multi-Patient Collapsible Dropdown Queue + Per-Patient Select Checkbox + Select-to-Print.
+ * 3. Separate Bills & Separate PDFs generated per patient.
+ * 4. B2B + 20% Required Wallet Calculation & Full Deduction + Recharge.
+ * 5. Strictly Local DOB & Date parsing (prevents 1-day UTC timezone shift).
  */
 
 const TechnicianApp = {
@@ -20,7 +19,11 @@ const TechnicianApp = {
   isSyncingCatalogue: false,
   walletBalance: 0,
 
-  // Lab Cart & Membership State
+  // Multi-Patient Queue State (Saved patients waiting in collapsible dropdowns)
+  queuedPatients: [],
+  expandedQueuedIndex: null,
+
+  // Active Patient Lab Cart & Membership State
   inPageCart: [],
   selectedCustomer: null,
   activeMembership: null,
@@ -29,6 +32,7 @@ const TechnicianApp = {
   activeCashTendered: 0,
   activeChangeReturned: 0,
   lastGeneratedBooking: null,
+  lastGeneratedBatchIds: [],
 
   // Family Picker Single-Trigger State
   lookupMembersList: [],
@@ -41,6 +45,7 @@ const TechnicianApp = {
   linkCountdownTimer: null,
   linkPollingInterval: null,
   pendingBookingData: null,
+  pendingBatchList: null,
   isFinalizingOnlineBill: false,
 
   doctorList: [
@@ -56,12 +61,15 @@ const TechnicianApp = {
   ],
 
   async init() {
+    this.installStandaloneNavigationGuard();
     if (!this.checkSessionAndAuth()) return;
+    this.injectSelectToPrintButton();
     this.loadWalletBalance();
     this.injectFamilyPickerModal();
     this.initHistoryDateFilter();
     this.loadDoctorDirectory();
     this.loadPreviousBills();
+    this.renderQueuedPatientsList();
     await this.loadCatalogueData();
     this.renderWalletAndCheckoutState();
 
@@ -74,6 +82,37 @@ const TechnicianApp = {
     });
   },
 
+  /* =========================================================
+     0A. STANDALONE TECHNICIAN PAGE GUARD (NO CUSTOMER/HC REDIRECT)
+     ========================================================= */
+  installStandaloneNavigationGuard() {
+    try {
+      if (window.history && typeof window.history.pushState === 'function') {
+        window.history.pushState({ techStandalone: true }, '', window.location.href);
+        window.addEventListener('popstate', () => {
+          const currentFile = (window.location.pathname.split('/').pop() || '').toLowerCase();
+          if (currentFile === 'technician.html' || currentFile === '') {
+            window.history.pushState({ techStandalone: true }, '', window.location.href);
+            this.renderWalletAndCheckoutState();
+          }
+        });
+      }
+    } catch (e) {}
+  },
+
+  injectSelectToPrintButton() {
+    const actionsRow = document.querySelector('.cart-bottom-actions');
+    if (!actionsRow || document.getElementById('btn-select-to-print')) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-select-to-print';
+    btn.className = 'btn-select-to-print';
+    btn.textContent = 'Select to Print';
+    btn.onclick = () => this.handleSelectToPrint();
+    actionsRow.insertBefore(btn, actionsRow.firstChild);
+  },
+
   getLocalYmd(dateObj = new Date()) {
     const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
     const y = dt.getFullYear();
@@ -83,7 +122,352 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     0. LAB WALLET (B2B + 20% FULL DEDUCTION & RECHARGE)
+     0B. MULTI-PATIENT QUEUE, DROPDOWN & SELECT-TO-PRINT
+     ========================================================= */
+  captureCurrentPatientDraft() {
+    const mobile = String(document.getElementById('cust-mobile-input')?.value || '').trim();
+    const salutation = document.getElementById('cust-salutation-select')?.value || 'Mr.';
+    const name = String(document.getElementById('cust-name-input')?.value || '').trim();
+    const age = String(document.getElementById('cust-age-input')?.value || '').trim();
+    const dob = this.normalizeDobForDateInput(document.getElementById('cust-dob-input')?.value || '');
+    const gender = document.getElementById('cust-gender-select')?.value || 'Male';
+    const email = String(document.getElementById('cust-email-input')?.value || '').trim();
+    const doctor = String(document.getElementById('cust-doctor-input')?.value || '').trim();
+
+    const totalMrp = this.inPageCart.reduce((sum, it) => sum + Number(it.mrp || it.price || 0), 0);
+    const subtotal = this.inPageCart.reduce((sum, it) => sum + Number(it.price || 0), 0);
+    const { membershipDiscount, couponDiscount } = this.calculateDiscountsForSubtotal(subtotal);
+    const finalAmount = Math.max(0, subtotal - membershipDiscount - couponDiscount);
+    const walletReq = this.calculateCartWalletRequirement(this.inPageCart);
+
+    return {
+      selectedForPrint: true,
+      mobile,
+      salutation,
+      rawName: name,
+      name: name ? `${salutation} ${name}` : '',
+      age,
+      dob,
+      gender,
+      email,
+      doctor,
+      itemsSnapshot: [...this.inPageCart],
+      totalMrp,
+      subtotal,
+      membershipDiscount,
+      couponDiscount,
+      couponCode: this.appliedCoupon?.code || '',
+      couponLabel: this.appliedCoupon?.label || '',
+      isReferralDiscount: Boolean(this.appliedCoupon?.isReferral),
+      finalAmount,
+      b2bCost: walletReq.baseB2bTotal,
+      walletDeductAmount: walletReq.requiredWalletTotal,
+      extraMarginAmount: Math.max(0, walletReq.requiredWalletTotal - walletReq.baseB2bTotal),
+      paymentMode: this.currentPaymentMode,
+      cashTendered: this.activeCashTendered,
+      changeReturned: this.activeChangeReturned,
+      activeMembership: this.activeMembership ? { ...this.activeMembership } : null
+    };
+  },
+
+  validatePatientDraft(draft, focusField = true) {
+    if (draft.mobile.length !== 10) {
+      Utils.showToast('Please enter a valid 10-digit mobile number', 'error');
+      if (focusField) document.getElementById('cust-mobile-input')?.focus();
+      return false;
+    }
+    if (!draft.rawName) {
+      Utils.showToast('Please enter patient full name', 'error');
+      if (focusField) document.getElementById('cust-name-input')?.focus();
+      return false;
+    }
+    if (!draft.dob) {
+      Utils.showToast('Date of Birth (DOB) is mandatory', 'error');
+      if (focusField) document.getElementById('cust-dob-input')?.focus();
+      return false;
+    }
+    if (!draft.age) {
+      Utils.showToast('Please enter patient age', 'error');
+      if (focusField) document.getElementById('cust-age-input')?.focus();
+      return false;
+    }
+    if (!draft.doctor) {
+      Utils.showToast('Referring Doctor / Hospital is mandatory', 'error');
+      if (focusField) document.getElementById('cust-doctor-input')?.focus();
+      return false;
+    }
+    if (!draft.itemsSnapshot || draft.itemsSnapshot.length === 0) {
+      Utils.showToast('Please add at least one test/package for this patient', 'error');
+      if (focusField) document.getElementById('catalogue-search-input')?.focus();
+      return false;
+    }
+    return true;
+  },
+
+  resetFormForNewPatient(keepMobile = '') {
+    this.familyPopupShownForMobile = '';
+    this.activeMembership = null;
+    this.appliedCoupon = null;
+    this.activeCashTendered = 0;
+    this.activeChangeReturned = 0;
+
+    const mobileEl = document.getElementById('cust-mobile-input');
+    const salEl = document.getElementById('cust-salutation-select');
+    const nameEl = document.getElementById('cust-name-input');
+    const dobEl = document.getElementById('cust-dob-input');
+    const ageEl = document.getElementById('cust-age-input');
+    const genderEl = document.getElementById('cust-gender-select');
+    const emailEl = document.getElementById('cust-email-input');
+    const docEl = document.getElementById('cust-doctor-input');
+    const idTag = document.getElementById('disp-patient-id-tag');
+    const coupInput = document.getElementById('lab-coupon-code-input');
+    const coupMsg = document.getElementById('coupon-status-msg');
+    const cashInput = document.getElementById('cash-tendered-input');
+
+    if (mobileEl) mobileEl.value = keepMobile;
+    if (salEl) salEl.value = 'Mr.';
+    if (nameEl) nameEl.value = '';
+    if (dobEl) dobEl.value = '';
+    if (ageEl) ageEl.value = '27';
+    if (genderEl) genderEl.value = 'Male';
+    if (emailEl) emailEl.value = '';
+    if (docEl) docEl.value = '';
+    if (idTag) {
+      idTag.className = 'id-tag-pill';
+      idTag.textContent = 'ID: Auto';
+    }
+    if (coupInput) coupInput.value = '';
+    if (coupMsg) coupMsg.style.display = 'none';
+    if (cashInput) cashInput.value = '';
+
+    this.inPageCart = [];
+    this.renderInPageCart();
+    this.updatePatientSlotIndicators();
+  },
+
+  addCurrentPatientAndStartNew() {
+    const draft = this.captureCurrentPatientDraft();
+    if (!this.validatePatientDraft(draft, true)) return;
+
+    this.saveDoctorToDirectory(draft.doctor);
+    this.queuedPatients.push(draft);
+    this.expandedQueuedIndex = null;
+
+    const sameMobile = draft.mobile;
+    this.resetFormForNewPatient(sameMobile);
+    this.renderQueuedPatientsList();
+
+    Utils.showToast(`Patient #${this.queuedPatients.length} collapsed into dropdown. Enter new patient details.`, 'success');
+    if (sameMobile.length === 10) {
+      this.handleCustomerMobileLookup(sameMobile);
+    }
+  },
+
+  toggleQueuedPatientDropdown(idx) {
+    this.expandedQueuedIndex = (this.expandedQueuedIndex === idx) ? null : idx;
+    this.renderQueuedPatientsList();
+  },
+
+  toggleQueuedPatientSelection(idx, checked, event) {
+    if (event) event.stopPropagation();
+    if (this.queuedPatients[idx]) {
+      this.queuedPatients[idx].selectedForPrint = Boolean(checked);
+      this.renderWalletAndCheckoutState();
+    }
+  },
+
+  loadQueuedPatientToForm(idx, event) {
+    if (event) event.stopPropagation();
+    const target = this.queuedPatients[idx];
+    if (!target) return;
+
+    const currentDraft = this.captureCurrentPatientDraft();
+    const hasCurrentWork = Boolean(currentDraft.rawName || currentDraft.itemsSnapshot.length > 0);
+
+    this.queuedPatients.splice(idx, 1);
+    if (hasCurrentWork) {
+      this.queuedPatients.push(currentDraft);
+    }
+
+    document.getElementById('cust-mobile-input').value = target.mobile || '';
+    document.getElementById('cust-salutation-select').value = target.salutation || 'Mr.';
+    document.getElementById('cust-name-input').value = target.rawName || '';
+    document.getElementById('cust-dob-input').value = target.dob || '';
+    document.getElementById('cust-age-input').value = target.age || '';
+    document.getElementById('cust-gender-select').value = target.gender || 'Male';
+    document.getElementById('cust-email-input').value = target.email || '';
+    document.getElementById('cust-doctor-input').value = target.doctor || '';
+
+    this.activeMembership = target.activeMembership || null;
+    this.appliedCoupon = target.couponCode ? {
+      code: target.couponCode,
+      label: target.couponLabel || `Coupon (${target.couponCode})`,
+      isReferral: Boolean(target.isReferralDiscount)
+    } : null;
+    const coupInput = document.getElementById('lab-coupon-code-input');
+    if (coupInput) coupInput.value = target.couponCode || '';
+
+    this.inPageCart = [...(target.itemsSnapshot || [])];
+    this.expandedQueuedIndex = null;
+    this.renderQueuedPatientsList();
+    this.renderInPageCart();
+    this.updatePatientSlotIndicators();
+    Utils.showToast(`Opened ${target.name} for verification`, 'info');
+  },
+
+  removeQueuedPatient(idx, event) {
+    if (event) event.stopPropagation();
+    this.queuedPatients.splice(idx, 1);
+    if (this.expandedQueuedIndex === idx) this.expandedQueuedIndex = null;
+    this.renderQueuedPatientsList();
+    this.updatePatientSlotIndicators();
+    this.renderWalletAndCheckoutState();
+  },
+
+  updatePatientSlotIndicators() {
+    const slotNum = this.queuedPatients.length + 1;
+    const badge = document.getElementById('active-patient-slot-badge');
+    const cartTag = document.getElementById('cart-patient-tag');
+    if (badge) badge.textContent = `Patient #${slotNum}`;
+    if (cartTag) cartTag.textContent = `(Patient #${slotNum})`;
+  },
+
+  renderQueuedPatientsList() {
+    const listEl = document.getElementById('queued-patients-accordion-list');
+    if (!listEl) return;
+
+    if (!this.queuedPatients || this.queuedPatients.length === 0) {
+      listEl.style.display = 'none';
+      listEl.innerHTML = '';
+      this.updatePatientSlotIndicators();
+      return;
+    }
+
+    listEl.style.display = 'flex';
+    listEl.innerHTML = this.queuedPatients.map((p, idx) => {
+      const isOpen = this.expandedQueuedIndex === idx;
+      const isSelected = p.selectedForPrint !== false;
+      const testNames = (p.itemsSnapshot || []).map(i => i.name);
+
+      return `
+        <div class="queued-patient-dropdown">
+          <div class="queued-patient-header" onclick="TechnicianApp.toggleQueuedPatientDropdown(${idx})">
+            <input type="checkbox" class="queued-patient-select-check"
+                   ${isSelected ? 'checked' : ''}
+                   title="Select patient to print bill"
+                   onclick="event.stopPropagation()"
+                   onchange="TechnicianApp.toggleQueuedPatientSelection(${idx}, this.checked, event)">
+            <div class="queued-patient-title-wrap">
+              <span class="queued-patient-title">
+                ${isOpen ? '▾' : '▸'} Patient #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(p.age)}Y / ${Utils.escapeHtml(p.gender)})
+              </span>
+              <span class="queued-patient-sub">
+                +91 ${Utils.escapeHtml(p.mobile)} • ${testNames.length} Tests • ${Utils.formatCurrency(p.finalAmount)}
+              </span>
+            </div>
+            <div class="queued-patient-actions">
+              <button type="button" class="btn-qp-mini" onclick="TechnicianApp.loadQueuedPatientToForm(${idx}, event)">View/Edit</button>
+              <button type="button" class="btn-qp-mini danger" onclick="TechnicianApp.removeQueuedPatient(${idx}, event)">✕</button>
+            </div>
+          </div>
+          ${isOpen ? `
+            <div class="queued-patient-body">
+              <div><strong>DOB:</strong> ${Utils.escapeHtml(this.formatDobDisplay(p.dob) || '-')} | <strong>Ref. Dr:</strong> ${Utils.escapeHtml(p.doctor || 'Self')}</div>
+              <div><strong>Bill Amount:</strong> <strong>${Utils.formatCurrency(p.finalAmount)}</strong> (${Utils.escapeHtml(p.paymentMode)})</div>
+              <ul class="queued-patient-tests">
+                ${testNames.map(t => `<li>${Utils.escapeHtml(t)}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+    this.updatePatientSlotIndicators();
+  },
+
+  collectSelectedPatientsForBilling(onlySelected = true) {
+    const selectedFromQueue = this.queuedPatients.filter(p => !onlySelected || p.selectedForPrint !== false);
+    const currentDraft = this.captureCurrentPatientDraft();
+    const hasCurrentInput = Boolean(currentDraft.rawName || currentDraft.itemsSnapshot.length > 0);
+
+    const list = [...selectedFromQueue];
+
+    if (hasCurrentInput) {
+      if (!this.validatePatientDraft(currentDraft, true)) return null;
+      list.push(currentDraft);
+    }
+
+    if (list.length === 0) {
+      Utils.showToast('Please select or enter at least one patient with tests', 'error');
+      return null;
+    }
+
+    return list;
+  },
+
+  async handleSelectToPrint() {
+    const selectedPatients = this.collectSelectedPatientsForBilling(true);
+    if (!selectedPatients) return;
+
+    const totalWalletNeeded = selectedPatients.reduce((sum, p) => {
+      const req = this.calculateCartWalletRequirement(p.itemsSnapshot || []);
+      return sum + Number(p.walletDeductAmount ?? req.requiredWalletTotal);
+    }, 0);
+
+    if (this.walletBalance < totalWalletNeeded) {
+      Utils.showToast(`Insufficient Wallet Balance (${Utils.formatCurrency(totalWalletNeeded)} needed for ${selectedPatients.length} bills)`, 'error');
+      this.openWalletModal(totalWalletNeeded - this.walletBalance);
+      return;
+    }
+
+    if (this.currentPaymentMode === 'CASH') {
+      const totalGrand = selectedPatients.reduce((sum, p) => sum + Number(p.finalAmount || 0), 0);
+      const cashTendered = this.activeCashTendered;
+      if (!cashTendered || cashTendered < totalGrand) {
+        Utils.showToast(`Please enter cash received (at least ${Utils.formatCurrency(totalGrand)} for ${selectedPatients.length} bills)`, 'error');
+        document.getElementById('cash-tendered-input')?.focus();
+        return;
+      }
+    }
+
+    const generatedRecords = [];
+    for (const p of selectedPatients) {
+      this.saveDoctorToDirectory(p.doctor);
+      const rec = await this.finalizeAndStoreBooking({
+        ...p,
+        bookingId: `SCDLAB${Math.floor(100000 + Math.random() * 900000)}`,
+        paymentMode: this.currentPaymentMode === 'UPI_QR' ? 'COUNTER_UPI_QR' : (this.currentPaymentMode === 'LINK' ? 'ONLINE_RAZORPAY' : 'CASH'),
+        paymentStatus: 'PAID'
+      }, { skipRedirect: true, skipReset: true });
+
+      if (rec) generatedRecords.push(rec);
+    }
+
+    if (generatedRecords.length === 0) return;
+
+    // Remove billed patients from queue & clear form
+    const billedNames = new Set(selectedPatients.map(sp => `${sp.mobile}_${sp.rawName.toLowerCase()}`));
+    this.queuedPatients = this.queuedPatients.filter(qp => !billedNames.has(`${qp.mobile}_${String(qp.rawName || '').toLowerCase()}`));
+    this.expandedQueuedIndex = null;
+    this.renderQueuedPatientsList();
+    this.resetFormForNewPatient('');
+
+    this.lastGeneratedBatchIds = generatedRecords.map(r => r.bookingId);
+    this.lastGeneratedBooking = generatedRecords[generatedRecords.length - 1];
+    try {
+      localStorage.setItem('selfcare_multi_print_batch', JSON.stringify(generatedRecords));
+      localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(this.lastGeneratedBooking));
+    } catch (e) {}
+
+    Utils.showToast(`${generatedRecords.length} separate bills generated! Opening print view...`, 'success');
+    this.renderReceiptModal(this.lastGeneratedBooking);
+    requestAnimationFrame(() => {
+      window.print();
+    });
+  },
+
+  /* =========================================================
+     1. LAB WALLET (B2B + 20% FULL DEDUCTION & RECHARGE)
      ========================================================= */
   getWalletStorageKey() {
     const staffKey = String(this.currentTech?.staffId || this.currentTech?.id || 'DEFAULT').trim();
@@ -157,7 +541,14 @@ const TechnicianApp = {
   },
 
   renderWalletAndCheckoutState() {
-    const { requiredWalletTotal, isSufficient, shortfall } = this.calculateCartWalletRequirement();
+    const currentReq = this.calculateCartWalletRequirement(this.inPageCart);
+    const queuedWalletTotal = (this.queuedPatients || [])
+      .filter(p => p.selectedForPrint !== false)
+      .reduce((sum, p) => sum + Number(p.walletDeductAmount || 0), 0);
+
+    const requiredWalletTotal = currentReq.requiredWalletTotal + queuedWalletTotal;
+    const isSufficient = this.walletBalance >= requiredWalletTotal;
+    const shortfall = Math.max(0, requiredWalletTotal - this.walletBalance);
 
     const hdrBalEl = document.getElementById('header-wallet-balance');
     const bigBalEl = document.getElementById('disp-wallet-balance-big');
@@ -173,7 +564,7 @@ const TechnicianApp = {
     if (billReqEl) billReqEl.textContent = Utils.formatCurrency(requiredWalletTotal);
     if (billAvailEl) billAvailEl.textContent = Utils.formatCurrency(this.walletBalance);
 
-    const hasItems = this.inPageCart.length > 0;
+    const hasItems = this.inPageCart.length > 0 || queuedWalletTotal > 0;
     if (alertBanner) {
       if (hasItems && !isSufficient) {
         alertBanner.style.display = 'block';
@@ -301,7 +692,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     1. SESSION-PROTECTED STAFF AUTHENTICATION
+     2. SESSION-PROTECTED STAFF AUTHENTICATION
      ========================================================= */
   checkSessionAndAuth() {
     let rawTech =
@@ -413,12 +804,6 @@ const TechnicianApp = {
     };
 
     localStorage.setItem('selfcare_active_tech', JSON.stringify(this.currentTech));
-    localStorage.setItem('selfcare_captain_session', JSON.stringify({
-      id: this.currentTech.id,
-      name: this.currentTech.name,
-      mobile: String(branchPhone).replace(/\D/g, '').slice(-10),
-      zone: this.currentTech.zone
-    }));
 
     const nameEl = document.getElementById('tech-display-name');
     const branchEl = document.getElementById('tech-display-branch');
@@ -443,7 +828,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     2. SALUTATION -> GENDER AUTO-SELECTION RULE
+     3. SALUTATION -> GENDER AUTO-SELECTION RULE
      ========================================================= */
   handleSalutationChange(salutation) {
     const genderSelect = document.getElementById('cust-gender-select');
@@ -458,7 +843,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     3. STRICT LOCAL DOB NORMALIZER & AGE AUTO-CALCULATION
+     4. STRICT LOCAL DOB NORMALIZER & AGE AUTO-CALCULATION
      ========================================================= */
   normalizeDobForDateInput(rawDob) {
     if (!rawDob) return '';
@@ -516,7 +901,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     4. SEARCH ENGINE
+     5. SEARCH ENGINE
      ========================================================= */
   escapeRegExp(str) {
     return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -635,7 +1020,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     5. BACKEND & CACHE SYNC
+     6. BACKEND & CACHE SYNC
      ========================================================= */
   async loadCatalogueData() {
     try {
@@ -735,7 +1120,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     6. CART, CONFLICT VALIDATOR, COUPON/REFERRAL & VIP DISCOUNT
+     7. CART, CONFLICT VALIDATOR, COUPON/REFERRAL & VIP DISCOUNT
      ========================================================= */
   checkCartConflict(newItem) {
     const alertBox = document.getElementById('cart-conflict-alert-box');
@@ -958,7 +1343,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     7. SINGLE-TRIGGER CUSTOMER + FAMILY MEMBERS POPUP
+     8. SINGLE-TRIGGER CUSTOMER + FAMILY MEMBERS POPUP
      ========================================================= */
   injectFamilyPickerModal() {
     if (document.getElementById('family-member-picker-modal')) return;
@@ -1204,9 +1589,10 @@ const TechnicianApp = {
     const localMembers = this.collectLocalCustomerAndFamily(mobile);
     if (localMembers.length > 0) {
       this.lookupMembersList = localMembers;
-      this.applySelectedPersonToForm(localMembers[0], mobile);
       if (localMembers.length > 1) {
         this.openFamilyMemberSelectModal(mobile, false);
+      } else {
+        this.applySelectedPersonToForm(localMembers[0], mobile);
       }
     } else {
       this.activeMembership = null;
@@ -1274,16 +1660,16 @@ const TechnicianApp = {
             familyMembers: cloudMembers.slice(1)
           }));
 
-          const currentNameVal = String(document.getElementById('cust-name-input')?.value || '').trim();
-          if (!currentNameVal || currentNameVal.toLowerCase() === cloudMembers[0].name.toLowerCase()) {
-            this.applySelectedPersonToForm(cloudMembers[0], mobile);
-          }
-
           if (cloudMembers.length > 1) {
             if (this.familyPopupShownForMobile !== mobile) {
               this.openFamilyMemberSelectModal(mobile, false);
             } else {
               this.renderFamilyPickerList(mobile);
+            }
+          } else {
+            const currentNameVal = String(document.getElementById('cust-name-input')?.value || '').trim();
+            if (!currentNameVal) {
+              this.applySelectedPersonToForm(cloudMembers[0], mobile);
             }
           }
         }
@@ -1292,7 +1678,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     8. REFERRING DOCTOR DIRECTORY & PRESETS
+     9. REFERRING DOCTOR DIRECTORY & PRESETS
      ========================================================= */
   loadDoctorDirectory() {
     try {
@@ -1357,7 +1743,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     9. PAYMENT MODE & CASH RECONCILIATION
+     10. PAYMENT MODE & CASH RECONCILIATION
      ========================================================= */
   handlePaymentModeChange(mode) {
     this.currentPaymentMode = mode;
@@ -1398,92 +1784,31 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     10. CHECKOUT ENGINE (WITH WALLET BALANCE GUARD & MANDATORY FIELDS)
+     11. CHECKOUT ENGINE (MULTI-PATIENT SEPARATE BILLS)
      ========================================================= */
   handleCheckoutClick() {
-    if (this.inPageCart.length === 0) {
-      Utils.showToast('Please add at least one test to bill', 'error');
+    const patientsToBill = this.collectSelectedPatientsForBilling(false);
+    if (!patientsToBill) return;
+
+    const totalWalletNeeded = patientsToBill.reduce((sum, p) => {
+      const req = this.calculateCartWalletRequirement(p.itemsSnapshot || []);
+      return sum + Number(p.walletDeductAmount ?? req.requiredWalletTotal);
+    }, 0);
+
+    if (this.walletBalance < totalWalletNeeded) {
+      Utils.showToast(`Insufficient Wallet Balance (Required ${Utils.formatCurrency(totalWalletNeeded)})`, 'error');
+      this.openWalletModal(totalWalletNeeded - this.walletBalance);
       return;
     }
 
-    const walletReq = this.calculateCartWalletRequirement();
-    if (!walletReq.isSufficient) {
-      Utils.showToast(`Insufficient Wallet Balance (Required ${Utils.formatCurrency(walletReq.requiredWalletTotal)})`, 'error');
-      this.openWalletModal(walletReq.shortfall);
-      return;
-    }
+    const totalGrand = patientsToBill.reduce((sum, p) => sum + Number(p.finalAmount || 0), 0);
+    const primaryPatient = patientsToBill[patientsToBill.length - 1];
 
-    const mobile = document.getElementById('cust-mobile-input').value.trim();
-    const salutation = document.getElementById('cust-salutation-select').value;
-    const name = document.getElementById('cust-name-input').value.trim();
-    const age = document.getElementById('cust-age-input').value.trim();
-    const dob = this.normalizeDobForDateInput(document.getElementById('cust-dob-input').value.trim());
-    const gender = document.getElementById('cust-gender-select').value;
-    const email = document.getElementById('cust-email-input').value.trim();
-    const doctor = document.getElementById('cust-doctor-input').value.trim();
-
-    if (mobile.length !== 10) {
-      Utils.showToast('Please enter a valid 10-digit mobile number', 'error');
-      document.getElementById('cust-mobile-input')?.focus();
-      return;
-    }
-
-    if (!name) {
-      Utils.showToast('Please enter patient full name', 'error');
-      document.getElementById('cust-name-input')?.focus();
-      return;
-    }
-
-    if (!dob) {
-      Utils.showToast('Date of Birth (DOB) is mandatory', 'error');
-      document.getElementById('cust-dob-input')?.focus();
-      return;
-    }
-
-    if (!age) {
-      Utils.showToast('Please enter patient age', 'error');
-      document.getElementById('cust-age-input')?.focus();
-      return;
-    }
-
-    if (!doctor) {
-      Utils.showToast('Referring Doctor / Hospital is mandatory (or tap Self / Walk-In)', 'error');
-      document.getElementById('cust-doctor-input')?.focus();
-      return;
-    }
-
-    const totalMrp = this.inPageCart.reduce((sum, it) => sum + it.mrp, 0);
-    const subtotal = this.inPageCart.reduce((sum, it) => sum + it.price, 0);
-    const { membershipDiscount, couponDiscount } = this.calculateDiscountsForSubtotal(subtotal);
-    const finalAmount = Math.max(0, subtotal - membershipDiscount - couponDiscount);
-    const walletDeductAmount = walletReq.requiredWalletTotal;
-    const extraMarginAmount = Math.max(0, walletDeductAmount - walletReq.baseB2bTotal);
-
-    this.pendingBookingData = {
-      bookingId: `SCDLAB${Math.floor(100000 + Math.random() * 900000)}`,
-      salutation,
-      name: `${salutation} ${name}`,
-      rawName: name,
-      mobile,
-      age,
-      dob,
-      gender,
-      email,
-      doctor,
-      referringDoctor: doctor,
-      doctorName: doctor,
-      itemsSnapshot: [...this.inPageCart],
-      finalAmount,
-      totalMrp,
-      subtotal,
-      membershipDiscount,
-      couponDiscount,
-      couponCode: this.appliedCoupon?.code || '',
-      couponLabel: this.appliedCoupon?.label || '',
-      isReferralDiscount: Boolean(this.appliedCoupon?.isReferral),
-      b2bCost: walletReq.baseB2bTotal,
-      walletDeductAmount,
-      extraMarginAmount,
+    this.pendingBatchList = patientsToBill.map((p, idx) => ({
+      ...p,
+      bookingId: `SCDLAB${Math.floor(100000 + Math.random() * 900000)}_${idx + 1}`.replace(/_(\d+)$/, (_, n) => String(Number(n) - 1 === 0 ? '' : '')),
+      referringDoctor: p.doctor,
+      doctorName: p.doctor,
       billedByTechId: this.currentTech?.staffId || 'SCDTECH001',
       billedByTechName: this.currentTech?.name || 'Mohamed Adamkani',
       technicianName: this.currentTech?.name || 'Mohamed Adamkani',
@@ -1493,26 +1818,38 @@ const TechnicianApp = {
       branchAddress: this.currentTech?.branchAddress,
       branchPhone: this.currentTech?.branchPhone,
       branchGstin: this.currentTech?.branchGstin
+    }));
+
+    // Ensure unique SCDLAB 6-digit IDs for each bill
+    this.pendingBatchList.forEach(item => {
+      item.bookingId = `SCDLAB${Math.floor(100000 + Math.random() * 900000)}`;
+    });
+
+    this.pendingBookingData = {
+      ...this.pendingBatchList[this.pendingBatchList.length - 1],
+      finalAmount: totalGrand,
+      rawName: primaryPatient.rawName,
+      name: patientsToBill.length > 1 ? `${patientsToBill.length} Patients (${primaryPatient.name})` : primaryPatient.name
     };
 
     if (this.currentPaymentMode === 'CASH') {
       const cashTendered = this.activeCashTendered;
-      if (!cashTendered || cashTendered < finalAmount) {
-        Utils.showToast(`Please enter cash tendered. Customer must give at least ${Utils.formatCurrency(finalAmount)}`, 'error');
+      if (!cashTendered || cashTendered < totalGrand) {
+        Utils.showToast(`Please enter cash tendered. Customer must give at least ${Utils.formatCurrency(totalGrand)}`, 'error');
         document.getElementById('cash-tendered-input')?.focus();
         return;
       }
 
       document.getElementById('conf-cash-tendered').textContent = Utils.formatCurrency(cashTendered);
-      document.getElementById('conf-grand-total').textContent = Utils.formatCurrency(finalAmount);
+      document.getElementById('conf-grand-total').textContent = Utils.formatCurrency(totalGrand);
       document.getElementById('conf-cash-received').textContent = Utils.formatCurrency(cashTendered);
-      document.getElementById('conf-change-return').textContent = Utils.formatCurrency(this.activeChangeReturned);
+      document.getElementById('conf-change-return').textContent = Utils.formatCurrency(Math.max(0, cashTendered - totalGrand));
       this.openModal('cash-confirm-modal');
       return;
     }
 
     if (this.currentPaymentMode === 'UPI_QR') {
-      document.getElementById('conf-upi-grand-total').textContent = Utils.formatCurrency(finalAmount);
+      document.getElementById('conf-upi-grand-total').textContent = Utils.formatCurrency(totalGrand);
       this.openModal('upi-confirm-modal');
       return;
     }
@@ -1521,38 +1858,57 @@ const TechnicianApp = {
     this.initiateCustomerPaymentLink(this.pendingBookingData, true);
   },
 
+  async processPendingBatchBills(paymentMode, paymentStatus, extraFields = {}) {
+    const batch = Array.isArray(this.pendingBatchList) && this.pendingBatchList.length > 0
+      ? this.pendingBatchList
+      : [this.pendingBookingData];
+
+    const created = [];
+    for (let i = 0; i < batch.length; i++) {
+      const p = batch[i];
+      this.saveDoctorToDirectory(p.doctor);
+      const isLast = i === batch.length - 1;
+      const rec = await this.finalizeAndStoreBooking({
+        ...p,
+        ...extraFields,
+        cashTendered: i === 0 ? (extraFields.cashTendered ?? this.activeCashTendered) : 0,
+        changeReturned: isLast ? (extraFields.changeReturned ?? this.activeChangeReturned) : 0,
+        paymentMode,
+        paymentStatus
+      }, { skipRedirect: !isLast, skipReset: !isLast });
+      if (rec) created.push(rec);
+    }
+
+    this.queuedPatients = [];
+    this.expandedQueuedIndex = null;
+    this.pendingBatchList = null;
+    this.renderQueuedPatientsList();
+    this.updatePatientSlotIndicators();
+    return created;
+  },
+
   confirmCashAndGenerateBill() {
     this.closeModal('cash-confirm-modal');
-    this.saveDoctorToDirectory(this.pendingBookingData.doctor);
-
-    this.finalizeAndStoreBooking({
-      ...this.pendingBookingData,
+    this.processPendingBatchBills('CASH', 'PAID', {
       cashTendered: this.activeCashTendered,
-      changeReturned: this.activeChangeReturned,
-      paymentMode: 'CASH',
-      paymentStatus: 'PAID'
+      changeReturned: this.activeChangeReturned
     });
   },
 
   confirmUpiAndGenerateBill() {
     this.closeModal('upi-confirm-modal');
-    this.saveDoctorToDirectory(this.pendingBookingData.doctor);
-
-    this.finalizeAndStoreBooking({
-      ...this.pendingBookingData,
+    this.processPendingBatchBills('COUNTER_UPI_QR', 'PAID', {
       cashTendered: 0,
-      changeReturned: 0,
-      paymentMode: 'COUNTER_UPI_QR',
-      paymentStatus: 'PAID'
+      changeReturned: 0
     });
   },
 
   /* =========================================================
-     11. DIRECT RAZORPAY PAYMENT LINK (GPAY / PHONEPE / CARD / EMI)
+     12. DIRECT RAZORPAY PAYMENT LINK (GPAY / PHONEPE / CARD / EMI)
      ========================================================= */
   buildPaymentLinkWhatsAppMessage(data, payUrl) {
     const branchName = data.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
-    const branchAddress = data.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Vettuvankeni, ECR, Chennai - 600115';
+    const branchAddress = data.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
     const branchPhone = data.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
     const testNames = (data.itemsSnapshot || this.inPageCart || []).map(i => i.name).join(', ') || 'Diagnostic Lab Tests';
 
@@ -1667,15 +2023,9 @@ const TechnicianApp = {
       this.clearLinkTimers();
       Utils.showToast('Payment Received! Closing bill & preparing invoice...', 'success');
 
-      const bookingToFinalize = { ...this.pendingBookingData };
-      this.saveDoctorToDirectory(bookingToFinalize.doctor);
-
-      await this.finalizeAndStoreBooking({
-        ...bookingToFinalize,
+      await this.processPendingBatchBills('ONLINE_RAZORPAY', 'PAID', {
         cashTendered: 0,
         changeReturned: 0,
-        paymentMode: 'ONLINE_RAZORPAY',
-        paymentStatus: 'PAID',
         razorpayPaymentId: paymentId
       });
 
@@ -1782,7 +2132,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     12. FINALIZE BILL, DEDUCT FULL WALLET & ROUTE TO pdf.html
+     13. FINALIZE BILL, DEDUCT FULL WALLET & ROUTE TO pdf.html
      ========================================================= */
   openPdfPage(bookingId = null) {
     const targetId = bookingId || this.lastGeneratedBooking?.bookingId;
@@ -1790,7 +2140,8 @@ const TechnicianApp = {
     window.location.href = `pdf.html?bookingId=${encodeURIComponent(targetId)}`;
   },
 
-  async finalizeAndStoreBooking(data) {
+  async finalizeAndStoreBooking(data, opts = {}) {
+    const { skipRedirect = false, skipReset = false } = opts;
     const itemsList = Array.isArray(data.itemsSnapshot) && data.itemsSnapshot.length > 0 ? data.itemsSnapshot : [...this.inPageCart];
     const reqCalc = this.calculateCartWalletRequirement(itemsList);
     const walletDeductAmount = Number(data.walletDeductAmount ?? reqCalc.requiredWalletTotal);
@@ -1798,7 +2149,7 @@ const TechnicianApp = {
     if (this.walletBalance < walletDeductAmount) {
       Utils.showToast(`Insufficient Wallet Balance (${Utils.formatCurrency(walletDeductAmount)} required)`, 'error');
       this.openWalletModal(walletDeductAmount - this.walletBalance);
-      return;
+      return null;
     }
 
     const techName = data.billedByTechName || this.currentTech?.name || 'Mohamed Adamkani';
@@ -1898,7 +2249,9 @@ const TechnicianApp = {
     }
 
     this.lastGeneratedBooking = bookingRecord;
-    this.clearInPageCart();
+    if (!skipReset) {
+      this.clearInPageCart();
+    }
     this.loadPreviousBills();
 
     const driveUrl = await this.uploadReceiptPdfToDrive(bookingRecord);
@@ -1913,8 +2266,12 @@ const TechnicianApp = {
       } catch (e) {}
     }
 
-    Utils.showToast('Lab bill generated! Opening PDF invoice...', 'success');
-    this.openPdfPage(bookingRecord.bookingId);
+    if (!skipRedirect) {
+      Utils.showToast('Lab bill generated! Opening PDF invoice...', 'success');
+      this.openPdfPage(bookingRecord.bookingId);
+    }
+
+    return bookingRecord;
   },
 
   async uploadReceiptPdfToDrive(b) {
@@ -1943,7 +2300,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     13. COMPACT 1-PAGE A4 VECTOR PDF & PRINT
+     14. COMPACT 1-PAGE A4 VECTOR PDF & PRINT
      ========================================================= */
   getInvoiceFileName(b) {
     const rawName = String(b?.patientName || 'Customer')
@@ -2531,7 +2888,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     14. DATE-TO-DATE FILTER, TOTAL BILLED & LAB BILLS HISTORY
+     15. DATE-TO-DATE FILTER, TOTAL BILLED & LAB BILLS HISTORY
      ========================================================= */
   initHistoryDateFilter() {
     const today = this.getLocalYmd(new Date());
