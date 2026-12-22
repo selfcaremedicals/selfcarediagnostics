@@ -1,6 +1,6 @@
 /* file: assets/js/app.js */
 /**
- * Selfcare Diagnostics - Main Application Controller v4.7.0
+ * Selfcare Diagnostics - Main Application Controller v4.7.1
  */
 
 const App = {
@@ -152,7 +152,7 @@ const App = {
 
       const primaryNameEls = document.querySelectorAll('[data-user-name], #profile-user-name, #header-user-name, .user-display-name');
       primaryNameEls.forEach(el => {
-        const rawName = el.getAttribute('data-raw-name') || el.textContent.replace(/[👑]/g, '').trim();
+        const rawName = el.getAttribute('data-raw-name') || el.textContent.replace(/👑/g, '').trim();
         el.setAttribute('data-raw-name', rawName);
         el.innerHTML = this.formatVipName(rawName, isPrimaryVip);
       });
@@ -180,7 +180,7 @@ const App = {
           if (member && this.isVipActive(member)) {
             const nameTarget = card.querySelector('.member-name, [data-member-name]');
             if (nameTarget) {
-              const rawFamName = nameTarget.getAttribute('data-raw-name') || nameTarget.textContent.replace(/[👑]/g, '').trim();
+              const rawFamName = nameTarget.getAttribute('data-raw-name') || nameTarget.textContent.replace(/👑/g, '').trim();
               nameTarget.setAttribute('data-raw-name', rawFamName);
               nameTarget.innerHTML = this.formatVipName(rawFamName, true);
             }
@@ -380,13 +380,13 @@ const App = {
       if (typeof ConflictValidator !== 'undefined' && typeof ConflictValidator.checkConflict === 'function') {
         const patientCart = this.cart.filter(i => (i.patientId || 'SELF') === targetPatientId);
         const conflict = ConflictValidator.checkConflict(itemWithPatient, patientCart);
-        
+
         if (conflict && conflict.hasConflict) {
           this.safeShowToast(conflict.reason, 'error');
           return;
         }
       }
-      
+
       const alreadyInCartForPatient = this.cart.find(c => {
         const cId = String(c.TestID || c.PackageID || c.id || '');
         const cCode = String(c.TestCode || c.PackageCode || c.code || '');

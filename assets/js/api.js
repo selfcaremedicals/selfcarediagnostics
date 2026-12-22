@@ -1,9 +1,10 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v7.1.0
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v7.2.0
  * Features:
  * - Fast-read timeouts & auto cache invalidation for Home Collection & OTP sync
  * - Automatic 4-digit Pickup OTP injection on createBooking
+ * - Sample Photo upload support to Google Drive folder
  */
 
 const Api = {
@@ -48,6 +49,7 @@ const Api = {
     if (action === 'patientLogin' || action === 'patientRegister' || action === 'staffLogin') return 18000;
     if (action === 'validateReferralCode' || action === 'claimReferralReward' || action === 'getReferralData') return 35000;
     if (action === 'processPrescriptionOCR' || action === 'uploadPrescription') return 90000;
+    if (action === 'uploadSamplePhoto' || action === 'uploadFileToDrive') return 60000;
     if (
       action === 'createRazorpayOrder' ||
       action === 'verifyRazorpayPayment' ||
@@ -322,7 +324,6 @@ const Api = {
     this.invalidateCache('getReferralData');
     this.invalidateCache('getPendingHomeCollections');
 
-    // Automatically attach a random 4-digit OTP if not already generated
     const generatedOtp = bookingData.pickupOtp || bookingData.otp || String(Math.floor(1000 + Math.random() * 9000));
     const enrichedPayload = {
       ...bookingData,
@@ -340,6 +341,11 @@ const Api = {
     } catch (e) {}
 
     return this.request('createBooking', enrichedPayload, false);
+  },
+
+  async uploadSamplePhoto(payload) {
+    this.invalidateCache('getPendingHomeCollections');
+    return this.request('uploadSamplePhoto', payload, false, 60000);
   },
 
   async saveBookingPickupOtp(payload) {

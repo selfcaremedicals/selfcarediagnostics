@@ -1,12 +1,17 @@
 /* file: assets/js/cart.js */
 /**
- * Selfcare Diagnostics - Direct Booking Cart Engine v15.6.0
+ * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.0
  * Features:
- * 1. Open Time Slots: Slot blocking fully removed. Any customer can choose any slot freely.
- * 2. Server-Side Referral Verification: Calls Apps Script 'validateReferralCode' with cold-start tolerance.
- * 3. One-Time Use Guard: Prevents repeat referral code usage by the same customer.
- * 4. Refer Reward Reset: Calls 'claimReferralReward' upon booking to reset the referrer's milestone back to 0%.
- * 5. Dedicated Multi-Patient Payload Binding, Clean Unselect Removal, VIP 10% Engine & Local Timezone Date Fix.
+ * 1. Persistent Patient Selection: Restores selected patients across tests.html/packages.html round-trips.
+ * 2. Instruction-Only When Unassigned: Shows "Select Patient" prompt only when no patient is selected/assigned.
+ * 3. Order-Level Home Collection Rules:
+ *    - VIP only / Lab / Add-on => ₹0
+ *    - VIP + Non-VIP => ₹0 if combined >= ₹400 OR non-VIP >= ₹400; else ₹300 (if Non-VIP has FBS+PPBS) / ₹200
+ *    - Non-VIP only => ₹0 if combined >= ₹400; else ₹300 (FBS+PPBS) / ₹200 (single order charge)
+ * 4. Referral Minimum ₹500: Enforced only when applying/redeeming referral coupon code.
+ * 5. MRP & Diagnostics Savings: Display-only in Order Summary; Test Package Price drives totals.
+ * 6. Free Home Collection Nudge: Based on Test Package Price (packagePriceTotal < ₹400).
+ * 7. Slide 3 <-> Slide 4 Swapped & Favorite Technician (shown for both, access enabled ONLY for VIP).
  */
 
 const CartPage = {
@@ -14,13 +19,14 @@ const CartPage = {
   totalSlides: 4,
   cart: [],
   familyMembers: [],
+  favoriteTechnicians: [],
 
-  selectedPatientIds: ['SELF'],
-  selectedPatientId: 'SELF',
-  selectedPatientName: 'Self',
+  selectedPatientIds: [],
+  selectedPatientId: '',
+  selectedPatientName: '',
   selectedPatientPhone: '',
   selectedPatientEmail: '',
-  selectedPatientRelation: 'Self',
+  selectedPatientRelation: '',
   selectedPatientAge: '',
   selectedPatientGender: '',
 
@@ -32,6 +38,7 @@ const CartPage = {
   selectedPaymentMode: 'online',
   collectionType: 'home',
   doorstepCharge: 0,
+  selectedFavoriteTechnician: '',
 
   currentPickupAddress: 'Chennai, Tamil Nadu',
   currentPickupLocation: 'Not set',
@@ -43,6 +50,9 @@ const CartPage = {
 
   appliedReferral: null,
   isProcessingCheckout: false,
+
+  HOME_COLLECTION_THRESHOLD: 400,
+  REFERRAL_MIN_BOOKING: 500,
 
   getLocalYmd(dateObj = new Date()) {
     const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
@@ -78,6 +88,25 @@ const CartPage = {
     } catch (e) {
       return '7010174890';
     }
+  },
+
+  isMemberVIP(patientId, memberObj = null) {
+    if (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') {
+      if (Utils.isPatientVIP(patientId)) return true;
+    }
+    if (memberObj && String(memberObj.membership || '').toLowerCase() === 'membership') return true;
+    const pid = String(patientId || '').toUpperCase();
+    const found = (this.familyMembers || []).find(m => m && String(m.id).toUpperCase() === pid);
+    return Boolean(found && String(found.membership || '').toLowerCase() === 'membership');
+  },
+
+  hasAnyVipSelected() {
+    const ids = (this.selectedPatientIds || []).map(id => String(id).toUpperCase());
+    if (ids.some(id => this.isMemberVIP(id))) return true;
+    return (this.cart || []).some(item => {
+      if (!item || item.isExistingBookingItem || item.isExistingLocked) return false;
+      return this.isMemberVIP(item.patientId || '');
+    });
   },
 
   calculateAge(dobOrAge) {
@@ -123,32 +152,151 @@ const CartPage = {
     }, 0);
   },
 
+  getItemTestSignature(item) {
+    if (!item) return '';
+    const name = String(item.name || item.TestName || item.PackageName || '').trim().toUpperCase();
+    const code = String(item.code || item.TestCode || item.PackageCode || item.id || '').trim().toUpperCase();
+    return `${code} ${name}`;
+  },
+
+  isFBSTest(item) {
+    const sig = this.getItemTestSignature(item);
+    return (
+      sig === 'FBS' || sig.includes(' FBS ') || sig.startsWith('FBS ') || sig.endsWith(' FBS') ||
+      sig.includes('(FBS)') || sig.includes('FASTING BLOOD SUGAR') || sig.includes('FASTING BLOOD GLUCOSE') || sig.includes('FASTING GLUCOSE')
+    );
+  },
+
+  isPPBSTest(item) {
+    const sig = this.getItemTestSignature(item);
+    return (
+      sig === 'PPBS' || sig.includes(' PPBS ') || sig.startsWith('PPBS ') || sig.endsWith(' PPBS') ||
+      sig.includes('(PPBS)') || sig.includes('POST PRANDIAL') || sig.includes('POST-PRANDIAL') ||
+      sig.includes('POSTPRANDIAL') || sig.includes('T0009') || sig.includes('SCDT0009')
+    );
+  },
+
+  isRBSTest(item) {
+    const sig = this.getItemTestSignature(item);
+    return (
+      sig === 'RBS' || sig.includes(' RBS ') || sig.startsWith('RBS ') || sig.endsWith(' RBS') ||
+      sig.includes('(RBS)') || sig.includes('RANDOM BLOOD SUGAR') || sig.includes('RANDOM BLOOD GLUCOSE') || sig.includes('RANDOM GLUCOSE')
+    );
+  },
+
+  isMultiVisitSugarCombo(items = []) {
+    const hasFBS = items.some(i => this.isFBSTest(i));
+    const hasPPBS = items.some(i => this.isPPBSTest(i));
+    return hasFBS && hasPPBS;
+  },
+
+  /**
+   * Single order-level doorstep charge (never stacked per Non-VIP patient):
+   * - Add-on / Lab => ₹0
+   * - VIP only => ₹0
+   * - VIP + Non-VIP => ₹0 if combined >= ₹400 OR non-VIP >= ₹400; else ₹300 (if Non-VIP has FBS+PPBS) / ₹200
+   * - Non-VIP only => ₹0 if combined >= ₹400; else ₹300 (FBS+PPBS) / ₹200
+   */
+  evaluateHomeCollectionRule(subtotalAfterReferral = 0) {
+    if (this.isAddonMode || this.collectionType === 'lab' || !this.cart.length) {
+      return {
+        charge: 0,
+        rule: 'FREE_NO_COLLECTION',
+        label: 'Doorstep Sample Collection:',
+        badge: 'Collection Charge: FREE (₹0)'
+      };
+    }
+
+    const newItems = this.cart.filter(i => i && !i.isExistingBookingItem && !i.isExistingLocked);
+    if (!newItems.length) {
+      return {
+        charge: 0,
+        rule: 'FREE_NO_ITEMS',
+        label: 'Doorstep Sample Collection:',
+        badge: 'Collection Charge: FREE (₹0)'
+      };
+    }
+
+    const vipItems = newItems.filter(i => this.isMemberVIP(i.patientId || ''));
+    const nonVipItems = newItems.filter(i => !this.isMemberVIP(i.patientId || ''));
+
+    if (vipItems.length > 0 && nonVipItems.length === 0) {
+      return {
+        charge: 0,
+        rule: 'FREE_VIP_ONLY',
+        label: 'Doorstep Sample Collection:',
+        badge: 'Collection Charge: FREE (👑 VIP)'
+      };
+    }
+
+    const combinedTotal = Number(subtotalAfterReferral) || 0;
+    const nonVipSubtotal = nonVipItems.reduce((sum, it) => sum + Number(it.price || it.OfferPrice || 0), 0);
+
+    if (vipItems.length > 0 && nonVipItems.length > 0) {
+      if (combinedTotal >= this.HOME_COLLECTION_THRESHOLD || nonVipSubtotal >= this.HOME_COLLECTION_THRESHOLD) {
+        return {
+          charge: 0,
+          rule: 'FREE_MIXED_ABOVE_400',
+          label: 'Doorstep Sample Collection:',
+          badge: 'Collection Charge: FREE (₹400+)'
+        };
+      }
+    } else if (combinedTotal >= this.HOME_COLLECTION_THRESHOLD) {
+      return {
+        charge: 0,
+        rule: 'FREE_COMBINED_ABOVE_400',
+        label: 'Doorstep Sample Collection:',
+        badge: 'Collection Charge: FREE (₹400+)'
+      };
+    }
+
+    const charge = this.isMultiVisitSugarCombo(nonVipItems) ? 300 : 200;
+    return {
+      charge,
+      rule: charge === 300 ? 'SINGLE_ORDER_MULTI_300' : 'SINGLE_ORDER_200',
+      label: charge === 300 ? 'Doorstep Collection (₹300 - Multiple Visit):' : 'Doorstep Collection (₹200 - Single Visit):',
+      badge: `Doorstep Charge: ₹${charge} (${charge === 300 ? 'Multiple Visit' : 'Single Visit'})`
+    };
+  },
+
+  loadFavoriteTechnicians() {
+    try {
+      const stored = localStorage.getItem('selfcare_favorite_technicians');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          this.favoriteTechnicians = parsed;
+        }
+      }
+    } catch (e) {}
+
+    if (!this.favoriteTechnicians.length) {
+      this.favoriteTechnicians = [
+        { id: 'TECH_01', name: 'Suresh K (Senior Phlebotomist)', zone: 'ECR / Vettuvankeni' },
+        { id: 'TECH_02', name: 'Karthik R (Home Collection Lead)', zone: 'OMR / Neelankarai' },
+        { id: 'TECH_03', name: 'Priya M (Female Phlebotomist)', zone: 'ECR & OMR' }
+      ];
+    }
+
+    const savedFav = sessionStorage.getItem('selfcare_favorite_technician') || localStorage.getItem('selfcare_favorite_technician') || '';
+    this.selectedFavoriteTechnician = savedFav;
+  },
+
   async init() {
     try {
       this.detectAddonBookingMode();
       this.loadPatientAndAddressData();
+      this.loadFavoriteTechnicians();
       this.loadCartData();
       this.loadAppliedReferral();
       this.restorePersistedWizardState();
 
       this.populateTimeSlotsDropdown();
+      this.renderFavoriteTechnicianUI();
       this.renderCartUI();
       this.updateCartBadgeUI();
 
-      const urlParams = (typeof window !== 'undefined') ? new URLSearchParams(window.location.search) : null;
-      const requestedSlide = urlParams ? parseInt(urlParams.get('slide'), 10) : null;
-      const savedSlide = parseInt(sessionStorage.getItem('selfcare_cart_slide'), 10);
-
-      if (this.isAddonMode) {
-        this.goToSlide(1, true);
-        this.applyAddonLocksToUI();
-      } else if (requestedSlide && requestedSlide >= 1 && requestedSlide <= 4) {
-        this.goToSlide(requestedSlide, true);
-      } else if (savedSlide && savedSlide >= 1 && savedSlide <= 4 && this.cart.length > 0) {
-        this.goToSlide(savedSlide, true);
-      } else {
-        this.goToSlide(1, true);
-      }
+      this.goToSlide(1, true);
     } catch (err) {
       console.error('CartPage init error:', err);
       const activeSec = document.getElementById('active-cart-section');
@@ -171,9 +319,6 @@ const CartPage = {
     }
   },
 
-  /* =========================================================
-     REFERRAL & COUPON BACKEND VERIFICATION ENGINE
-     ========================================================= */
   loadAppliedReferral() {
     try {
       const raw = localStorage.getItem('selfcare_applied_referral_coupon');
@@ -206,8 +351,8 @@ const CartPage = {
     }
 
     const subtotal = this.getNewTestsSubtotal();
-    if (subtotal < 500) {
-      this.safeShowToast('Referral code kedaikka minimum ₹500 booking thevai!', 'error');
+    if (subtotal < this.REFERRAL_MIN_BOOKING) {
+      this.safeShowToast(`Referral code kedaikka minimum ₹${this.REFERRAL_MIN_BOOKING} booking thevai!`, 'error');
       return;
     }
 
@@ -251,7 +396,6 @@ const CartPage = {
 
       this.calculateBillSummary();
       this.renderReferralUI();
-
     } catch (err) {
       let errMsg = err.message || 'Referral verification failed';
       if (errMsg.includes('Failed to fetch') || errMsg.includes('timed out')) {
@@ -280,12 +424,14 @@ const CartPage = {
     const activeBadge = document.getElementById('referral-active-badge');
     const titleEl = document.getElementById('applied-ref-title');
     const subEl = document.getElementById('applied-ref-sub');
+    const tagEl = document.getElementById('referral-status-tag');
+    if (tagEl) tagEl.textContent = `Min ₹${this.REFERRAL_MIN_BOOKING} on Code`;
 
     if (this.appliedReferral && this.appliedReferral.percent > 0) {
       if (inputRow) inputRow.style.display = 'none';
       if (activeBadge) activeBadge.style.display = 'flex';
       if (titleEl) titleEl.textContent = `🎉 ${this.appliedReferral.percent}% Referral Discount (${this.appliedReferral.code})`;
-      if (subEl) subEl.textContent = `Max cap ₹${this.appliedReferral.maxDiscountCap || 2499} • Min ₹500 spend`;
+      if (subEl) subEl.textContent = `Max cap ₹${this.appliedReferral.maxDiscountCap || 2499} • Min ₹${this.REFERRAL_MIN_BOOKING} spend`;
     } else {
       if (inputRow) inputRow.style.display = 'flex';
       if (activeBadge) activeBadge.style.display = 'none';
@@ -301,25 +447,26 @@ const CartPage = {
       const savedCollection = sessionStorage.getItem('selfcare_cart_collection_type');
       this.selectCollectionType(savedCollection || 'home', false);
 
-      const savedPatients = sessionStorage.getItem('selfcare_cart_patient_ids');
-      if (savedPatients) {
-        try {
+      const restored = new Set();
+      try {
+        const savedPatients = sessionStorage.getItem('selfcare_cart_patient_ids');
+        if (savedPatients) {
           const parsed = JSON.parse(savedPatients);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            this.selectedPatientIds = [...new Set(parsed.map(id => String(id).toUpperCase()))];
+          if (Array.isArray(parsed)) {
+            parsed.forEach(id => {
+              if (id) restored.add(String(id).toUpperCase());
+            });
           }
-        } catch (e) {}
-      }
+        }
+      } catch (e) {}
 
       this.cart.forEach(item => {
         if (item && item.patientId) {
-          const pid = String(item.patientId).toUpperCase();
-          if (!this.selectedPatientIds.includes(pid)) {
-            this.selectedPatientIds.push(pid);
-          }
+          restored.add(String(item.patientId).toUpperCase());
         }
       });
 
+      this.selectedPatientIds = [...restored];
       this.syncPrimaryPatientDetails();
 
       const savedSlotDay = sessionStorage.getItem('selfcare_cart_slot_day');
@@ -345,14 +492,10 @@ const CartPage = {
 
   clearPersistedWizardState() {
     try {
-      sessionStorage.removeItem('selfcare_cart_slide');
-      sessionStorage.removeItem('selfcare_cart_collection_type');
-      sessionStorage.removeItem('selfcare_cart_payment_mode');
-      sessionStorage.removeItem('selfcare_cart_patient_ids');
-      sessionStorage.removeItem('selfcare_cart_patient_id');
-      sessionStorage.removeItem('selfcare_cart_slot_day');
-      sessionStorage.removeItem('selfcare_cart_time_slot');
-      sessionStorage.removeItem('selfcare_target_patient_id');
+      ['selfcare_cart_slide', 'selfcare_cart_collection_type', 'selfcare_cart_payment_mode',
+       'selfcare_cart_patient_ids', 'selfcare_cart_patient_id', 'selfcare_cart_slot_day',
+       'selfcare_cart_time_slot', 'selfcare_target_patient_id', 'selfcare_favorite_technician']
+        .forEach(k => sessionStorage.removeItem(k));
     } catch (e) {}
   },
 
@@ -360,6 +503,7 @@ const CartPage = {
     const targetId = patientId || this.selectedPatientId || 'SELF';
     sessionStorage.setItem('selfcare_target_patient_id', targetId);
     sessionStorage.setItem('selfcare_cart_slide', '1');
+    sessionStorage.setItem('selfcare_cart_patient_ids', JSON.stringify(this.selectedPatientIds));
 
     const targetUrl = (type === 'packages') ? 'packages.html' : 'tests.html';
     window.location.href = `${targetUrl}?patientId=${encodeURIComponent(targetId)}`;
@@ -369,11 +513,13 @@ const CartPage = {
     if (slideIndex < 1 || slideIndex > this.totalSlides) return;
 
     if (!force) {
-      if (slideIndex > 1) {
-        if (!this.cart || this.cart.length === 0) {
-          this.safeShowToast('Your cart is empty', 'error');
-          return;
-        }
+      if (slideIndex > 1 && (!this.cart || this.cart.length === 0)) {
+        this.safeShowToast('Your cart is empty', 'error');
+        return;
+      }
+      if (slideIndex > 1 && !this.isAddonMode && (!this.selectedPatientIds || this.selectedPatientIds.length === 0)) {
+        this.safeShowToast('Please select a patient (Self or Family member) first', 'error');
+        return;
       }
       if (slideIndex > 2 && !this.isAddonMode) {
         if (!this.selectedPatientPhone || this.selectedPatientPhone.length !== 10) {
@@ -384,8 +530,8 @@ const CartPage = {
           return;
         }
       }
-      if (slideIndex > 3 && !this.selectedPaymentMode) {
-        this.safeShowToast('Please select a payment method to proceed', 'error');
+      if (slideIndex > 3 && !this.collectionType) {
+        this.safeShowToast('Please select Home Pickup or Lab Walk-in', 'error');
         return;
       }
     }
@@ -403,6 +549,9 @@ const CartPage = {
 
     if (slideIndex === 2) {
       this.renderSelectedPatientCard();
+    }
+    if (slideIndex === 3) {
+      this.renderFavoriteTechnicianUI();
     }
 
     this.updateBottomControlBarUI();
@@ -459,21 +608,24 @@ const CartPage = {
     }
 
     const newTestsCount = this.cart.filter(i => i && !i.isExistingBookingItem && !i.isExistingLocked).length;
+    const hasPatient = this.isAddonMode || (this.selectedPatientIds && this.selectedPatientIds.length > 0);
 
     if (this.currentSlide === 1) {
-      nextBtn.textContent = this.isAddonMode ? 'Confirm & Review Tests ➔' : 'Schedule & Address ➔';
-      nextBtn.disabled = this.isAddonMode ? (newTestsCount === 0) : (this.cart.length === 0);
+      nextBtn.textContent = !hasPatient
+        ? 'Select Patient First'
+        : (this.isAddonMode ? 'Confirm & Review Tests ➔' : 'Schedule & Address ➔');
+      nextBtn.disabled = this.isAddonMode ? (newTestsCount === 0) : (this.cart.length === 0 || !hasPatient);
     } else if (this.currentSlide === 2) {
-      nextBtn.textContent = 'Payment Method ➔';
+      nextBtn.textContent = 'Select Collection ➔';
       nextBtn.disabled = false;
     } else if (this.currentSlide === 3) {
-      nextBtn.textContent = this.isAddonMode ? 'Review & Confirm ➔' : 'Select Collection ➔';
-      nextBtn.disabled = false;
-    } else if (this.currentSlide === 4) {
-      nextBtn.textContent = this.isAddonMode 
-        ? 'Confirm & Add to Visit ➔' 
-        : (this.selectedPaymentMode === 'online' ? 'Pay Online & Confirm ➔' : 'Confirm Booking ➔');
+      nextBtn.textContent = this.isAddonMode ? 'Review & Confirm ➔' : 'Payment Method ➔';
       nextBtn.disabled = !this.collectionType;
+    } else if (this.currentSlide === 4) {
+      nextBtn.textContent = this.isAddonMode
+        ? 'Confirm & Add to Visit ➔'
+        : (this.selectedPaymentMode === 'online' ? 'Pay Online & Confirm ➔' : 'Confirm Booking ➔');
+      nextBtn.disabled = !this.selectedPaymentMode;
     }
   },
 
@@ -506,9 +658,12 @@ const CartPage = {
         this.goToSlide(3);
         return;
       }
-
       if (!this.cart || this.cart.length === 0) {
         this.safeShowToast('Your cart is empty', 'error');
+        return;
+      }
+      if (!this.selectedPatientIds || this.selectedPatientIds.length === 0) {
+        this.safeShowToast('Select a patient (Self or Family member) to continue', 'error');
         return;
       }
       this.goToSlide(2);
@@ -522,14 +677,14 @@ const CartPage = {
       }
       this.goToSlide(3);
     } else if (this.currentSlide === 3) {
-      if (!this.selectedPaymentMode) {
-        this.safeShowToast('Please select a payment method', 'error');
+      if (!this.collectionType) {
+        this.safeShowToast('Please select Home Pickup or Lab Walk-in', 'error');
         return;
       }
       this.goToSlide(4);
     } else if (this.currentSlide === 4) {
-      if (!this.collectionType) {
-        this.safeShowToast('Please select Home Pickup or Lab Walk-in', 'error');
+      if (!this.selectedPaymentMode) {
+        this.safeShowToast('Please select a payment method', 'error');
         return;
       }
       this.handleProceedToCheckout();
@@ -545,6 +700,11 @@ const CartPage = {
     this.collectionType = type;
     if (persist) {
       sessionStorage.setItem('selfcare_cart_collection_type', type);
+    }
+
+    if (type !== 'home') {
+      this.selectedFavoriteTechnician = '';
+      sessionStorage.removeItem('selfcare_favorite_technician');
     }
 
     const homeCard = document.getElementById('card-mode-home');
@@ -563,42 +723,70 @@ const CartPage = {
       if (cashSub) cashSub.textContent = 'Pay directly at diagnostic center cash counter during sample visit';
     }
 
+    this.renderFavoriteTechnicianUI();
     this.calculateBillSummary();
     this.renderSelectedPatientCard();
     this.updateBottomControlBarUI();
   },
 
-  calculateDoorstepCharge(subtotal = null) {
-    if (this.isAddonMode) return 0;
-    if (this.collectionType === 'lab') return 0;
-    if (!this.cart || this.cart.length === 0) return 0;
+  renderFavoriteTechnicianUI() {
+    const box = document.getElementById('vip-favorite-tech-box');
+    const select = document.getElementById('favorite-technician-select');
+    const noteEl = document.getElementById('favorite-tech-locked-note');
+    if (!box) return;
 
-    let total = subtotal !== null ? subtotal : this.getNewTestsSubtotal();
-    if (total >= 500) return 0;
-
-    const isPPBSTest = (item) => {
-      if (!item) return false;
-      const name = (item.name || item.TestName || '').toUpperCase();
-      const code = (item.code || item.TestCode || '').toUpperCase();
-      return name.includes('PPBS') || name.includes('POST PRANDIAL') || code === 'T0009' || code === 'SCDT0009';
-    };
-
-    const ppbsItems = this.cart.filter(i => i && !i.isExistingBookingItem && !i.isExistingLocked && isPPBSTest(i));
-    const otherItems = this.cart.filter(i => i && !i.isExistingBookingItem && !i.isExistingLocked && !isPPBSTest(i));
-
-    if (ppbsItems.length > 0 && otherItems.length > 0) return 150;
-    return 100;
-  },
-
-  updateHomeCollectionBadge(subtotalNewTests, isVipFree = false) {
-    const badge = document.getElementById('home-collection-badge-tag');
-    if (!badge) return;
-
-    if (isVipFree) {
-      badge.textContent = 'Collection Charge: FREE (👑 VIP Pass Benefit)';
-      badge.classList.add('free-tag');
+    if (this.collectionType !== 'home') {
+      box.style.display = 'none';
+      if (noteEl) noteEl.style.display = 'none';
       return;
     }
+
+    box.style.display = 'block';
+    const isVip = this.hasAnyVipSelected();
+
+    if (!isVip) {
+      this.selectedFavoriteTechnician = '';
+      sessionStorage.removeItem('selfcare_favorite_technician');
+    }
+
+    if (select) {
+      select.disabled = !isVip;
+      select.innerHTML = [
+        '<option value="">Auto-assign best available technician</option>',
+        ...this.favoriteTechnicians.map(t =>
+          `<option value="${this.safeEscape(t.id)}" ${this.selectedFavoriteTechnician === t.id ? 'selected' : ''}>⭐ ${this.safeEscape(t.name)} (${this.safeEscape(t.zone || 'Chennai')})</option>`
+        )
+      ].join('');
+    }
+
+    if (noteEl) {
+      noteEl.style.display = 'block';
+      noteEl.textContent = isVip
+        ? '👑 VIP Membership active: You can choose your favorite technician.'
+        : '🔒 Locked for Non-VIP: Upgrade to VIP Membership to choose your favorite technician.';
+    }
+  },
+
+  handleFavoriteTechnicianChange(val) {
+    if (!this.hasAnyVipSelected() || this.collectionType !== 'home') {
+      this.selectedFavoriteTechnician = '';
+      this.safeShowToast('Favorite Technician is available only for VIP Membership', 'info');
+      return;
+    }
+    this.selectedFavoriteTechnician = String(val || '');
+    sessionStorage.setItem('selfcare_favorite_technician', this.selectedFavoriteTechnician);
+    localStorage.setItem('selfcare_favorite_technician', this.selectedFavoriteTechnician);
+  },
+
+  calculateDoorstepCharge(subtotal = null) {
+    if (this.isAddonMode || this.collectionType === 'lab' || !this.cart.length) return 0;
+    const effectiveSubtotal = subtotal !== null ? Number(subtotal) : this.getNewTestsSubtotal();
+    return this.evaluateHomeCollectionRule(effectiveSubtotal).charge;
+  },
+
+  updateHomeCollectionBadge(subtotalNewTests, ruleInfo = null) {
+    const badge = document.getElementById('home-collection-badge-tag');
+    if (!badge) return;
 
     if (this.isAddonMode) {
       badge.textContent = 'Doorstep Collection: FREE (Clubbed Visit)';
@@ -606,72 +794,47 @@ const CartPage = {
       return;
     }
 
-    if (subtotalNewTests >= 500) {
-      badge.textContent = 'Collection Charge: FREE';
-      badge.classList.add('free-tag');
-    } else {
-      const isPPBSTest = (item) => {
-        if (!item) return false;
-        const name = (item.name || item.TestName || '').toUpperCase();
-        const code = (item.code || item.TestCode || '').toUpperCase();
-        return name.includes('PPBS') || name.includes('POST PRANDIAL') || code === 'T0009' || code === 'SCDT0009';
-      };
-      const ppbsItems = this.cart.filter(i => i && !i.isExistingBookingItem && !i.isExistingLocked && isPPBSTest(i));
-      const otherItems = this.cart.filter(i => i && !i.isExistingBookingItem && !i.isExistingLocked && !isPPBSTest(i));
-      const charge = (ppbsItems.length > 0 && otherItems.length > 0) ? 150 : 100;
-
-      badge.textContent = charge === 150 ? 'Doorstep Charge: ₹150 (Dual Visit for PPBS)' : 'Doorstep Charge: ₹100';
-      badge.classList.remove('free-tag');
-    }
+    const info = ruleInfo || this.evaluateHomeCollectionRule(subtotalNewTests);
+    badge.textContent = info.badge;
+    badge.classList.toggle('free-tag', info.charge === 0);
   },
 
   calculateBillSummary() {
+    let packagePriceTotal = 0;
     let totalGrossMrp = 0;
-    let totalGrossPrice = 0;
     let totalVipDiscount = 0;
-    let anyPatientHasVip = false;
 
     this.cart.forEach(item => {
       if (!item || item.isExistingBookingItem || item.isExistingLocked) return;
 
-      const pId = item.patientId || this.selectedPatientId || 'SELF';
-      const isItemVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') 
-        ? Utils.isPatientVIP(pId) 
-        : false;
-
-      if (isItemVip) anyPatientHasVip = true;
+      const pId = item.patientId || '';
+      const isItemVip = pId ? this.isMemberVIP(pId) : false;
 
       const itemPrice = Number(item.price || item.OfferPrice || 0);
       const mrp = Number(item.mrp || item.MRP || itemPrice);
 
-      totalGrossPrice += itemPrice;
+      packagePriceTotal += itemPrice;
       totalGrossMrp += mrp;
 
       if (isItemVip) {
-        const itemDiscount = Math.round(itemPrice * 0.10);
-        totalVipDiscount += itemDiscount;
+        totalVipDiscount += Math.round(itemPrice * 0.10);
       }
     });
 
-    const subtotalAfterVip = Math.max(0, totalGrossPrice - totalVipDiscount);
+    const subtotalAfterVip = Math.max(0, packagePriceTotal - totalVipDiscount);
 
     let referralDiscount = 0;
-    if (this.appliedReferral && subtotalAfterVip >= 500) {
+    if (this.appliedReferral && subtotalAfterVip >= this.REFERRAL_MIN_BOOKING) {
       const percent = Number(this.appliedReferral.percent) || 0;
       const maxCap = Number(this.appliedReferral.maxDiscountCap) || 2499;
-      const calculatedAmt = Math.round((subtotalAfterVip * percent) / 100);
-      referralDiscount = Math.min(calculatedAmt, maxCap);
+      referralDiscount = Math.min(Math.round((subtotalAfterVip * percent) / 100), maxCap);
     }
 
     const subtotalAfterReferral = Math.max(0, subtotalAfterVip - referralDiscount);
+    const ruleInfo = this.evaluateHomeCollectionRule(subtotalAfterReferral);
+    this.doorstepCharge = ruleInfo.charge;
 
-    if (anyPatientHasVip || this.isAddonMode || this.collectionType === 'lab') {
-      this.doorstepCharge = 0;
-    } else {
-      this.doorstepCharge = this.calculateDoorstepCharge(subtotalAfterReferral);
-    }
-
-    this.updateHomeCollectionBadge(subtotalAfterReferral, anyPatientHasVip);
+    this.updateHomeCollectionBadge(subtotalAfterReferral, ruleInfo);
 
     const finalPayable = Math.max(0, subtotalAfterReferral + this.doorstepCharge);
 
@@ -686,10 +849,8 @@ const CartPage = {
     const finalPayableEl = document.getElementById('bill-final-payable');
 
     if (totalMrpEl) totalMrpEl.textContent = this.formatMoney(totalGrossMrp);
-    if (subtotalPriceEl) subtotalPriceEl.textContent = this.formatMoney(totalGrossPrice);
-
-    const standardSavings = Math.max(0, totalGrossMrp - totalGrossPrice);
-    if (labSavingsEl) labSavingsEl.textContent = `- ${this.formatMoney(standardSavings)}`;
+    if (subtotalPriceEl) subtotalPriceEl.textContent = this.formatMoney(packagePriceTotal);
+    if (labSavingsEl) labSavingsEl.textContent = `- ${this.formatMoney(Math.max(0, totalGrossMrp - packagePriceTotal))}`;
 
     let vipRow = document.getElementById('bill-vip-discount-row');
     if (!vipRow && totalVipDiscount > 0) {
@@ -728,32 +889,37 @@ const CartPage = {
     }
 
     if (chargeVal) {
-      if (anyPatientHasVip) {
-        chargeVal.textContent = 'FREE (👑 VIP Benefit)';
+      if (this.doorstepCharge === 0) {
+        chargeVal.textContent = this.isAddonMode ? 'FREE (₹0 - Clubbed)' : 'FREE (₹0)';
         chargeVal.classList.add('green-val');
-        if (chargeLabel) chargeLabel.textContent = 'Doorstep Sample Collection:';
-      } else if (this.isAddonMode) {
-        chargeVal.textContent = 'FREE (₹0 - Clubbed)';
-        chargeVal.classList.add('green-val');
-        if (chargeLabel) chargeLabel.textContent = 'Doorstep Sample Collection:';
-      } else if (this.collectionType === 'lab') {
-        chargeVal.textContent = 'FREE (₹0)';
-        chargeVal.classList.add('green-val');
-        if (chargeLabel) chargeLabel.textContent = 'Direct Lab Visit Fee:';
-      } else if (this.collectionType === 'home') {
-        if (this.doorstepCharge === 0) {
-          chargeVal.textContent = 'FREE';
-          chargeVal.classList.add('green-val');
-          if (chargeLabel) chargeLabel.textContent = 'Doorstep Sample Collection:';
-        } else {
-          chargeVal.classList.remove('green-val');
-          chargeVal.textContent = this.formatMoney(this.doorstepCharge);
-          if (chargeLabel) {
-            chargeLabel.textContent = this.doorstepCharge === 150 
-              ? 'Doorstep Collection (₹150 - Dual visit for PPBS):' 
-              : 'Doorstep Sample Collection:';
-          }
-        }
+        if (chargeLabel) chargeLabel.textContent = this.collectionType === 'lab' ? 'Direct Lab Visit Fee:' : 'Doorstep Sample Collection:';
+      } else {
+        chargeVal.classList.remove('green-val');
+        chargeVal.textContent = this.formatMoney(this.doorstepCharge);
+        if (chargeLabel) chargeLabel.textContent = ruleInfo.label;
+      }
+    }
+
+    const nudgeEl = document.getElementById('free-collection-nudge-banner');
+    if (nudgeEl) {
+      const threshold = this.HOME_COLLECTION_THRESHOLD || 400;
+      const shouldShowNudge =
+        !this.isAddonMode &&
+        this.collectionType === 'home' &&
+        this.doorstepCharge > 0 &&
+        packagePriceTotal > 0 &&
+        packagePriceTotal < threshold;
+
+      if (shouldShowNudge) {
+        const remaining = Math.ceil(threshold - packagePriceTotal);
+        nudgeEl.style.display = 'flex';
+        nudgeEl.innerHTML = `
+          <span>💡 Add <strong>${this.formatMoney(remaining)}</strong> more to get <strong>FREE home collection</strong></span>
+          <button type="button" class="nudge-add-btn" onclick="CartPage.navigateToAddItems(CartPage.selectedPatientId || 'SELF', 'tests')">+ Add</button>
+        `;
+      } else {
+        nudgeEl.style.display = 'none';
+        nudgeEl.innerHTML = '';
       }
     }
 
@@ -763,7 +929,13 @@ const CartPage = {
 
   syncPrimaryPatientDetails() {
     if (!this.selectedPatientIds || this.selectedPatientIds.length === 0) {
-      this.selectedPatientIds = ['SELF'];
+      this.selectedPatientId = '';
+      this.selectedPatientName = '';
+      this.selectedPatientRelation = '';
+      this.selectedPatientAge = '';
+      this.selectedPatientGender = '';
+      this.selectedPatientPhone = this.getPrimaryUserMobile() || '';
+      return;
     }
 
     const firstId = String(this.selectedPatientIds[0]).toUpperCase();
@@ -794,11 +966,6 @@ const CartPage = {
     const index = normalizedSelected.indexOf(normId);
 
     if (index > -1) {
-      if (this.selectedPatientIds.length === 1) {
-        this.safeShowToast('At least one family member must be selected', 'info');
-        return;
-      }
-
       const targetMember = (this.familyMembers || []).find(
         m => m && String(m.id).toUpperCase() === normId
       );
@@ -827,6 +994,13 @@ const CartPage = {
       }
     } else {
       this.selectedPatientIds.push(normId);
+
+      this.cart.forEach(item => {
+        if (item && !item.isExistingBookingItem && !item.isExistingLocked && !String(item.patientId || '').trim()) {
+          item.patientId = normId;
+        }
+      });
+      this.saveCartState();
     }
 
     sessionStorage.setItem('selfcare_cart_patient_ids', JSON.stringify(this.selectedPatientIds));
@@ -841,6 +1015,7 @@ const CartPage = {
     this.renderPatientChips();
     this.renderSelectedPatientCard();
     this.renderItemsList();
+    this.renderFavoriteTechnicianUI();
     this.calculateBillSummary();
   },
 
@@ -849,22 +1024,13 @@ const CartPage = {
     if (!container) return;
 
     const selectedIds = (this.selectedPatientIds || []).map(id => String(id).toUpperCase());
-    const cartPatientIds = this.cart
-      .map(i => String(i.patientId || '').toUpperCase())
-      .filter(pid => pid && selectedIds.includes(pid));
-    const activeIds = [...new Set([...selectedIds, ...cartPatientIds])];
+    if (!this.isAddonMode && selectedIds.length === 0) {
+      container.innerHTML = `<div class="patient-select-instruction-box">⚠️ Select a patient in Step 1 to view address & contact details.</div>`;
+      return;
+    }
 
     const allMembers = Array.isArray(this.familyMembers) ? this.familyMembers : [];
-    const activeMembers = allMembers.filter(m => m && activeIds.includes(String(m.id).toUpperCase()));
-
-    const effectiveList = activeMembers.length > 0 ? activeMembers : [allMembers[0] || {
-      id: this.selectedPatientId || 'SELF',
-      name: this.selectedPatientName || 'Self',
-      relation: this.selectedPatientRelation || 'Self',
-      mobile: this.selectedPatientPhone || this.getPrimaryUserMobile(),
-      address: this.currentPickupAddress,
-      location: this.currentPickupLocation
-    }];
+    const activeMembers = allMembers.filter(m => m && selectedIds.includes(String(m.id).toUpperCase()));
 
     container.className = 'selected-patients-container';
     container.style.cssText = 'display:flex; flex-direction:column; gap:12px; margin-bottom:12px; background:transparent; border:none; padding:0; box-shadow:none;';
@@ -873,11 +1039,8 @@ const CartPage = {
     const primaryAddr = this.currentPickupAddress || 'Chennai, Tamil Nadu';
     const primaryLoc = this.currentPickupLocation || 'Not set';
 
-    container.innerHTML = effectiveList.map(m => {
-      const isMemberVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') 
-        ? Utils.isPatientVIP(m.id) 
-        : (m.membership === 'Membership');
-
+    container.innerHTML = activeMembers.map(m => {
+      const isMemberVip = this.isMemberVIP(m.id, m);
       const formattedName = (typeof Utils !== 'undefined' && typeof Utils.formatVIPName === 'function')
         ? Utils.formatVIPName(m.name, m.id)
         : this.safeEscape(m.name);
@@ -890,9 +1053,7 @@ const CartPage = {
         <div class="glass-panel-3d group-box patient-info-card-3d" style="margin-bottom:0; padding:12px 14px; ${isMemberVip ? 'border-color:#FCD34D; background:#FFFDF7;' : ''}">
           <div class="patient-info-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; padding-bottom:6px; border-bottom:1px solid rgba(0,0,0,0.06);">
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <h4 style="font-size:13.5px; font-weight:800; color:#0F172A; margin:0;">
-                👤 ${formattedName}
-              </h4>
+              <h4 style="font-size:13.5px; font-weight:800; color:#0F172A; margin:0;">👤 ${formattedName}</h4>
               <span class="relation-pill" style="font-size:9.5px; font-weight:800; background:#CCFBF1; color:#0F766E; padding:1.5px 6px; border-radius:5px; text-transform:uppercase;">
                 ${this.safeEscape(m.relation || 'Member')}
               </span>
@@ -902,7 +1063,6 @@ const CartPage = {
               ✏️ Edit
             </button>
           </div>
-
           <div class="patient-info-body">
             <div class="info-row" style="display:flex; gap:10px; margin-bottom:6px;">
               <span class="info-icon">📱</span>
@@ -911,7 +1071,6 @@ const CartPage = {
                 <strong style="font-size:11.5px; color:#1E293B;">${memberPhone ? '+91 ' + memberPhone : 'Not set'}</strong>
               </div>
             </div>
-
             ${this.collectionType === 'home' ? `
             <div class="info-row" style="display:flex; gap:10px; margin-bottom:6px;">
               <span class="info-icon">🏠</span>
@@ -920,14 +1079,13 @@ const CartPage = {
                 <strong style="font-size:11.5px; color:#1E293B;">${this.safeEscape(memberAddress)}</strong>
               </div>
             </div>
-
             <div class="info-row" style="display:flex; gap:10px;">
               <span class="info-icon">📍</span>
               <div class="info-text">
                 <label style="font-size:9.5px; font-weight:700; color:#64748B; display:block;">Google Maps Location Link:</label>
                 <span class="location-link-text" style="font-size:10px; color:#0284C7; word-break:break-all;">
-                  ${memberLocation && memberLocation !== 'Not set' 
-                    ? `<a href="${this.safeEscape(memberLocation)}" target="_blank" rel="noopener noreferrer" style="color:#0284C7; font-weight:700; text-decoration:underline;">📍 Open Map Location</a>` 
+                  ${memberLocation && memberLocation !== 'Not set'
+                    ? `<a href="${this.safeEscape(memberLocation)}" target="_blank" rel="noopener noreferrer" style="color:#0284C7; font-weight:700; text-decoration:underline;">📍 Open Map Location</a>`
                     : 'Not set'}
                 </span>
               </div>
@@ -953,7 +1111,9 @@ const CartPage = {
     if (!container) return;
 
     if (badge) {
-      badge.textContent = `${this.selectedPatientIds.length} Selected (Tap to toggle)`;
+      badge.textContent = this.selectedPatientIds.length > 0
+        ? `${this.selectedPatientIds.length} Selected`
+        : 'Select Patient';
     }
 
     if (this.isAddonMode) {
@@ -975,8 +1135,8 @@ const CartPage = {
     container.innerHTML = members.map(p => {
       if (!p) return '';
       const isSelected = this.selectedPatientIds.some(id => String(id).toUpperCase() === String(p.id).toUpperCase());
-      const pName = (typeof Utils !== 'undefined' && typeof Utils.formatVIPName === 'function') 
-        ? Utils.formatVIPName(p.name, p.id) 
+      const pName = (typeof Utils !== 'undefined' && typeof Utils.formatVIPName === 'function')
+        ? Utils.formatVIPName(p.name, p.id)
         : this.safeEscape(p.name);
 
       return `
@@ -1015,39 +1175,31 @@ const CartPage = {
 
     if (countBadge) countBadge.textContent = `${this.cart.length} Items`;
 
+    if (!this.isAddonMode && (!this.selectedPatientIds || this.selectedPatientIds.length === 0)) {
+      container.innerHTML = `
+        <div class="patient-select-instruction-box">
+          <strong>👆 Select Patient to View Tests</strong>
+          <p>Tap Self or a family member above. Tests added to your cart will appear under the selected patient.</p>
+        </div>
+      `;
+      return;
+    }
+
     const selectedMembers = (Array.isArray(this.familyMembers) ? this.familyMembers : [])
       .filter(m => m && this.selectedPatientIds.some(id => String(id).toUpperCase() === String(m.id).toUpperCase()));
 
-    const effectiveMembers = (selectedMembers && selectedMembers.length > 0) 
-      ? selectedMembers 
-      : [{ 
-          id: this.selectedPatientId || 'SELF', 
-          name: this.selectedPatientName || 'Patient', 
-          relation: this.selectedPatientRelation || 'Member' 
-        }];
-    
-    const fallbackPatientId = effectiveMembers[0].id || this.selectedPatientId || 'SELF';
-
-    this.cart.forEach(item => {
-      if (item && !String(item.patientId || '').trim()) {
-        item.patientId = fallbackPatientId;
-      }
-    });
-
     let groupedHtml = '';
 
-    effectiveMembers.forEach(member => {
+    selectedMembers.forEach(member => {
       if (!member) return;
       const memId = String(member.id).toUpperCase();
-      const isMemberVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function')
-        ? Utils.isPatientVIP(member.id)
-        : false;
+      const isMemberVip = this.isMemberVIP(member.id, member);
 
       const memberItems = this.cart
         .map((item, idx) => ({ ...item, originalIndex: idx }))
-        .filter(item => item && String(item.patientId || fallbackPatientId).toUpperCase() === memId);
+        .filter(item => item && String(item.patientId || '').toUpperCase() === memId);
 
-      const itemsHtml = memberItems.length === 0 
+      const itemsHtml = memberItems.length === 0
         ? `
           <div class="patient-empty-tests-box">
             <p>No tests assigned for ${this.safeEscape(member.name)} yet.</p>
@@ -1064,7 +1216,7 @@ const CartPage = {
             const itemVipDiscount = (!isPaidItem && isMemberVip) ? Math.round(originalOfferPrice * 0.10) : 0;
             const finalItemPrice = originalOfferPrice - itemVipDiscount;
 
-            const lockedBadgeHtml = isPaidItem 
+            const lockedBadgeHtml = isPaidItem
               ? '<span class="paid-tag" style="background:#078866; color:#ffffff; padding:2px 6px; border-radius:4px; font-size:9px; font-weight:800; letter-spacing:0.3px;">🔒 ALREADY BOOKED</span>'
               : '';
 
@@ -1076,10 +1228,7 @@ const CartPage = {
               ? `<span style="font-size:9.5px; background:#FEF3C7; color:#92400E; padding:2px 6px; border-radius:4px; font-weight:800; border:1px solid #FCD34D;">10% VIP OFF</span>`
               : '';
 
-            const cardStyle = isPaidItem 
-              ? 'style="background: #f8fafc; border-left: 3.5px solid #078866;"' 
-              : '';
-
+            const cardStyle = isPaidItem ? 'style="background: #f8fafc; border-left: 3.5px solid #078866;"' : '';
             const lockedClass = isPaidItem ? 'existing-locked-item' : '';
             const itemCodeText = this.safeEscape(item.code || item.TestCode || item.PackageCode || '');
             const displayPriceText = isPaidItem ? '₹0' : this.formatMoney(finalItemPrice);
@@ -1092,9 +1241,7 @@ const CartPage = {
               <div class="cart-item-card glass-panel-3d-item ${lockedClass}" ${cardStyle}>
                 <div class="item-main-details">
                   <div class="item-meta-row">
-                    <span class="type-badge ${isPackage ? 'package-type' : 'test-type'}">
-                      ${isPackage ? 'PACKAGE' : 'TEST'}
-                    </span>
+                    <span class="type-badge ${isPackage ? 'package-type' : 'test-type'}">${isPackage ? 'PACKAGE' : 'TEST'}</span>
                     <span class="item-code-tag">${itemCodeText}</span>
                     ${vipTagHtml}
                     ${lockedBadgeHtml}
@@ -1105,16 +1252,13 @@ const CartPage = {
                     <span class="item-offer-price" style="${isMemberVip ? 'color:#078866; font-weight:900;' : ''}">${displayPriceText}</span>
                   </div>
                 </div>
-
-                <div class="item-actions-row">
-                  ${actionBtnHtml}
-                </div>
+                <div class="item-actions-row">${actionBtnHtml}</div>
               </div>
             `;
           }).join('');
 
-      const addPkgButtonHtml = !this.isAddonMode 
-        ? `<button type="button" class="patient-action-btn add-pkg-sub-btn" onclick="CartPage.navigateToAddItems('${member.id}', 'packages')">📦 + Add Packages</button>` 
+      const addPkgButtonHtml = !this.isAddonMode
+        ? `<button type="button" class="patient-action-btn add-pkg-sub-btn" onclick="CartPage.navigateToAddItems('${member.id}', 'packages')">📦 + Add Packages</button>`
         : '';
 
       const memberTitleWithCrown = (typeof Utils !== 'undefined' && typeof Utils.formatVIPName === 'function')
@@ -1125,23 +1269,14 @@ const CartPage = {
         <div class="patient-tests-group-card glass-panel-3d animate-3d-card" style="${isMemberVip ? 'border:1.5px solid #FCD34D;' : ''}">
           <div class="patient-group-header">
             <div>
-              <span class="patient-group-name">
-                👤 ${memberTitleWithCrown} (${this.safeEscape(member.relation || 'Member')})
-              </span>
+              <span class="patient-group-name">👤 ${memberTitleWithCrown} (${this.safeEscape(member.relation || 'Member')})</span>
               ${isMemberVip ? '<span style="display:block; font-size:10px; color:#D97706; font-weight:800; margin-top:2px;">⭐ 10% CarePass VIP Active</span>' : ''}
             </div>
-            <span class="patient-tests-badge">
-              ${memberItems.length} Items
-            </span>
+            <span class="patient-tests-badge">${memberItems.length} Items</span>
           </div>
-
           ${itemsHtml}
-
           <div class="patient-card-actions-row">
-            <button type="button" class="patient-action-btn add-test-sub-btn"
-              onclick="CartPage.navigateToAddItems('${member.id}', 'tests')">
-              🧪 + Add Tests
-            </button>
+            <button type="button" class="patient-action-btn add-test-sub-btn" onclick="CartPage.navigateToAddItems('${member.id}', 'tests')">🧪 + Add Tests</button>
             ${addPkgButtonHtml}
           </div>
         </div>
@@ -1257,27 +1392,7 @@ const CartPage = {
         }
       }
 
-      const defaultAssignId = this.isAddonMode ? (this.selectedPatientId || 'SELF') : 'SELF';
-      newItems.forEach(i => {
-        if (!i.patientId) i.patientId = defaultAssignId;
-      });
-
-      if (this.isAddonMode) {
-        this.cart = [...this.existingBookingItems, ...newItems];
-      } else {
-        this.cart = newItems;
-      }
-
-      if (!this.isAddonMode) {
-        this.cart.forEach(item => {
-          if (item && item.patientId) {
-            const pid = String(item.patientId).toUpperCase();
-            if (!this.selectedPatientIds.includes(pid)) {
-              this.selectedPatientIds.push(pid);
-            }
-          }
-        });
-      }
+      this.cart = this.isAddonMode ? [...this.existingBookingItems, ...newItems] : newItems;
     } catch (e) {
       console.warn('Error in loadCartData:', e);
       this.cart = [];
@@ -1314,14 +1429,15 @@ const CartPage = {
         age: calculatedSelfAge,
         gender: user.gender || user.Gender || 'Male',
         address: user.address || user.Address || 'Chennai, Tamil Nadu',
-        location: user.location || user.Location || 'Not set'
+        location: user.location || user.Location || 'Not set',
+        membership: user.membership || user.Membership || 'Regular'
       };
 
       let famList = [];
       try {
-        let rawFam = localStorage.getItem(`selfcare_family_${primaryMobile}`) || 
-                     localStorage.getItem('selfcare_family_members') || 
-                     localStorage.getItem('family_members');
+        const rawFam = localStorage.getItem(`selfcare_family_${primaryMobile}`) ||
+                       localStorage.getItem('selfcare_family_members') ||
+                       localStorage.getItem('family_members');
         if (rawFam) {
           const parsed = JSON.parse(rawFam);
           if (Array.isArray(parsed)) famList = parsed.filter(Boolean);
@@ -1342,7 +1458,7 @@ const CartPage = {
             gender: m.gender || m.Gender || '',
             address: m.address || m.Address || '',
             location: m.location || m.Location || '',
-            membership: m.membership || 'Regular'
+            membership: m.membership || m.Membership || 'Regular'
           };
         })
       ];
@@ -1362,28 +1478,6 @@ const CartPage = {
         this.currentPickupLocation = b.location?.link || b.location || 'Not set';
         this.collectionType = b.lockedCollectionType || b.collectionType || 'home';
         this.selectedTimeSlot = b.lockedTimeSlot || b.timeSlot || '';
-
-        const matchedIndex = this.familyMembers.findIndex(m => 
-          String(m.id).toUpperCase() === lockedPid.toUpperCase() || 
-          m.name.trim().toLowerCase() === this.selectedPatientName.trim().toLowerCase()
-        );
-
-        if (matchedIndex === -1) {
-          this.familyMembers.push({
-            id: lockedPid,
-            name: this.selectedPatientName,
-            relation: this.selectedPatientRelation,
-            mobile: this.selectedPatientPhone,
-            email: this.selectedPatientEmail,
-            age: this.selectedPatientAge,
-            gender: this.selectedPatientGender,
-            address: this.currentPickupAddress,
-            location: this.currentPickupLocation,
-            membership: 'Regular'
-          });
-        } else {
-          this.familyMembers[matchedIndex].id = lockedPid;
-        }
       } else {
         this.syncPrimaryPatientDetails();
         this.currentPickupAddress = user.address || user.Address || 'Chennai, Tamil Nadu';
@@ -1515,6 +1609,7 @@ const CartPage = {
     this.renderPatientChips();
     this.renderItemsList();
     this.renderReferralUI();
+    this.renderFavoriteTechnicianUI();
     this.calculateBillSummary();
   },
 
@@ -1551,6 +1646,11 @@ const CartPage = {
       return;
     }
 
+    if (!this.isAddonMode && (!this.selectedPatientIds || this.selectedPatientIds.length === 0)) {
+      this.safeShowToast('Select a patient (Self or Family member) to continue', 'error');
+      return;
+    }
+
     const newTestsCount = this.cart.filter(i => i && !i.isExistingBookingItem && !i.isExistingLocked).length;
     if (this.isAddonMode && newTestsCount === 0) {
       this.safeShowToast('Please add at least one new test to this booking visit', 'info');
@@ -1576,31 +1676,25 @@ const CartPage = {
     let totalVipDiscount = 0;
 
     newItems.forEach(item => {
-      const pId = item.patientId || this.selectedPatientId || 'SELF';
-      const isItemVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') 
-        ? Utils.isPatientVIP(pId) 
-        : false;
-
+      const pId = item.patientId || '';
+      const isItemVip = pId ? this.isMemberVIP(pId) : false;
       const basePrice = Number(item.price || item.OfferPrice || 0);
       subtotalNewGross += basePrice;
-
-      if (isItemVip) {
-        totalVipDiscount += Math.round(basePrice * 0.10);
-      }
+      if (isItemVip) totalVipDiscount += Math.round(basePrice * 0.10);
     });
 
     const subtotalAfterVip = Math.max(0, subtotalNewGross - totalVipDiscount);
 
     let referralDiscount = 0;
-    if (this.appliedReferral && subtotalAfterVip >= 500) {
+    if (this.appliedReferral && subtotalAfterVip >= this.REFERRAL_MIN_BOOKING) {
       const percent = Number(this.appliedReferral.percent) || 0;
       const maxCap = Number(this.appliedReferral.maxDiscountCap) || 2499;
-      const calcAmt = Math.round((subtotalAfterVip * percent) / 100);
-      referralDiscount = Math.min(calcAmt, maxCap);
+      referralDiscount = Math.min(Math.round((subtotalAfterVip * percent) / 100), maxCap);
     }
 
+    const subtotalAfterReferral = Math.max(0, subtotalAfterVip - referralDiscount);
     const doorstepCharge = this.doorstepCharge;
-    const finalPayable = Math.max(0, (subtotalAfterVip - referralDiscount) + doorstepCharge);
+    const finalPayable = Math.max(0, subtotalAfterReferral + doorstepCharge);
 
     const targetDate = new Date();
     if (this.selectedSlotDay === 'Tomorrow') {
@@ -1610,30 +1704,32 @@ const CartPage = {
       ? (this.addonBooking.lockedCollectionDate || this.addonBooking.collectionDate)
       : this.getLocalYmd(targetDate);
 
-    const finalAddress = (this.collectionType === 'lab') 
-      ? 'Direct Lab Visit (Selfcare Diagnostics, Chennai)' 
+    const finalAddress = (this.collectionType === 'lab')
+      ? 'Direct Lab Visit (Selfcare Diagnostics, Chennai)'
       : this.currentPickupAddress;
-    const finalLocation = (this.collectionType === 'lab') 
-      ? 'Lab Center' 
+    const finalLocation = (this.collectionType === 'lab')
+      ? 'Lab Center'
       : this.currentPickupLocation;
 
-    const baseBookingId = this.isAddonMode 
-      ? this.addonBookingId 
+    const baseBookingId = this.isAddonMode
+      ? this.addonBookingId
       : `SCDBOOK${Math.floor(100000 + Math.random() * 900000)}`;
 
-    const combinedItems = this.isAddonMode 
-      ? [...this.existingBookingItems, ...newItems] 
+    const combinedItems = this.isAddonMode
+      ? [...this.existingBookingItems, ...newItems]
       : newItems;
 
     const existingTotal = this.existingBookingItems.reduce((sum, it) => sum + Number(it.originalPrice || it.price || 0), 0);
-    const finalTotalWithExisting = existingTotal + (subtotalAfterVip - referralDiscount) + doorstepCharge;
-
+    const finalTotalWithExisting = existingTotal + subtotalAfterReferral + doorstepCharge;
     const primaryMobileNum = this.getPrimaryUserMobile();
+    const favoriteTechId = (this.collectionType === 'home' && this.hasAnyVipSelected())
+      ? (this.selectedFavoriteTechnician || '')
+      : '';
 
     const bookingPayload = {
       bookingId: baseBookingId,
       baseBookingId: baseBookingId,
-      patientId: this.isAddonMode ? this.selectedPatientId : 'SELF',
+      patientId: this.isAddonMode ? this.selectedPatientId : (this.selectedPatientIds[0] || 'SELF'),
       patientName: this.selectedPatientName || 'Valued Customer',
       patientAge: this.selectedPatientAge || '',
       patientGender: this.selectedPatientGender || '',
@@ -1641,21 +1737,14 @@ const CartPage = {
       patientEmail: this.selectedPatientEmail || '',
       relation: this.selectedPatientRelation || 'Self',
       primaryMobile: primaryMobileNum,
+      favoriteTechnicianId: favoriteTechId,
       items: combinedItems.map(i => {
         const itemPatientId = i.patientId || this.selectedPatientId || 'SELF';
-        const isItemVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function')
-          ? Utils.isPatientVIP(itemPatientId)
-          : false;
-
+        const isItemVip = this.isMemberVIP(itemPatientId);
         const original = Number(i.originalPrice || i.price || i.OfferPrice || 0);
         const itemDiscount = (!i.isExistingBookingItem && isItemVip) ? Math.round(original * 0.10) : 0;
-
         const normPId = String(itemPatientId).toUpperCase();
         const targetMember = (this.familyMembers || []).find(m => m && String(m.id).toUpperCase() === normPId);
-
-        const pName = targetMember ? targetMember.name : (normPId === 'SELF' ? (this.currentUser?.name || this.selectedPatientName) : this.selectedPatientName);
-        const pRel = targetMember ? targetMember.relation : (normPId === 'SELF' ? 'Self' : this.selectedPatientRelation);
-        const pPhone = (targetMember && targetMember.mobile) ? targetMember.mobile : primaryMobileNum;
 
         return {
           id: i.id || i.TestID || i.PackageID || '',
@@ -1665,9 +1754,9 @@ const CartPage = {
           discount: itemDiscount,
           price: original - itemDiscount,
           patientId: itemPatientId,
-          patientName: pName,
-          patientPhone: pPhone,
-          relation: pRel
+          patientName: targetMember ? targetMember.name : this.selectedPatientName,
+          patientPhone: (targetMember && targetMember.mobile) ? targetMember.mobile : primaryMobileNum,
+          relation: targetMember ? targetMember.relation : this.selectedPatientRelation
         };
       }),
       collectionType: this.collectionType,
@@ -1704,30 +1793,17 @@ const CartPage = {
     if (this.selectedPaymentMode === 'cash') {
       try {
         let resBookingId = bookingPayload.bookingId;
-
         if (typeof Api !== 'undefined' && Api.createBooking) {
-          const res = await Api.createBooking(bookingPayload).catch(err => {
-            console.warn('Direct write deferred:', err);
-            return null;
-          });
-          if (res && res.bookingId) {
-            resBookingId = res.bookingId;
-          }
+          const res = await Api.createBooking(bookingPayload).catch(() => null);
+          if (res && res.bookingId) resBookingId = res.bookingId;
         }
-
         await claimRewardIfEarned();
 
-        const finalRecord = {
-          ...bookingPayload,
-          bookingId: resBookingId,
-          currentStage: 1
-        };
-
+        const finalRecord = { ...bookingPayload, bookingId: resBookingId, currentStage: 1 };
         this.persistConfirmedBookingLocally(finalRecord);
         this.safeShowToast('Booking confirmed successfully!', 'success');
         this.finalizeConfirmedMultiBooking([finalRecord]);
       } catch (err) {
-        console.error('Booking confirmation failed:', err);
         this.safeShowToast(err.message || 'Failed to update booking. Please try again.', 'error');
       } finally {
         this.resetCheckoutButtonState();
@@ -1742,14 +1818,13 @@ const CartPage = {
 
       if (confirmBtn) confirmBtn.textContent = 'Initializing Razorpay...';
 
-      const orderPayload = {
+      const rzpOrder = await Api.createRazorpayOrder({
         bookingId: baseBookingId,
         finalAmount: finalPayable,
         patientName: this.selectedPatientName,
         patientPhone: this.selectedPatientPhone
-      };
+      });
 
-      const rzpOrder = await Api.createRazorpayOrder(orderPayload);
       if (!rzpOrder || !rzpOrder.orderId) {
         throw new Error('Failed to create Razorpay payment order on server.');
       }
@@ -1765,15 +1840,12 @@ const CartPage = {
         handler: async (response) => {
           try {
             this.safeShowToast('Verifying payment with bank...', 'info');
-
-            const verifyPayload = {
+            const verifyRes = await Api.verifyRazorpayPayment({
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
               bookingId: baseBookingId
-            };
-
-            const verifyRes = await Api.verifyRazorpayPayment(verifyPayload);
+            });
 
             if (verifyRes && verifyRes.verified) {
               const confirmedData = {
@@ -1789,7 +1861,6 @@ const CartPage = {
               if (typeof Api !== 'undefined' && Api.createBooking) {
                 await Api.createBooking(confirmedData).catch(() => {});
               }
-
               await claimRewardIfEarned();
 
               this.persistConfirmedBookingLocally(confirmedData);
@@ -1799,7 +1870,6 @@ const CartPage = {
               throw new Error('Payment signature verification failed.');
             }
           } catch (vErr) {
-            console.error('Razorpay verification error:', vErr);
             this.safeShowToast(vErr.message || 'Payment verification failed.', 'error');
             this.resetCheckoutButtonState();
           }
@@ -1809,9 +1879,7 @@ const CartPage = {
           contact: this.selectedPatientPhone,
           email: this.selectedPatientEmail || ''
         },
-        theme: {
-          color: '#078866'
-        },
+        theme: { color: '#078866' },
         modal: {
           ondismiss: () => {
             this.safeShowToast('Payment cancelled by user.', 'info');
@@ -1822,9 +1890,7 @@ const CartPage = {
 
       const rzp = new Razorpay(rzpOptions);
       rzp.open();
-
     } catch (err) {
-      console.error('Razorpay initialization error:', err);
       this.safeShowToast(err.message || 'Error opening Razorpay payment gateway.', 'error');
       this.resetCheckoutButtonState();
     }
@@ -1832,14 +1898,15 @@ const CartPage = {
 
   finalizeConfirmedMultiBooking(patientBookingsData) {
     this.clearPersistedWizardState();
-    
     localStorage.removeItem('selfcare_active_addon_booking_id');
     localStorage.removeItem('selfcare_active_addon_booking_data');
     localStorage.removeItem('selfcare_applied_referral_coupon');
+    localStorage.removeItem('selfcare_favorite_technician');
     sessionStorage.removeItem('selfcare_addon_booking');
 
     this.cart = [];
     this.appliedReferral = null;
+    this.selectedFavoriteTechnician = '';
     this.saveCartState();
     this.renderCartUI();
     this.updateCartBadgeUI();
@@ -1849,11 +1916,9 @@ const CartPage = {
       : '';
 
     setTimeout(() => {
-      if (targetBookingId) {
-        window.location.href = `bookings.html?id=${encodeURIComponent(targetBookingId)}`;
-      } else {
-        window.location.href = 'bookings.html';
-      }
+      window.location.href = targetBookingId
+        ? `bookings.html?id=${encodeURIComponent(targetBookingId)}`
+        : 'bookings.html';
     }, 700);
   },
 
@@ -1953,37 +2018,26 @@ const CartPage = {
       const existingIdx = list.findIndex(b => b && String(b.bookingId).toUpperCase() === targetBId);
 
       if (existingIdx !== -1) {
-        list[existingIdx] = {
-          ...list[existingIdx],
-          ...bookingRecord,
-          items: bookingRecord.items,
-          finalAmount: bookingRecord.finalAmount,
-          doorstepCharge: bookingRecord.doorstepCharge,
-          subtotal: bookingRecord.subtotal
-        };
+        list[existingIdx] = { ...list[existingIdx], ...bookingRecord };
       } else {
         list.unshift(bookingRecord);
       }
 
       localStorage.setItem('selfcare_recent_bookings', JSON.stringify(list));
       localStorage.setItem('selfcare_all_bookings', JSON.stringify(list));
-    } catch (e) {
-      console.warn('Error in persistConfirmedBookingLocally:', e);
-    }
+    } catch (e) {}
   },
 
   openEditAddressModal(patientId = null) {
     const targetId = patientId || this.selectedPatientId || 'SELF';
     this.editingPatientId = targetId;
 
-    const targetMember = this.familyMembers.find(m => m && String(m.id).toUpperCase() === String(targetId).toUpperCase()) 
-      || this.familyMembers[0] 
+    const targetMember = this.familyMembers.find(m => m && String(m.id).toUpperCase() === String(targetId).toUpperCase())
+      || this.familyMembers[0]
       || {};
 
     const modalTitle = document.querySelector('#edit-address-modal .modal-title-wrap h3');
-    if (modalTitle) {
-      modalTitle.textContent = `Edit Details: ${targetMember.name || 'Patient'}`;
-    }
+    if (modalTitle) modalTitle.textContent = `Edit Details: ${targetMember.name || 'Patient'}`;
 
     const phoneInput = document.getElementById('cart-edit-phone-input');
     const addressInput = document.getElementById('cart-edit-address-input');
@@ -1991,8 +2045,8 @@ const CartPage = {
 
     const phone = targetMember.mobile || this.selectedPatientPhone || this.getPrimaryUserMobile() || '';
     const address = targetMember.address || this.currentPickupAddress || '';
-    const loc = (targetMember.location && targetMember.location !== 'Not set') 
-      ? targetMember.location 
+    const loc = (targetMember.location && targetMember.location !== 'Not set')
+      ? targetMember.location
       : (this.currentPickupLocation !== 'Not set' ? this.currentPickupLocation : '');
 
     if (phoneInput) phoneInput.value = phone;
