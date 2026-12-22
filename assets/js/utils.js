@@ -1,11 +1,12 @@
 /* file: assets/js/utils.js */
 /**
- * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.0
+ * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.1
  * Verified against live database:
  * - VIP Membership Expiry Engine & Independent Per-Person Crown (👑) Validator
  * - Allows family member VIP status even if primary user is regular
  * - Individual Patient 10% Discount Resolver
  * - Strict Clinical Exemption: GTT, OGTT, GCT & Urine Culture have ZERO conflict with Urine Complete Analysis
+ * - Fixed Free T3 / Free T4 vs Total Thyroid / Basic Health false conflict
  */
 
 const Utils = {
@@ -190,7 +191,8 @@ const ConflictValidator = {
     'LIPID': ['lipid profile', 'lipid panel', 'cholesterol panel', 'lipid screen', 'lipids', 'complete lipid profile', 't0002', 'scdt0002'],
     'LFT': ['lft', 'liver function test', 'liver function', 'liver panel', 'hepatic function', 'liver profile', 't0003', 'scdt0003'],
     'KFT': ['kft', 'rft', 'kidney function test', 'renal function test', 'kidney function', 'renal function', 'kidney panel', 'renal panel', 'renal profile', 't0004', 'scdt0004'],
-    'THYROID': ['thyroid profile', 'thyroid panel', 'total thyroid', 't3 t4 tsh', 'thyroid function', 'thyroid profile total', 't0005', 'scdt0005', 't0007', 'scdt0007', 't0062', 'scdt0062'],
+    'THYROID': ['thyroid profile', 'thyroid panel', 'total thyroid', 't3 t4 tsh', 'thyroid function', 'thyroid profile total', 't0005', 'scdt0005'],
+    'FREE_THYROID': ['free thyroid', 'free t3 free t4', 'ft3 ft4', 't0007', 'scdt0007', 't0062', 'scdt0062'],
     'IRON': ['iron profile', 'serum iron profile', 'iron studies', 't0006', 'scdt0006'],
     'DIABETES': ['diabetes profile', 'diabetic screen', 'diabetes panel', 'blood sugar profile']
   },
@@ -369,6 +371,13 @@ const ConflictValidator = {
   isParamMatch(paramClean, targetClean) {
     if (!paramClean || !targetClean) return false;
     if (paramClean === targetClean) return true;
+
+    // Prevent Total T3/T4 or T3/T4 from falsely blocking Free T3/Free T4 (and vice versa)
+    const targetHasFree = /\bfree\b/i.test(targetClean);
+    const paramHasFree = /\bfree\b/i.test(paramClean);
+    if (targetHasFree !== paramHasFree) {
+      return false;
+    }
 
     if (paramClean.length >= 4 && targetClean.length >= 4) {
       if (paramClean.includes(targetClean) || targetClean.includes(paramClean)) {
@@ -581,8 +590,13 @@ const ConflictValidator = {
       subParams.push('Blood Urea', 'Urea', 'BUN', 'Creatinine', 'Serum Creatinine', 'Uric Acid', 'Sodium', 'Potassium', 'Chloride', 'Calcium', 'Bun Creatinine Ratio');
     } else if (cClean.includes('lipid') || (matchedTest && String(matchedTest.TestCode || '').toUpperCase() === 'T0002')) {
       subParams.push('Total Cholesterol', 'Cholesterol', 'Triglycerides', 'HDL', 'HDL Cholesterol', 'LDL', 'LDL Cholesterol', 'VLDL', 'VLDL Cholesterol', 'Non-HDL Cholesterol', 'Chol / HDL Ratio', 'LDL / HDL Ratio');
-    } else if (cClean.includes('thyroid') || (matchedTest && (String(matchedTest.TestCode || '').toUpperCase() === 'T0005' || String(matchedTest.TestCode || '').toUpperCase() === 'T0007'))) {
-      subParams.push('Total T3', 'T3', 'Total T4', 'T4', 'TSH', 'Free T3', 'Free T4');
+    } else if (cClean.includes('thyroid') || (matchedTest && ['T0005', 'SCDT0005', 'T0007', 'SCDT0007', 'T0062', 'SCDT0062'].includes(String(matchedTest.TestCode || '').toUpperCase()))) {
+      const mCode = matchedTest ? String(matchedTest.TestCode || '').toUpperCase() : '';
+      if (cClean.includes('free') || mCode === 'T0007' || mCode === 'SCDT0007' || mCode === 'T0062' || mCode === 'SCDT0062') {
+        subParams.push('Free T3', 'Free T4', 'TSH');
+      } else {
+        subParams.push('Total T3', 'T3', 'Total T4', 'T4', 'TSH');
+      }
     }
 
     return {

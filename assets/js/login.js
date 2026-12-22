@@ -1,24 +1,55 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Unified Single-Tab Authentication Engine v7.0.0
- * Features:
- * 1. Clean Patient Login & Customer Sign Up UI (Zero extra tabs).
- * 2. One-Time Lifetime Patient Session (Never logs out unless manually logged out).
- * 3. Smart Prefix Routing in the Same Login Box:
- *    - ID starting with `SCDADMIN` -> Authenticates & routes strictly to `admin.html`.
- *    - ID starting with `SCDTECH`  -> Authenticates & opens Lab Desk (`technician.html`) vs Home Collection (`home-collection.html`) confirmation popup.
- *    - 10-digit Mobile Number      -> Authenticates Customer & routes to `customer.html`.
+ * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v9.0.0
+ * Direct Routing Rules:
+ * 1. `admin@selfcare` (or `SCDADMIN...`) -> `admin.html`
+ * 2. `SCDTECH...`                       -> `home-collection.html`
+ * 3. `SCDLAB...`                        -> `technician.html` (Lab Desk)
+ * 4. `SCDHC...`                         -> `hclab.html`
+ * 5. 10-digit Mobile Number             -> `customer.html` (Lifetime Session)
  */
 
 const LoginPage = {
-  pendingTechSession: null,
-
   init() {
     this.checkIfAlreadyLoggedIn();
+    this.init3DTiltEffects();
+
     const urlParams = new URLSearchParams(window.location.search);
     if ((urlParams.get('mode') || '').toLowerCase() === 'signup') {
       this.switchPatientMode('signup');
     }
+  },
+
+  /**
+   * Interactive 3D Card Tilt & Specular Light Reflection
+   */
+  init3DTiltEffects() {
+    const cards = document.querySelectorAll('.tilt-card-3d');
+    if (!cards.length) return;
+
+    cards.forEach((card) => {
+      card.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch') return;
+        const rect = card.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const centerX = rect.width / 2;
+        const centerY = rect.height / 2;
+
+        const rotateX = ((y - centerY) / centerY) * -4.5;
+        const rotateY = ((x - centerX) / centerX) * 4.5;
+
+        card.style.transform = `perspective(1100px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) translateZ(6px)`;
+        card.style.setProperty('--glare-x', `${((x / rect.width) * 100).toFixed(1)}%`);
+        card.style.setProperty('--glare-y', `${((y / rect.height) * 100).toFixed(1)}%`);
+      });
+
+      card.addEventListener('pointerleave', () => {
+        card.style.transform = 'perspective(1100px) rotateX(0deg) rotateY(0deg) translateZ(0px)';
+        card.style.setProperty('--glare-x', '50%');
+        card.style.setProperty('--glare-y', '20%');
+      });
+    });
   },
 
   safeShowToast(message, type = 'info') {
@@ -30,6 +61,7 @@ const LoginPage = {
   },
 
   switchPatientMode(mode) {
+    const subtabsWrap = document.querySelector('.patient-subtabs-wrap');
     const loginSubtab = document.getElementById('subtab-patient-login');
     const signupSubtab = document.getElementById('subtab-patient-signup');
     const loginView = document.getElementById('view-patient-login');
@@ -41,15 +73,27 @@ const LoginPage = {
     if (signupErr) signupErr.style.display = 'none';
 
     if (mode === 'signup') {
+      if (subtabsWrap) subtabsWrap.classList.add('is-signup');
       if (loginSubtab) loginSubtab.classList.remove('active');
       if (signupSubtab) signupSubtab.classList.add('active');
       if (loginView) loginView.style.display = 'none';
-      if (signupView) signupView.style.display = 'block';
+      if (signupView) {
+        signupView.style.display = 'block';
+        signupView.classList.remove('anim-3d-flip');
+        void signupView.offsetWidth;
+        signupView.classList.add('anim-3d-flip');
+      }
     } else {
+      if (subtabsWrap) subtabsWrap.classList.remove('is-signup');
       if (signupSubtab) signupSubtab.classList.remove('active');
       if (loginSubtab) loginSubtab.classList.add('active');
       if (signupView) signupView.style.display = 'none';
-      if (loginView) loginView.style.display = 'block';
+      if (loginView) {
+        loginView.style.display = 'block';
+        loginView.classList.remove('anim-3d-flip');
+        void loginView.offsetWidth;
+        loginView.classList.add('anim-3d-flip');
+      }
     }
   },
 
@@ -63,7 +107,7 @@ const LoginPage = {
   },
 
   /**
-   * One-Time Lifetime Session Auto-Restore (Never logs out unless ?logout=true)
+   * Auto-Restore Active Sessions (Admin, SCDTECH, SCDLAB, SCDHC, Patient)
    */
   checkIfAlreadyLoggedIn() {
     const urlParams = new URLSearchParams(window.location.search);
@@ -78,31 +122,34 @@ const LoginPage = {
     }
 
     const userRole = localStorage.getItem('selfcare_user_role');
-    const activeUser = localStorage.getItem('selfcare_active_user');
+    const activeUser = (localStorage.getItem('selfcare_active_user') || '').trim();
+    const upperUser = activeUser.toUpperCase();
     const authToken = localStorage.getItem('selfcare_auth_token');
     const permanentUser = localStorage.getItem('selfcare_permanent_user');
-    const activeTech = localStorage.getItem('selfcare_active_tech') || localStorage.getItem('selfcare_active_technician');
 
-    // Admin persistent redirect (Only if ID starts with SCDADMIN)
-    if (userRole === 'admin' && activeUser && activeUser.toUpperCase().startsWith('SCDADMIN')) {
+    // 1. Admin persistent redirect
+    if (userRole === 'admin' && (upperUser === 'ADMIN@SELFCARE' || upperUser.startsWith('SCDADMIN'))) {
       window.location.replace('admin.html');
       return;
     }
 
-    // Technician persistent redirect (Only if ID starts with SCDTECH)
-    if (userRole === 'technician' && activeTech) {
-      try {
-        const tObj = JSON.parse(activeTech);
-        const tid = String(tObj.id || tObj.staffId || activeUser || '').toUpperCase();
-        if (tid.startsWith('SCDTECH')) {
-          const lastWorkspace = localStorage.getItem('selfcare_tech_workspace') || 'technician.html';
-          window.location.replace(lastWorkspace);
-          return;
-        }
-      } catch (e) {}
+    // 2. Staff / Technician persistent redirect by prefix
+    if (authToken && upperUser) {
+      if (upperUser.startsWith('SCDTECH')) {
+        window.location.replace('home-collection.html');
+        return;
+      }
+      if (upperUser.startsWith('SCDLAB')) {
+        window.location.replace('technician.html');
+        return;
+      }
+      if (upperUser.startsWith('SCDHC')) {
+        window.location.replace('hclab.html');
+        return;
+      }
     }
 
-    // Lifetime Patient Session Auto-Restore
+    // 3. Lifetime Patient Session Auto-Restore
     if ((activeUser && authToken) || permanentUser) {
       let restoredMobile = activeUser;
       if (!restoredMobile && permanentUser) {
@@ -127,7 +174,6 @@ const LoginPage = {
   },
 
   handleUnifiedIdInput(inputEl) {
-    // Allow alphanumeric for SCDADMIN / SCDTECH prefixes or digits for 10-digit mobile
     inputEl.value = inputEl.value.replace(/[^a-zA-Z0-9@_.-]/g, '');
     const loginErr = document.getElementById('patient-login-error');
     if (loginErr) loginErr.style.display = 'none';
@@ -189,7 +235,6 @@ const LoginPage = {
     };
     localStorage.setItem('selfcare_patient_credentials', JSON.stringify(map));
 
-    // Also sync to Admin Customers Directory cache so Admin sees ID & Password
     try {
       const usersList = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
       const idx = usersList.findIndex(u => String(u.phone || u.mobile) === mobile);
@@ -205,6 +250,61 @@ const LoginPage = {
       else usersList.unshift(userEntry);
       localStorage.setItem('selfcare_users_db', JSON.stringify(usersList));
     } catch (e) {}
+  },
+
+  /**
+   * Helper: Verify Staff / Technician Record from Local Admin Roster or Cloud API
+   */
+  async verifyStaffCredentials(upperId, password) {
+    let matchedRecord = null;
+
+    try {
+      const listA = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
+      const listB = JSON.parse(localStorage.getItem('selfcare_admin_captains') || '[]');
+      const listC = JSON.parse(localStorage.getItem('selfcare_lab_staff') || '[]');
+      const combined = [...listA, ...listB, ...listC];
+
+      const found = combined.find(t => {
+        const tid = String(t.id || t.captainId || t.staffId || t.TechID || '').trim().toUpperCase();
+        const tpwd = String(t.pass || t.password || t.Password || '').trim();
+        const active = t.active !== false && String(t.status || 'Active') === 'Active';
+        return tid === upperId && tpwd === password && active;
+      });
+
+      if (found) {
+        matchedRecord = {
+          id: upperId,
+          staffId: upperId,
+          name: found.name || found.technicianName || upperId,
+          technicianName: found.name || found.technicianName || upperId,
+          mobile: found.phone || found.mobile || '7010174890',
+          zone: found.zone || 'Vettuvankeni, ECR & OMR',
+          upiId: found.upiId || ''
+        };
+      }
+    } catch (e) {}
+
+    if (!matchedRecord && navigator.onLine && typeof Api !== 'undefined') {
+      try {
+        const res = await (typeof Api.staffLogin === 'function'
+          ? Api.staffLogin(upperId, password)
+          : Api.request('verifyCaptainLogin', { captainId: upperId, techId: upperId, staffId: upperId, password }));
+        const rec = res?.captain || res?.technician || res?.staff || res;
+        if (res && (res.success || res.userId || rec?.id)) {
+          matchedRecord = {
+            id: upperId,
+            staffId: upperId,
+            name: rec.name || rec.technicianName || upperId,
+            technicianName: rec.name || rec.technicianName || upperId,
+            mobile: rec.mobile || rec.phone || '7010174890',
+            zone: rec.zone || rec.area || 'Vettuvankeni, ECR & OMR',
+            upiId: rec.upiId || ''
+          };
+        }
+      } catch (e) {}
+    }
+
+    return matchedRecord;
   },
 
   /**
@@ -279,10 +379,12 @@ const LoginPage = {
   },
 
   /* =========================================================
-     UNIFIED LOGIN ROUTER:
-     - Prefix `SCDADMIN` -> Admin OS (`admin.html`)
-     - Prefix `SCDTECH`  -> Tech Confirmation Popup (`technician.html` vs `home-collection.html`)
-     - 10-digit Mobile   -> Customer Lifetime Login (`customer.html`)
+     UNIFIED DIRECT LOGIN ROUTER:
+     - `admin@selfcare` (or `SCDADMIN...`) -> `admin.html`
+     - `SCDTECH...`                       -> `home-collection.html`
+     - `SCDLAB...`                        -> `technician.html` (Lab Desk)
+     - `SCDHC...`                         -> `hclab.html`
+     - 10-digit Mobile Number             -> `customer.html`
      ========================================================= */
   async handleUnifiedLogin() {
     const idInput = document.getElementById('mobile-number-input');
@@ -310,20 +412,18 @@ const LoginPage = {
     }
 
     // ---------------------------------------------------------
-    // ROUTE 1: STRICT `SCDADMIN...` PREFIX -> ADMIN PORTAL ONLY
+    // ROUTE 1: `admin@selfcare` (or `SCDADMIN...`) -> ADMIN PAGE
     // ---------------------------------------------------------
-    if (upperId.startsWith('SCDADMIN')) {
+    if (upperId === 'ADMIN@SELFCARE' || upperId.startsWith('SCDADMIN')) {
       let adminVerified = false;
 
-      // Default Master Admin IDs (e.g., SCDADMIN01)
-      if ((upperId === 'SCDADMIN01' || upperId === 'SCDADMIN') && password === 'admin@123') {
+      if ((upperId === 'ADMIN@SELFCARE' || upperId === 'SCDADMIN01' || upperId === 'SCDADMIN') && password === 'admin@123') {
         adminVerified = true;
       }
 
-      // Check Admin-configured list or Backend API
       if (!adminVerified && navigator.onLine && typeof Api !== 'undefined' && typeof Api.staffLogin === 'function') {
         try {
-          const res = await Api.staffLogin(upperId, password);
+          const res = await Api.staffLogin(rawId, password);
           if (res && (res.success || res.userId) && String(res.role || '').toLowerCase() === 'admin') {
             adminVerified = true;
           }
@@ -343,113 +443,120 @@ const LoginPage = {
         return;
       }
 
-      localStorage.setItem('selfcare_active_user', upperId);
+      localStorage.setItem('selfcare_active_user', rawId);
       localStorage.setItem('selfcare_user_role', 'admin');
       localStorage.setItem('selfcare_auth_token', `SELFCARE_ADMIN_TOKEN_${upperId}`);
 
       this.safeShowToast('Welcome, Selfcare Administrator!', 'success');
-      setTimeout(() => window.location.replace('admin.html'), 400);
+      setTimeout(() => window.location.replace('admin.html'), 350);
       return;
     }
 
     // ---------------------------------------------------------
-    // ROUTE 2: STRICT `SCDTECH...` PREFIX -> LAB DESK vs HOME COLLECTION POPUP
+    // ROUTE 2: `SCDTECH...` -> HOME COLLECTION (`home-collection.html`)
     // ---------------------------------------------------------
     if (upperId.startsWith('SCDTECH')) {
-      let matchedTechRecord = null;
+      const matchedTech = await this.verifyStaffCredentials(upperId, password);
 
-      // Check Local Admin-Created Technician / Captain Roster
-      try {
-        const listA = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-        const listB = JSON.parse(localStorage.getItem('selfcare_admin_captains') || '[]');
-        const combined = [...listA, ...listB];
-
-        const found = combined.find(t => {
-          const tid = String(t.id || t.captainId || t.TechID || '').trim().toUpperCase();
-          const tpwd = String(t.pass || t.password || t.Password || '').trim();
-          const active = t.active !== false && String(t.status || 'Active') === 'Active';
-          return tid === upperId && tpwd === password && active;
-        });
-
-        if (found) {
-          matchedTechRecord = {
-            id: upperId,
-            staffId: upperId,
-            name: found.name || found.technicianName || upperId,
-            technicianName: found.name || found.technicianName || upperId,
-            mobile: found.phone || found.mobile || '7010174890',
-            zone: found.zone || 'Vettuvankeni, ECR & OMR',
-            upiId: found.upiId || '',
-            role: 'technician'
-          };
-        }
-      } catch (e) {}
-
-      // Fallback: Verify via Cloud Backend API
-      if (!matchedTechRecord && navigator.onLine && typeof Api !== 'undefined') {
-        try {
-          const res = await (typeof Api.staffLogin === 'function'
-            ? Api.staffLogin(upperId, password)
-            : Api.request('verifyCaptainLogin', { captainId: upperId, techId: upperId, password }));
-          const rec = res?.captain || res?.technician || res?.staff || res;
-          if (res && (res.success || res.userId || rec?.id)) {
-            matchedTechRecord = {
-              id: upperId,
-              staffId: upperId,
-              name: rec.name || rec.technicianName || upperId,
-              technicianName: rec.name || rec.technicianName || upperId,
-              mobile: rec.mobile || rec.phone || '7010174890',
-              zone: rec.zone || rec.area || 'Vettuvankeni, ECR & OMR',
-              upiId: rec.upiId || '',
-              role: 'technician'
-            };
-          }
-        } catch (e) {}
-      }
-
-      if (!matchedTechRecord) {
+      if (!matchedTech) {
         if (loginBtn) {
           loginBtn.disabled = false;
           loginBtn.innerHTML = '<span>Login ➔</span>';
         }
         if (errHint) {
-          errHint.textContent = 'Invalid Technician ID or Password. Check Admin-issued credentials.';
+          errHint.textContent = 'Invalid Home Collection ID or Password.';
           errHint.style.display = 'block';
         }
-        this.safeShowToast('Invalid Technician credentials', 'error');
+        this.safeShowToast('Invalid Home Collection credentials', 'error');
         return;
       }
 
-      // Store unified session for both Lab Desk & Home Collection
-      this.pendingTechSession = matchedTechRecord;
+      const sessionObj = { ...matchedTech, role: 'technician' };
+      const serialized = JSON.stringify(sessionObj);
+
       localStorage.setItem('selfcare_active_user', upperId);
       localStorage.setItem('selfcare_user_role', 'technician');
-      localStorage.setItem('selfcare_active_tech', JSON.stringify(matchedTechRecord));
-      localStorage.setItem('selfcare_active_technician', JSON.stringify(matchedTechRecord));
-      localStorage.setItem('selfcare_captain_session', JSON.stringify(matchedTechRecord));
+      localStorage.setItem('selfcare_active_tech', serialized);
+      localStorage.setItem('selfcare_active_technician', serialized);
+      localStorage.setItem('selfcare_captain_session', serialized);
+      localStorage.setItem('selfcare_tech_workspace', 'home-collection.html');
       localStorage.setItem('selfcare_auth_token', `TECH_TOKEN_${upperId}`);
 
-      if (loginBtn) {
-        loginBtn.disabled = false;
-        loginBtn.innerHTML = '<span>Login ➔</span>';
-      }
-
-      // Open Lab Desk vs Home Collection Confirmation Popup
-      const subEl = document.getElementById('tech-choice-subtitle');
-      if (subEl) {
-        subEl.textContent = `Welcome ${matchedTechRecord.name} (${upperId})! Select your workspace:`;
-      }
-      const choiceModal = document.getElementById('tech-mode-choice-modal');
-      if (choiceModal) {
-        choiceModal.style.display = 'flex';
-      } else {
-        window.location.replace('technician.html');
-      }
+      this.safeShowToast(`Welcome ${sessionObj.name}! Opening Home Collection...`, 'success');
+      setTimeout(() => window.location.replace('home-collection.html'), 350);
       return;
     }
 
     // ---------------------------------------------------------
-    // ROUTE 3: PATIENT LOGIN (10-DIGIT MOBILE NUMBER)
+    // ROUTE 3: `SCDLAB...` -> LAB DESK (`technician.html`)
+    // ---------------------------------------------------------
+    if (upperId.startsWith('SCDLAB')) {
+      const matchedLab = await this.verifyStaffCredentials(upperId, password);
+
+      if (!matchedLab) {
+        if (loginBtn) {
+          loginBtn.disabled = false;
+          loginBtn.innerHTML = '<span>Login ➔</span>';
+        }
+        if (errHint) {
+          errHint.textContent = 'Invalid Lab Desk ID or Password.';
+          errHint.style.display = 'block';
+        }
+        this.safeShowToast('Invalid Lab Desk credentials', 'error');
+        return;
+      }
+
+      const sessionObj = { ...matchedLab, role: 'technician' };
+      const serialized = JSON.stringify(sessionObj);
+
+      localStorage.setItem('selfcare_active_user', upperId);
+      localStorage.setItem('selfcare_user_role', 'technician');
+      localStorage.setItem('selfcare_active_tech', serialized);
+      localStorage.setItem('selfcare_active_technician', serialized);
+      localStorage.setItem('selfcare_tech_workspace', 'technician.html');
+      localStorage.setItem('selfcare_auth_token', `LAB_TOKEN_${upperId}`);
+
+      this.safeShowToast(`Welcome ${sessionObj.name}! Opening Lab Desk...`, 'success');
+      setTimeout(() => window.location.replace('technician.html'), 350);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // ROUTE 4: `SCDHC...` -> HC LAB (`hclab.html`)
+    // ---------------------------------------------------------
+    if (upperId.startsWith('SCDHC')) {
+      const matchedHcLab = await this.verifyStaffCredentials(upperId, password);
+
+      if (!matchedHcLab) {
+        if (loginBtn) {
+          loginBtn.disabled = false;
+          loginBtn.innerHTML = '<span>Login ➔</span>';
+        }
+        if (errHint) {
+          errHint.textContent = 'Invalid HC Lab ID or Password.';
+          errHint.style.display = 'block';
+        }
+        this.safeShowToast('Invalid HC Lab credentials', 'error');
+        return;
+      }
+
+      const sessionObj = { ...matchedHcLab, role: 'hclab' };
+      const serialized = JSON.stringify(sessionObj);
+
+      localStorage.setItem('selfcare_active_user', upperId);
+      localStorage.setItem('selfcare_user_role', 'hclab');
+      localStorage.setItem('selfcare_active_tech', serialized);
+      localStorage.setItem('selfcare_active_hclab', serialized);
+      localStorage.setItem('selfcare_tech_workspace', 'hclab.html');
+      localStorage.setItem('selfcare_auth_token', `HCLAB_TOKEN_${upperId}`);
+
+      this.safeShowToast(`Welcome ${sessionObj.name}! Opening HC Lab...`, 'success');
+      setTimeout(() => window.location.replace('hclab.html'), 350);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // ROUTE 5: PATIENT LOGIN (10-DIGIT MOBILE NUMBER)
     // ---------------------------------------------------------
     const mobile = rawId.replace(/\D/g, '');
     if (!/^[6-9]\d{9}$/.test(mobile)) {
@@ -516,15 +623,6 @@ const LoginPage = {
       }
       this.safeShowToast(err.message || 'Login failed. Please try again.', 'error');
     }
-  },
-
-  confirmTechDestination(mode) {
-    const modal = document.getElementById('tech-mode-choice-modal');
-    if (modal) modal.style.display = 'none';
-
-    const targetPage = mode === 'home' ? 'home-collection.html' : 'technician.html';
-    localStorage.setItem('selfcare_tech_workspace', targetPage);
-    window.location.replace(targetPage);
   },
 
   /**
@@ -632,6 +730,7 @@ const LoginPage = {
     localStorage.removeItem('selfcare_auth_token');
     localStorage.removeItem('selfcare_active_tech');
     localStorage.removeItem('selfcare_active_technician');
+    localStorage.removeItem('selfcare_active_hclab');
     localStorage.removeItem('selfcare_captain_session');
     localStorage.removeItem('selfcare_tech_workspace');
     localStorage.removeItem('selfcare_cart');
