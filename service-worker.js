@@ -1,13 +1,14 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v25.9.1
+ * Selfcare Diagnostics - Service Worker v26.0.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
+ * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
  * - Works reliably for both already-logged-in and newly-logged-in sessions
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
- * - Network-First fresh fetch for all core JS/CSS modules (technician.js, pdf.js, cart.js, profile.js, blood.js, home-collection.js, etc.)
+ * - Network-First fresh fetch for all core JS/CSS modules
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -24,7 +25,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '25.9.1';
+const CACHE_VERSION = '26.0.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
@@ -107,7 +108,8 @@ let captainState = {
   lng: null,
   broadcastAll: true,
   apiUrl: 'https://script.google.com/macros/s/AKfycbwHZxUVCks3RIOyPe_3YM1Y6zrdUNhbYgGCXDUXk-La3Zy9SrJrITHcsbQZVHmHimUggQ/exec',
-  declinedIds: []
+  declinedIds: [],
+  acceptedIds: []
 };
 
 let bgRingTimers = new Map();
@@ -238,7 +240,10 @@ swMessaging.onBackgroundMessage((payload) => {
 
   notifyOpenClientsAboutPush(payload).catch(() => {});
 
-  if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
+  if (
+    (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) ||
+    (Array.isArray(captainState.acceptedIds) && captainState.acceptedIds.includes(bookingId))
+  ) {
     return;
   }
 
@@ -258,7 +263,10 @@ swMessaging.onBackgroundMessage((payload) => {
   const targetOpenUrl = `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}`;
 
   const showHeadsUp = () => {
-    if (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) {
+    if (
+      (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) ||
+      (Array.isArray(captainState.acceptedIds) && captainState.acceptedIds.includes(bookingId))
+    ) {
       stopBgNotificationLoop(bookingId);
       return Promise.resolve();
     }
@@ -332,10 +340,12 @@ async function checkNearbyOrdersInBackground() {
     if (!Array.isArray(list)) return;
 
     const declinedSet = new Set(captainState.declinedIds || []);
+    const acceptedSet = new Set(captainState.acceptedIds || []);
+    let pendingCount = 0;
 
     for (const b of list) {
       if (!b || !b.bookingId) continue;
-      if (declinedSet.has(b.bookingId)) continue;
+      if (declinedSet.has(b.bookingId) || acceptedSet.has(b.bookingId)) continue;
 
       const status = String(b.bookingStatus || 'CONFIRMED').toUpperCase();
       if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'TECHNICIAN_ASSIGNED') continue;
@@ -343,6 +353,7 @@ async function checkNearbyOrdersInBackground() {
       const assignedId = String(b.assignedTechId || b.captainId || '').trim();
       if (assignedId) continue;
 
+      pendingCount += Math.max(1, Number(b.patientCount || 1));
       const details = buildBookingNotificationDetails(b);
 
       await self.registration.showNotification(details.title, {
@@ -360,6 +371,11 @@ async function checkNearbyOrdersInBackground() {
           { action: 'decline', title: '✕ Decline' }
         ]
       });
+    }
+
+    if ('setAppBadge' in self.navigator) {
+      if (pendingCount > 0) self.navigator.setAppBadge(pendingCount).catch(() => {});
+      else if (self.navigator.clearAppBadge) self.navigator.clearAppBadge().catch(() => {});
     }
   } catch (e) {}
 }
@@ -410,6 +426,11 @@ self.addEventListener('message', (event) => {
   }
   if (event.data.type === 'CAPTAIN_STATE_SYNC') {
     captainState = { ...captainState, ...event.data };
+  }
+  if (event.data.type === 'UPDATE_APP_BADGE' && 'setAppBadge' in self.navigator) {
+    const count = Math.max(0, Number(event.data.count || 0));
+    if (count > 0) self.navigator.setAppBadge(count).catch(() => {});
+    else if (self.navigator.clearAppBadge) self.navigator.clearAppBadge().catch(() => {});
   }
 });
 
@@ -528,7 +549,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-First for all core dynamic app scripts/styles so updates reflect immediately
   if (
     url.pathname.endsWith('/technician.js') ||
     url.pathname.endsWith('/technician.css') ||
