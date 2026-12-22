@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="assets/css/global.css?v=6.7.0">
   <link rel="stylesheet" href="assets/css/components.css?v=6.7.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=6.7.0">
-  <link rel="stylesheet" href="assets/css/home-collection.css?v=5.8.0">
+  <link rel="stylesheet" href="assets/css/home-collection.css?v=5.9.0">
 </head>
 <body class="hc-body-bg">
 
@@ -87,17 +87,6 @@
         <button type="button" class="hc-pill-btn" onclick="HomeCollectionApp.enableBothDutyAndAlerts()">Turn Both ON</button>
       </div>
 
-      <!-- Android Background Battery & Loud Ringtone Quick Bar -->
-      <div id="hc-battery-quick-bar" style="display:none; justify-content:space-between; align-items:center; gap:10px; background:linear-gradient(135deg,#FFFBEB,#FEF3C7); border:1.5px solid #F59E0B; border-radius:14px; padding:10px 12px; margin-bottom:12px;">
-        <div style="font-size:11.5px; color:#78350F; line-height:1.35;">
-          <strong>⚡ App Closed Notification Fix</strong><br>
-          Set <b>Battery → Unrestricted</b> so bookings ring even when closed.
-        </div>
-        <button type="button" onclick="HomeCollectionApp.openAndroidBatterySettings()" style="white-space:nowrap; background:#D97706; color:#FFFFFF; border:none; padding:8px 11px; border-radius:10px; font-weight:800; font-size:11.5px; cursor:pointer; box-shadow:0 4px 10px rgba(217,119,6,0.28);">
-          ⚙️ Battery Settings
-        </button>
-      </div>
-
       <!-- =========================================================
            VIEW 1: LIVE CUSTOMER APPOINTMENTS & QUICK NAVIGATION BUTTONS
            ========================================================= -->
@@ -134,7 +123,7 @@
           </div>
         </section>
 
-        <!-- Action Bar: + New Home Collection + Standalone Wallet & ILD Buttons -->
+        <!-- Action Bar -->
         <div style="display:grid; grid-template-columns: 1fr; gap:8px; margin-bottom:14px;">
           <button type="button" class="hc-btn-whatsapp-3d" onclick="window.location.href='newbookings.html'">
             ➕ New Home Collection
@@ -149,7 +138,7 @@
           </div>
         </div>
 
-        <!-- 2-BOX DASHBOARD SELECTOR: ACTIVE BOOKINGS & NEW BOOKINGS -->
+        <!-- 2-BOX DASHBOARD SELECTOR -->
         <div class="hc-dash-boxes-grid">
           <button type="button" class="hc-dash-box-card active-box selected" id="hc-box-btn-active" onclick="HomeCollectionApp.selectDashboardBox('ACTIVE')">
             <div class="hc-dash-box-top">
@@ -176,7 +165,7 @@
             <div class="hc-card-header">
               <div>
                 <h4>Active Ongoing Pickups (<span id="hc-active-count-badge">0</span>)</h4>
-                <span class="hc-sub-caption">100m Geofence Verification for Doorstep & Delivery Lab Drop</span>
+                <span class="hc-sub-caption">From: <b>SELFCARE DIAGNOSTICS</b> → Delivery: <b>Dr. Remedies Lab</b></span>
               </div>
               <span class="hc-verified-badge">● IN PROGRESS</span>
             </div>
@@ -184,12 +173,12 @@
           </section>
         </div>
 
-        <!-- INCOMING CUSTOMER BOOKINGS PANEL (ALL TECHNICIANS BROADCAST) -->
+        <!-- INCOMING CUSTOMER BOOKINGS PANEL -->
         <section class="hc-glass-card" id="hc-new-bookings-wrapper" style="display:none;">
           <div class="hc-card-header" style="flex-wrap:wrap; gap:8px;">
             <div>
               <h4>New Bookings (All Technicians)</h4>
-              <span class="hc-sub-caption" id="hc-radius-caption">Broadcasted to all online captains • Drop Lab: <b id="hc-active-hub-lbl">Vettuvankeni Main Hub (ECR)</b></span>
+              <span class="hc-sub-caption" id="hc-radius-caption">From: <b style="color:#047857;">SELFCARE DIAGNOSTICS</b> • Drop Lab: <b id="hc-active-hub-lbl">Dr. Remedies Lab</b></span>
             </div>
             <button type="button" class="hc-pill-btn" onclick="HomeCollectionApp.syncBookings(true)">
               ↻ Sync Live
@@ -214,7 +203,7 @@
       </div>
 
       <!-- =========================================================
-           VIEW 2: TRIP HISTORY (DAY / WEEK / MONTH + COMPLETED & REJECTED)
+           VIEW 2: TRIP HISTORY
            ========================================================= -->
       <div id="hc-view-history" class="hc-tab-view" style="display:none;">
         <section class="hc-glass-card">
@@ -349,10 +338,6 @@
             <button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.saveCaptainProfile()">
               💾 Save Profile, Location & UPI Details
             </button>
-
-            <button type="button" id="hc-prof-battery-btn" class="hc-btn-secondary" style="margin-top:8px; width:100%; background:#FFFBEB; color:#92400E; border-color:#F59E0B;" onclick="HomeCollectionApp.openAndroidBatterySettings()">
-              ⚡ Configure Battery Unrestricted &amp; Sound Settings
-            </button>
           </div>
         </section>
 
@@ -375,7 +360,7 @@
 
     </main>
 
-    <!-- Fixed 5-Tab Bottom Navigation (Routes Wallet & ILD to standalone pages) -->
+    <!-- Fixed 5-Tab Bottom Navigation -->
     <nav class="hc-bottom-bar">
       <button type="button" class="hc-tab-btn active" id="tab-btn-orders" onclick="HomeCollectionApp.switchTab('orders')">
         <span class="nav-ico">🛵</span>
@@ -400,41 +385,62 @@
     </nav>
   </div>
 
-  <!-- Rapido-Style Full-Screen Incoming Popup (Stays until Accept, Decline or Taken) -->
+  <!-- Mandatory Location Enable Modal -->
+  <div id="hc-location-required-modal" class="hc-modal-overlay" style="display:none; z-index:99999;">
+    <div class="hc-modal-card" style="text-align:center; border:2px solid #059669;">
+      <div style="font-size:36px; margin-bottom:8px;">📍</div>
+      <h3>Location ON Pannunga</h3>
+      <p id="hc-loc-req-desc">Technician location-la irunthu customer location distance calculate panna live GPS location ON-la irukkanum.</p>
+      <button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.requestMandatoryLocation(true)">
+        📍 Turn ON / Fetch Live Location
+      </button>
+    </div>
+  </div>
+
+  <!-- Rapido-Style Full-Screen Incoming Popup -->
   <div id="hc-rapido-popup" class="hc-rapido-overlay" style="display:none;">
     <div class="hc-rapido-card">
       <div class="hc-rapido-top">
-        <span class="hc-rapido-live-tag">🔔 NEW PICKUP • <span id="hc-rap-distance">Calculating...</span></span>
+        <span class="hc-rapido-live-tag">🔔 NEW PICKUP • <strong id="hc-rap-distance" style="font-size:12px;">Calculating...</strong></span>
         <div class="hc-rapido-timer" id="hc-rapido-ring-badge">LIVE</div>
       </div>
 
       <div class="hc-rapido-payout-hero">
         <span class="hc-rapido-earn-lbl">YOUR TRIP EARNING</span>
         <h2 id="hc-rap-fee">₹150</h2>
-        <span id="hc-rap-visit-type" class="hc-rapido-visit-pill">Single Visit • Customer Home Pickup</span>
+        <div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin-top:4px;">
+          <span id="hc-rap-visit-type" class="hc-rapido-visit-pill">Single Visit</span>
+          <span id="hc-rap-patients" class="hc-rapido-visit-pill" style="background:rgba(52,211,153,0.22); color:#6EE7B7;">👥 1 Patient</span>
+        </div>
+      </div>
+
+      <div class="hc-hl-lab-strip">
+        <span class="hc-hl-from-lab">FROM: SELFCARE DIAGNOSTICS</span>
+        <span class="hc-hl-to-lab">TO: Dr. Remedies Lab</span>
       </div>
 
       <div class="hc-rapido-route-box">
         <div class="hc-route-point">
           <span class="hc-dot-green"></span>
-          <div>
-            <small>CUSTOMER PICKUP LOCATION</small>
+          <div style="width:100%;">
+            <small>CUSTOMER PICKUP ADDRESS</small>
             <strong id="hc-rap-patient">Patient Name</strong>
-            <p id="hc-rap-address">Address details</p>
+            <p id="hc-rap-address" class="hc-hl-address-inline">Address details</p>
           </div>
         </div>
         <div class="hc-route-line"></div>
         <div class="hc-route-point">
           <span class="hc-dot-dark"></span>
           <div>
-            <small>DAY, DATE, SLOT & PAYMENT MODE</small>
+            <small>DATE, SLOT & PAYMENT</small>
             <strong id="hc-rap-slot">Today (Innaikku) • 07:30 AM - 08:30 AM</strong>
             <div id="hc-rap-payment-badge" class="hc-rap-pay-pill">✅ PAID ONLINE</div>
           </div>
         </div>
       </div>
 
-      <div class="hc-rapido-tests" id="hc-rap-tests">Tests: CBC, FBS, Lipid Profile</div>
+      <div class="hc-hl-tests-box" id="hc-rap-tests">Tests: CBC, FBS, Lipid Profile</div>
+      <div class="hc-hl-tubes-box" id="hc-rap-tubes">Tubes: EDTA, Fluoride (Grey)</div>
 
       <div class="hc-rapido-actions">
         <button type="button" class="hc-btn-rapido-decline" onclick="HomeCollectionApp.declineIncomingPopup()">✕ Decline</button>
@@ -456,6 +462,25 @@
     </div>
   </div>
 
+  <!-- Sample Photo Upload Modal -->
+  <div id="hc-sample-photo-modal" class="hc-modal-overlay" style="display:none; z-index:99990;">
+    <div class="hc-modal-card" style="text-align:center;">
+      <h3>📸 Upload Sample Photos</h3>
+      <p id="hc-sample-photo-desc">Collect panna samples photo upload pannunga (Drive-la Customer Name oda save aagum).</p>
+      <input type="file" id="hc-sample-photo-input" accept="image/*" capture="environment" multiple onchange="HomeCollectionApp.handleSamplePhotoSelection(event)" style="display:none;">
+      <button type="button" class="hc-btn-secondary" style="width:100%; margin-bottom:10px;" onclick="document.getElementById('hc-sample-photo-input').click()">
+        📷 Capture / Select Sample Photo
+      </button>
+      <div id="hc-sample-photo-preview" style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-bottom:12px;"></div>
+      <div class="hc-modal-actions">
+        <button type="button" class="hc-btn-secondary" style="flex:1;" onclick="HomeCollectionApp.closeModal('hc-sample-photo-modal')">Later</button>
+        <button type="button" class="hc-btn-3d-primary" id="hc-btn-upload-sample-photos" style="flex:1.5;" onclick="HomeCollectionApp.uploadSamplePhotosToDrive()">
+          ☁️ Upload to Drive
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 
@@ -464,7 +489,7 @@
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/home-collection.js?v=5.9.5"></script>
+  <script src="assets/js/home-collection.js?v=6.1.0"></script>
 </body>
 
 </html>

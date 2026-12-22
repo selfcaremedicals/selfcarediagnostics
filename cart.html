@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
   <title>My Cart & Booking - Selfcare Diagnostics</title>
-  
+
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#078866">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="assets/css/global.css?v=6.3.0">
   <link rel="stylesheet" href="assets/css/components.css?v=6.3.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=6.3.0">
-  <link rel="stylesheet" href="assets/css/cart.css?v=11.0.0">
+  <link rel="stylesheet" href="assets/css/cart.css?v=17.4.0">
 
   <!-- Official Razorpay Checkout SDK -->
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -64,26 +64,25 @@
         <div class="slide-header">
           <span class="slide-badge">Step 1 of 4</span>
           <h2>Select Patients & Tests</h2>
-          <p class="slide-subtext">Choose family members and review tests assigned to each patient</p>
+          <p class="slide-subtext">Select a patient below to view and review tests assigned to them</p>
         </div>
 
         <!-- Multi-Patient Selection Carousel -->
         <div class="glass-panel-3d group-box" id="patient-selection-section">
           <div class="group-title-row">
             <h4>👥 Choose Family Members</h4>
-            <span class="sub-counter" id="patient-count-badge">Tap to multi-select</span>
+            <span class="sub-counter" id="patient-count-badge">Select Patient</span>
           </div>
+          <p class="patient-select-hint">Instruction: Tap Self or a family member to select them and show their tests.</p>
           <div id="patient-selection-list" class="patient-chips-scroll"></div>
         </div>
 
-        <!-- Selected Tests & Packages List (Multi-Patient Grouped) -->
+        <!-- Selected Tests & Packages List (Shown after patient selection) -->
         <div class="glass-panel-3d group-box">
           <div class="group-title-row">
             <h4>🧪 Booked Tests & Packages</h4>
             <span class="items-count-pill" id="cart-items-count-badge">0 Items</span>
           </div>
-
-          <!-- Grouped Cart Items Container -->
           <div id="cart-items-list" class="cart-items-vertical-list"></div>
         </div>
 
@@ -91,16 +90,14 @@
         <div class="glass-panel-3d group-box referral-card-3d">
           <div class="group-title-row">
             <h4>🎁 Referral & Coupon Code</h4>
-            <span class="sub-counter" id="referral-status-tag">Min ₹500 Booking</span>
+            <span class="sub-counter" id="referral-status-tag">Min ₹500 on Code</span>
           </div>
 
-          <!-- Unapplied State: Promo Input -->
           <div id="referral-input-row" class="referral-input-wrapper">
             <input type="text" id="cart-referral-input" placeholder="Enter Referral Code (e.g. SCD123456)" maxlength="16" autocomplete="off">
             <button type="button" class="mini-glass-btn referral-apply-btn" onclick="CartPage.applyReferralCode()">Apply</button>
           </div>
 
-          <!-- Applied State: Active Discount Pill -->
           <div id="referral-active-badge" class="applied-referral-banner" style="display: none;">
             <div class="applied-info">
               <strong id="applied-ref-title">10% Referral Discount Applied</strong>
@@ -113,9 +110,9 @@
         <!-- Comprehensive Order Summary Card -->
         <div class="glass-panel-3d group-box order-summary-3d-card">
           <h4 class="summary-card-title">🧾 Order Summary</h4>
-          
+
           <div class="summary-breakdown-list">
-            <div class="summary-row">
+            <div class="summary-row display-only-row">
               <span class="s-label">Total Tests MRP:</span>
               <span class="s-value strikethrough" id="bill-total-mrp">₹0</span>
             </div>
@@ -125,12 +122,11 @@
               <span class="s-value" id="bill-subtotal-price">₹0</span>
             </div>
 
-            <div class="summary-row highlight-savings">
+            <div class="summary-row highlight-savings display-only-row">
               <span class="s-label">Diagnostic Package Savings:</span>
               <span class="s-value" id="bill-lab-savings">- ₹0</span>
             </div>
 
-            <!-- Dynamic Referral Discount Breakdown Row -->
             <div class="summary-row highlight-savings referral-savings-row" id="bill-referral-discount-row" style="display: none;">
               <span class="s-label" id="bill-referral-label">🎁 Referral Discount:</span>
               <span class="s-value" id="bill-referral-val">- ₹0</span>
@@ -138,8 +134,10 @@
 
             <div class="summary-row">
               <span class="s-label" id="bill-collection-charge-label">Doorstep Sample Collection:</span>
-              <span class="s-value" id="bill-collection-charge-val">FREE (₹0 - Order ₹500+)</span>
+              <span class="s-value" id="bill-collection-charge-val">FREE (₹0)</span>
             </div>
+
+            <div class="free-collection-nudge-3d" id="free-collection-nudge-banner" style="display: none;"></div>
 
             <div class="summary-divider"></div>
 
@@ -168,48 +166,8 @@
           <p class="slide-subtext">Confirm collection address and choose a convenient time slot</p>
         </div>
 
-        <!-- Selected Patient Live Summary & Address Card -->
-        <div class="glass-panel-3d group-box patient-info-card-3d" id="selected-patient-details-card">
-          <div class="patient-info-header">
-            <div>
-              <h4 id="disp-patient-name">Selected Patients</h4>
-              <span class="relation-pill" id="disp-patient-relation">1 Member</span>
-            </div>
-            <button type="button" class="mini-glass-btn" id="edit-address-btn" onclick="CartPage.openEditAddressModal()">
-              ✏️ Edit Address / GPS / Mobile
-            </button>
-          </div>
+        <div class="glass-panel-3d group-box patient-info-card-3d" id="selected-patient-details-card"></div>
 
-          <div id="selected-patients-overview-tags" class="selected-patients-tag-wrap" style="display:none; gap:6px; flex-wrap:wrap; margin-bottom:10px;"></div>
-
-          <div class="patient-info-body">
-            <div class="info-row">
-              <span class="info-icon">📱</span>
-              <div class="info-text">
-                <label>Primary Mobile (WhatsApp Reports & Calls):</label>
-                <strong id="disp-patient-phone">+91 ----------</strong>
-              </div>
-            </div>
-
-            <div class="info-row" id="patient-display-address-row">
-              <span class="info-icon">🏠</span>
-              <div class="info-text">
-                <label>Doorstep Pickup Address:</label>
-                <strong id="cart-display-address">Chennai, Tamil Nadu</strong>
-              </div>
-            </div>
-
-            <div class="info-row" id="patient-display-location-row">
-              <span class="info-icon">📍</span>
-              <div class="info-text">
-                <label>Google Maps Location Link:</label>
-                <span class="location-link-text" id="cart-display-location">Not set</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Appointment Date & Slot Picker -->
         <div class="glass-panel-3d group-box schedule-slot-box" id="pickup-details-card">
           <div class="group-title-row">
             <h4 id="slot-picker-title">⏱️ Sample Collection Date & Slot</h4>
@@ -221,20 +179,61 @@
           </div>
 
           <div class="slot-dropdown-wrapper">
-            <select id="cart-slot-select" class="slot-dropdown-select-3d" onchange="CartPage.handleSlotSelect(this.value)">
-              <!-- Populated dynamically via JS -->
-            </select>
+            <select id="cart-slot-select" class="slot-dropdown-select-3d" onchange="CartPage.handleSlotSelect(this.value)"></select>
           </div>
           <p class="slot-notice-hint" id="slot-notice-text">ℹ️ 1-hour preparation buffer added for Today's bookings.</p>
         </div>
       </section>
 
       <!-- =========================================================
-           SLIDE 3: PAYMENT METHOD (RAZORPAY ONLINE & CASH)
+           SLIDE 3 (SWAPPED): COLLECTION TYPE + FAVORITE TECH
            ========================================================= -->
       <section class="wizard-slide" id="cart-slide-3">
         <div class="slide-header">
           <span class="slide-badge">Step 3 of 4</span>
+          <h2>Select Collection Type</h2>
+          <p class="slide-subtext">Choose Home Sample Pickup or Direct Lab Walk-in</p>
+        </div>
+
+        <div class="collection-choice-grid">
+          <div class="collection-3d-card active" id="card-mode-home" onclick="CartPage.selectCollectionType('home')">
+            <div class="card-radio-circle"><div class="radio-inner"></div></div>
+            <div class="choice-icon-wrap">🏠</div>
+            <div class="choice-details">
+              <h3>Home Sample Pickup</h3>
+              <p>Certified phlebotomist collects blood / urine sample directly at your doorstep.</p>
+              <div class="badge-price-tag" id="home-collection-badge-tag">Doorstep Charge: ₹200–₹300 (VIP Free)</div>
+            </div>
+          </div>
+
+          <div class="collection-3d-card" id="card-mode-lab" onclick="CartPage.selectCollectionType('lab')">
+            <div class="card-radio-circle"><div class="radio-inner"></div></div>
+            <div class="choice-icon-wrap">🔬</div>
+            <div class="choice-details">
+              <h3>Direct Lab Walk-in</h3>
+              <p>Directly visit our diagnostic center counter in Chennai at your selected time.</p>
+              <div class="badge-price-tag free-tag">Collection Charge: FREE (₹0)</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Favorite Technician Selector (shown for both, access enabled ONLY for VIP) -->
+        <div class="glass-panel-3d group-box vip-tech-card" id="vip-favorite-tech-box" style="display: none;">
+          <div class="group-title-row">
+            <h4>⭐ Choose Your Favorite Technician</h4>
+            <span class="sub-counter">VIP Access</span>
+          </div>
+          <select id="favorite-technician-select" class="slot-dropdown-select-3d" onchange="CartPage.handleFavoriteTechnicianChange(this.value)"></select>
+          <p class="slot-notice-hint" id="favorite-tech-locked-note" style="display: none;"></p>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           SLIDE 4 (SWAPPED): PAYMENT METHOD
+           ========================================================= -->
+      <section class="wizard-slide" id="cart-slide-4">
+        <div class="slide-header">
+          <span class="slide-badge">Step 4 of 4</span>
           <h2>Payment Method</h2>
           <p class="slide-subtext">Choose your preferred payment method</p>
         </div>
@@ -245,7 +244,6 @@
           </div>
 
           <div class="payment-options-grid-3d">
-            <!-- Option 1: Razorpay Online Payment -->
             <div class="pay-option-card-3d active" id="pay-card-online" onclick="CartPage.selectPaymentMode('online')">
               <div class="pay-card-left">
                 <input type="radio" name="payment_mode" value="online" checked>
@@ -259,7 +257,6 @@
               <span class="pay-icon-tag" style="background:#ECFDF5; color:#045D49;">⚡ Fast</span>
             </div>
 
-            <!-- Option 2: Cash on Collection -->
             <div class="pay-option-card-3d" id="pay-card-cash" onclick="CartPage.selectPaymentMode('cash')">
               <div class="pay-card-left">
                 <input type="radio" name="payment_mode" value="cash">
@@ -271,41 +268,6 @@
                 </div>
               </div>
               <span class="pay-icon-tag">💵 Cash</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- =========================================================
-           SLIDE 4: COLLECTION TYPE (HOME PICKUP OR LAB WALK-IN)
-           ========================================================= -->
-      <section class="wizard-slide" id="cart-slide-4">
-        <div class="slide-header">
-          <span class="slide-badge">Step 4 of 4</span>
-          <h2>Select Collection Type</h2>
-          <p class="slide-subtext">Choose how you want to provide your diagnostic sample</p>
-        </div>
-
-        <div class="collection-choice-grid">
-          <!-- Option A: Home Sample Pickup -->
-          <div class="collection-3d-card" id="card-mode-home" onclick="CartPage.selectCollectionType('home')">
-            <div class="card-radio-circle"><div class="radio-inner"></div></div>
-            <div class="choice-icon-wrap">🏠</div>
-            <div class="choice-details">
-              <h3>Home Sample Pickup</h3>
-              <p>Certified phlebotomist collects blood / urine sample directly at your doorstep.</p>
-              <div class="badge-price-tag" id="home-collection-badge-tag">Doorstep Charge: ₹100 (FREE on ₹500+)</div>
-            </div>
-          </div>
-
-          <!-- Option B: Direct Lab Walk-in -->
-          <div class="collection-3d-card" id="card-mode-lab" onclick="CartPage.selectCollectionType('lab')">
-            <div class="card-radio-circle"><div class="radio-inner"></div></div>
-            <div class="choice-icon-wrap">🔬</div>
-            <div class="choice-details">
-              <h3>Direct Lab Walk-in</h3>
-              <p>Directly visit our diagnostic center counter in Chennai at your selected time.</p>
-              <div class="badge-price-tag free-tag">Collection Charge: FREE (₹0)</div>
             </div>
           </div>
         </div>
@@ -326,7 +288,7 @@
 
         <div class="floating-right-btn-wrap">
           <button type="button" class="primary-glow-btn bar-nav-btn" id="floating-action-btn" onclick="CartPage.handleFloatingActionButton()">
-            Schedule & Address ➔
+            Select Patient First
           </button>
         </div>
       </div>
@@ -401,6 +363,6 @@
   <script src="assets/js/offline-sync.js?v=5.0.0"></script>
   <script src="assets/js/auth.js?v=3.4.0"></script>
   <script src="assets/js/app.js?v=4.1.0"></script>
-  <script src="assets/js/cart.js?v=15.1.0"></script>
+  <script src="assets/js/cart.js?v=17.4.0"></script>
 </body>
 </html>
