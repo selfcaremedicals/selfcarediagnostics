@@ -1,13 +1,11 @@
 /* file: assets/css/login.css */
 /**
- * Selfcare Diagnostics - 3D Glassmorphism Authentication Stylesheet v6.0.0
+ * Selfcare Diagnostics - World-Class 3D Glassmorphism Authentication v8.0.0
  * Features:
- * - Floating 3D Ambient Background Orbs for Real Frosted Glass Refraction
- * - Centered 3D Floating Glass Header
- * - Animated "Welcome to Selfcare" Flag-Walking Lab Mascot
- * - Patient Login & Sign Up Sub-Tabs with Live Password Match Indicator
- * - Multi-Layered 3D Glassmorphism Cards with Specular Rim Highlights
- * - Tactile 3D Recessed Inputs & Shimmering Emerald CTA Buttons
+ * - Aurora Mesh + 3D Floating Orbs & Translucent Glass Rings
+ * - Interactive 3D Perspective Tilt Card with Dynamic Specular Glare
+ * - Sliding 3D Pill Sub-Tabs
+ * - Multi-Layered Frosted Glass Refraction & Micro-Animations
  */
 
 :root {
@@ -15,17 +13,19 @@
   --dark-green: #045D49;
   --deep-green: #033F33;
   --light-green: #35C39A;
-  --bg-main: #EAF7F3;
-  --text-main: #10231E;
-  --text-muted: #536E66;
+  --accent-mint: #A7F3D0;
+  --bg-main: #E6F6F1;
+  --text-main: #0F241E;
+  --text-muted: #4E6B62;
   --white: #FFFFFF;
-  --glass-surface: rgba(255, 255, 255, 0.72);
-  --glass-border-light: rgba(255, 255, 255, 0.92);
+  --glass-surface: rgba(255, 255, 255, 0.68);
+  --glass-border-light: rgba(255, 255, 255, 0.95);
   --glass-border-emerald: rgba(7, 136, 102, 0.22);
   --shadow-3d-card:
-    0 24px 48px -12px rgba(3, 63, 51, 0.16),
-    0 8px 20px -6px rgba(7, 136, 102, 0.10),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.95);
+    0 30px 60px -15px rgba(3, 63, 51, 0.18),
+    0 12px 24px -8px rgba(7, 136, 102, 0.12),
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 2px rgba(7, 136, 102, 0.08);
 }
 
 * {
@@ -37,18 +37,21 @@
 }
 
 body {
-  background: linear-gradient(145deg, #E2F5EF 0%, #F4FBF9 48%, #DCF2EB 100%);
+  background:
+    radial-gradient(circle at 15% 15%, rgba(53, 195, 154, 0.22) 0%, transparent 45%),
+    radial-gradient(circle at 85% 85%, rgba(7, 136, 102, 0.20) 0%, transparent 50%),
+    linear-gradient(145deg, #DFF4ED 0%, #F4FBF9 50%, #D5EFE7 100%);
   color: var(--text-main);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   position: relative;
   overflow-x: hidden;
-  perspective: 1200px;
+  perspective: 1400px;
 }
 
 /* =========================================
-   1. 3D AMBIENT FLOATING ORBS (BACKGROUND)
+   1. 3D AURORA SCENE & FLOATING GLASS RINGS
    ========================================= */
 .bg-3d-scene {
   position: fixed;
@@ -56,60 +59,111 @@ body {
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  transform-style: preserve-3d;
+}
+
+.aurora-grid {
+  position: absolute;
+  inset: -40px;
+  background-image:
+    linear-gradient(rgba(7, 136, 102, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(7, 136, 102, 0.045) 1px, transparent 1px);
+  background-size: 38px 38px;
+  mask-image: radial-gradient(circle at 50% 45%, #000 25%, transparent 78%);
+  -webkit-mask-image: radial-gradient(circle at 50% 45%, #000 25%, transparent 78%);
+  transform: perspective(600px) rotateX(18deg) scale(1.1);
 }
 
 .orb-3d {
   position: absolute;
   border-radius: 50%;
-  filter: blur(55px);
-  opacity: 0.65;
+  filter: blur(50px);
+  opacity: 0.72;
   will-change: transform;
 }
 
 .orb-1 {
-  width: 280px;
-  height: 280px;
-  background: radial-gradient(circle at 30% 30%, #35C39A, #078866);
-  top: -60px;
-  left: -70px;
-  animation: floatOrb1 9s ease-in-out infinite alternate;
+  width: 310px;
+  height: 310px;
+  background: radial-gradient(circle at 30% 30%, #6EE7B7, #078866);
+  top: -70px;
+  left: -80px;
+  animation: floatOrb1 10s ease-in-out infinite alternate;
 }
 
 .orb-2 {
-  width: 260px;
-  height: 260px;
-  background: radial-gradient(circle at 70% 30%, #6EE7B7, #045D49);
-  bottom: 4%;
-  right: -80px;
-  animation: floatOrb2 11s ease-in-out infinite alternate;
+  width: 290px;
+  height: 290px;
+  background: radial-gradient(circle at 70% 30%, #35C39A, #045D49);
+  bottom: -40px;
+  right: -85px;
+  animation: floatOrb2 12s ease-in-out infinite alternate;
 }
 
 .orb-3 {
-  width: 190px;
-  height: 190px;
-  background: radial-gradient(circle, rgba(53, 195, 154, 0.55), rgba(7, 136, 102, 0.15));
-  top: 42%;
-  left: 55%;
-  animation: floatOrb3 8s ease-in-out infinite alternate;
+  width: 200px;
+  height: 200px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.45), rgba(7, 136, 102, 0.08));
+  top: 44%;
+  left: 58%;
+  animation: floatOrb3 9s ease-in-out infinite alternate;
+}
+
+.glass-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.04));
+  box-shadow:
+    0 20px 40px rgba(7, 136, 102, 0.08),
+    inset 0 2px 6px rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.ring-1 {
+  width: 130px;
+  height: 130px;
+  top: 13%;
+  right: max(4%, calc(50% - 265px));
+  animation: floatRing1 8s ease-in-out infinite alternate;
+}
+
+.ring-2 {
+  width: 96px;
+  height: 96px;
+  bottom: 14%;
+  left: max(4%, calc(50% - 260px));
+  animation: floatRing2 9.5s ease-in-out infinite alternate;
 }
 
 @keyframes floatOrb1 {
   0% { transform: translate3d(0, 0, 0) scale(1); }
-  100% { transform: translate3d(35px, 45px, 20px) scale(1.12); }
+  100% { transform: translate3d(40px, 50px, 25px) scale(1.14); }
 }
 
 @keyframes floatOrb2 {
-  0% { transform: translate3d(0, 0, 0) scale(1.05); }
-  100% { transform: translate3d(-40px, -35px, 20px) scale(0.95); }
+  0% { transform: translate3d(0, 0, 0) scale(1.06); }
+  100% { transform: translate3d(-45px, -40px, 25px) scale(0.94); }
 }
 
 @keyframes floatOrb3 {
-  0% { transform: translate3d(-20px, 15px, 0) scale(0.9); }
-  100% { transform: translate3d(20px, -25px, 30px) scale(1.1); }
+  0% { transform: translate3d(-25px, 20px, 0) scale(0.92); }
+  100% { transform: translate3d(25px, -30px, 35px) scale(1.12); }
+}
+
+@keyframes floatRing1 {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  100% { transform: translate3d(-12px, 18px, 30px) rotate(18deg); }
+}
+
+@keyframes floatRing2 {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  100% { transform: translate3d(14px, -16px, 20px) rotate(-16deg); }
 }
 
 /* =========================================
-   2. 3D FLOATING GLASS HEADER (CENTERED)
+   2. 3D FLOATING GLASS HEADER
    ========================================= */
 .glass-3d-header {
   position: sticky;
@@ -119,26 +173,26 @@ body {
   justify-content: center;
   align-items: center;
   padding: 14px 18px;
-  background: rgba(255, 255, 255, 0.76);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
   border-bottom: 1px solid var(--glass-border-light);
   box-shadow:
-    0 10px 30px rgba(3, 63, 51, 0.08),
-    inset 0 -1px 0 rgba(7, 136, 102, 0.15);
+    0 12px 32px rgba(3, 63, 51, 0.07),
+    inset 0 -1px 0 rgba(7, 136, 102, 0.14);
 }
 
 .header-center-brand {
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: logoFloat 4s ease-in-out infinite alternate;
+  animation: logoFloat 4.5s ease-in-out infinite alternate;
 }
 
 .header-logo {
   height: 42px;
   object-fit: contain;
-  filter: drop-shadow(0 6px 12px rgba(7, 136, 102, 0.22));
+  filter: drop-shadow(0 8px 14px rgba(7, 136, 102, 0.22));
 }
 
 .fallback-logo {
@@ -166,7 +220,7 @@ body {
 
 @keyframes logoFloat {
   0% { transform: translateY(0); }
-  100% { transform: translateY(-2.5px); }
+  100% { transform: translateY(-3px); }
 }
 
 /* =========================================
@@ -175,8 +229,8 @@ body {
 .login-container {
   position: relative;
   z-index: 10;
-  padding: 14px 18px 40px 18px;
-  max-width: 430px;
+  padding: 22px 18px 36px 18px;
+  max-width: 432px;
   width: 100%;
   margin: 0 auto;
   flex: 1;
@@ -186,188 +240,155 @@ body {
   transform-style: preserve-3d;
 }
 
+.tilt-stage-3d {
+  transform-style: preserve-3d;
+}
+
 .glass-3d-card {
+  position: relative;
   background: var(--glass-surface);
-  backdrop-filter: blur(24px) saturate(170%);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
   border-top: 1.5px solid var(--glass-border-light);
   border-left: 1.5px solid var(--glass-border-light);
   border-right: 1px solid var(--glass-border-emerald);
   border-bottom: 1.5px solid var(--glass-border-emerald);
-  border-radius: 22px;
+  border-radius: 24px;
   box-shadow: var(--shadow-3d-card);
   transform-style: preserve-3d;
 }
 
-/* =========================================
-   4. ANIMATED "WELCOME TO SELFCARE" MASCOT
-   ========================================= */
-.mascot-parade-stage {
-  position: relative;
-  width: 100%;
-  height: 86px;
-  margin-bottom: 12px;
+.tilt-card-3d {
   overflow: hidden;
-  border-bottom: 1.5px dashed rgba(7, 136, 102, 0.25);
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 92%, transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 92%, transparent 100%);
-  pointer-events: none;
-}
-
-.mascot-walker {
-  position: absolute;
-  bottom: 0;
-  left: 0;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
   will-change: transform;
-  animation: walkLeftToRight 8.5s linear infinite;
 }
 
-.mascot-body-bob {
-  animation: mascotBounce 0.48s ease-in-out infinite alternate;
-}
-
-.mascot-flag-wave {
-  transform-box: fill-box;
-  transform-origin: right center;
-  animation: flagFlutter 0.9s ease-in-out infinite alternate;
-}
-
-.mascot-leg-front {
-  transform-box: fill-box;
-  transform-origin: top center;
-  animation: swingFront 0.48s ease-in-out infinite alternate;
-}
-
-.mascot-leg-back {
-  transform-box: fill-box;
-  transform-origin: top center;
-  animation: swingBack 0.48s ease-in-out infinite alternate;
-}
-
-@keyframes walkLeftToRight {
-  0% { transform: translateX(-215px); }
-  100% { transform: translateX(420px); }
-}
-
-@keyframes mascotBounce {
-  0% { transform: translateY(0px); }
-  100% { transform: translateY(-3px); }
-}
-
-@keyframes flagFlutter {
-  0% { transform: skewY(-2deg) scaleX(0.98); }
-  100% { transform: skewY(2.5deg) scaleX(1.01); }
-}
-
-@keyframes swingFront {
-  0% { transform: rotate(-22deg); }
-  100% { transform: rotate(22deg); }
-}
-
-@keyframes swingBack {
-  0% { transform: rotate(22deg); }
-  100% { transform: rotate(-22deg); }
+.card-specular-glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(
+    circle 260px at var(--glare-x, 50%) var(--glare-y, 20%),
+    rgba(255, 255, 255, 0.55) 0%,
+    rgba(255, 255, 255, 0.12) 45%,
+    transparent 80%
+  );
+  opacity: 0.85;
+  transition: opacity 0.3s ease;
 }
 
 /* =========================================
-   5. 3D ROLE SWITCHER TABS & PATIENT SUBTABS
+   4. SLIDING 3D PILL SUB-TABS
    ========================================= */
-.role-tabs-card {
-  padding: 6px;
-  margin-bottom: 14px;
-  border-radius: 18px;
-}
-
-.role-tabs-wrap {
+.patient-subtabs-wrap {
+  position: relative;
   display: flex;
-  gap: 6px;
-  background: rgba(7, 136, 102, 0.08);
-  padding: 4px;
-  border-radius: 14px;
-  box-shadow: inset 0 2px 5px rgba(3, 63, 51, 0.08);
+  gap: 0;
+  padding: 5px;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.62);
 }
 
-.role-tab-btn {
+.subtab-slider {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: calc(50% - 5px);
+  height: calc(100% - 10px);
+  border-radius: 12px;
+  background: linear-gradient(135deg, #099A74 0%, #078866 60%, #045D49 100%);
+  box-shadow:
+    0 8px 18px -4px rgba(7, 136, 102, 0.38),
+    inset 0 1px 1px rgba(255, 255, 255, 0.45);
+  transition: transform 0.34s cubic-bezier(0.34, 1.45, 0.64, 1);
+  z-index: 0;
+}
+
+.patient-subtabs-wrap.is-signup .subtab-slider {
+  transform: translateX(100%);
+}
+
+.subtab-btn {
+  position: relative;
+  z-index: 1;
   flex: 1;
-  padding: 11px 10px;
+  padding: 10.5px 10px;
   border: none;
   background: transparent;
-  border-radius: 11px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 800;
   color: var(--text-muted);
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.role-tab-btn.active {
-  background: linear-gradient(180deg, #FFFFFF 0%, #F4FBF9 100%);
-  color: var(--dark-green);
-  transform: translateY(-1px) scale(1.01);
-  box-shadow:
-    0 8px 18px rgba(7, 136, 102, 0.18),
-    0 2px 4px rgba(0, 0, 0, 0.04),
-    inset 0 1px 0 #FFFFFF;
-}
-
-.role-tab-btn:active {
-  transform: scale(0.97);
-}
-
-/* Patient Login / Sign Up Subtabs */
-.patient-subtabs-wrap {
-  display: flex;
-  gap: 6px;
-  padding: 5px;
-  margin-bottom: 14px;
-  border-radius: 14px;
-}
-
-.subtab-btn {
-  flex: 1;
-  padding: 9px 10px;
-  border: none;
-  background: transparent;
-  border-radius: 10px;
-  font-size: 12.5px;
-  font-weight: 800;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all 0.22s ease;
+  transition: color 0.25s ease, transform 0.15s ease;
 }
 
 .subtab-btn.active {
-  background: var(--primary-green);
   color: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(7, 136, 102, 0.22);
+}
+
+.subtab-btn:active {
+  transform: scale(0.97);
 }
 
 /* =========================================
-   6. AUTH CARD & FORM ELEMENTS
+   5. AUTH CARD & FORM ELEMENTS
    ========================================= */
 .auth-card {
-  padding: 24px 20px;
+  padding: 26px 22px 24px 22px;
   margin-bottom: 18px;
 }
 
 .card-head {
-  margin-bottom: 18px;
+  margin-bottom: 20px;
+}
+
+.portal-badge-3d {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  background: rgba(236, 253, 245, 0.88);
+  border: 1px solid rgba(7, 136, 102, 0.22);
+  box-shadow:
+    0 4px 10px rgba(7, 136, 102, 0.08),
+    inset 0 1px 0 #FFFFFF;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+  color: var(--dark-green);
+}
+
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10B981;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6);
+  animation: pulseRing 2s infinite;
+}
+
+@keyframes pulseRing {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
+  70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
 }
 
 .card-head h3 {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 900;
   color: var(--dark-green);
-  letter-spacing: -0.2px;
+  letter-spacing: -0.3px;
   margin-bottom: 4px;
 }
 
 .card-head p {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-muted);
   line-height: 1.45;
 }
@@ -389,31 +410,39 @@ body {
 .input-3d-box {
   display: flex;
   align-items: center;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1.5px solid rgba(7, 136, 102, 0.24);
-  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1.5px solid rgba(7, 136, 102, 0.20);
+  border-radius: 15px;
   overflow: hidden;
   box-shadow:
-    inset 0 2px 5px rgba(3, 63, 51, 0.05),
-    0 2px 6px rgba(255, 255, 255, 0.8);
-  transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    inset 0 2px 6px rgba(3, 63, 51, 0.05),
+    0 3px 10px rgba(255, 255, 255, 0.85);
+  transition: all 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .input-3d-box:focus-within {
   background: #FFFFFF;
   border-color: var(--primary-green);
-  transform: translateY(-2px);
+  transform: translateY(-2px) scale(1.005);
   box-shadow:
-    0 10px 22px -6px rgba(7, 136, 102, 0.24),
-    0 0 0 3.5px rgba(7, 136, 102, 0.16);
+    0 12px 24px -6px rgba(7, 136, 102, 0.24),
+    0 0 0 4px rgba(7, 136, 102, 0.14),
+    inset 0 1px 0 #FFFFFF;
+}
+
+.input-prefix-icon {
+  padding-left: 13px;
+  font-size: 15px;
+  opacity: 0.85;
+  user-select: none;
 }
 
 .country-code {
-  padding: 13px 12px;
+  padding: 13.5px 12px;
   font-size: 13.5px;
   font-weight: 800;
   color: var(--dark-green);
-  background: rgba(236, 253, 245, 0.85);
+  background: rgba(236, 253, 245, 0.9);
   border-right: 1px solid rgba(7, 136, 102, 0.18);
   white-space: nowrap;
 }
@@ -422,7 +451,7 @@ body {
   flex: 1;
   border: none;
   outline: none;
-  padding: 13px 14px;
+  padding: 13.5px 14px;
   font-size: 15px;
   font-weight: 700;
   color: var(--text-main);
@@ -435,7 +464,7 @@ body {
   width: 100%;
   border: none;
   outline: none;
-  padding: 13px 14px;
+  padding: 13.5px 12px;
   font-size: 14.5px;
   font-weight: 700;
   color: var(--text-main);
@@ -448,30 +477,40 @@ body {
   padding: 0 14px;
   font-size: 16px;
   cursor: pointer;
-  opacity: 0.7;
-  transition: opacity 0.2s ease;
+  opacity: 0.72;
+  transition: opacity 0.2s ease, transform 0.15s ease;
+}
+
+.pwd-eye-btn:hover {
+  opacity: 1;
 }
 
 .pwd-eye-btn:active {
-  opacity: 1;
-  transform: scale(0.92);
+  transform: scale(0.9);
 }
 
 .input-hint {
   display: block;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   color: #DC2626;
   margin-top: 6px;
+  animation: shakeError 0.32s ease;
+}
+
+@keyframes shakeError {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
 }
 
 /* =========================================
-   7. LIVE PASSWORD MATCH INDICATOR & LINKS
+   6. LIVE PASSWORD MATCH INDICATOR & LINKS
    ========================================= */
 .password-match-badge {
   margin-top: 7px;
-  padding: 6px 10px;
-  border-radius: 9px;
+  padding: 6px 11px;
+  border-radius: 10px;
   font-size: 11.5px;
   font-weight: 800;
   display: flex;
@@ -480,21 +519,21 @@ body {
 }
 
 .password-match-badge.match-ok {
-  background: #ECFDF5;
+  background: rgba(236, 253, 245, 0.95);
   color: #047857;
   border: 1px solid #A7F3D0;
 }
 
 .password-match-badge.match-err {
-  background: #FEF2F2;
+  background: rgba(254, 242, 242, 0.95);
   color: #DC2626;
   border: 1px solid #FECACA;
 }
 
 .auth-switch-prompt {
-  margin-top: 15px;
+  margin-top: 16px;
   text-align: center;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -503,36 +542,51 @@ body {
   background: none;
   border: none;
   color: var(--primary-green);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 800;
   text-decoration: underline;
   cursor: pointer;
   margin-left: 3px;
+  transition: color 0.2s ease;
+}
+
+.switch-link-btn:hover {
+  color: var(--dark-green);
 }
 
 /* =========================================
-   8. 3D GLOSSY SHIMMER ACTION BUTTON
+   7. 3D GLOSSY SHIMMER ACTION BUTTON
    ========================================= */
 .btn-3d-glow {
   position: relative;
   overflow: hidden;
   width: 100%;
-  padding: 14px;
-  border-radius: 14px;
+  padding: 14.5px;
+  margin-top: 4px;
+  border-radius: 15px;
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.45);
-  background: linear-gradient(135deg, #099A74 0%, #078866 50%, #045D49 100%);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.55);
+  background: linear-gradient(135deg, #0AA67D 0%, #078866 52%, #045D49 100%);
   color: #ffffff;
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 800;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.35px;
   cursor: pointer;
   box-shadow:
-    0 12px 24px -6px rgba(7, 136, 102, 0.42),
+    0 14px 28px -6px rgba(7, 136, 102, 0.46),
     0 4px 0 #034637,
-    inset 0 1px 1px rgba(255, 255, 255, 0.4);
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.45);
   touch-action: manipulation;
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.14s ease;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease, filter 0.2s ease;
+}
+
+.btn-3d-glow:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.04);
+  box-shadow:
+    0 18px 34px -6px rgba(7, 136, 102, 0.54),
+    0 5px 0 #034637,
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.55);
 }
 
 .btn-3d-glow::after {
@@ -545,11 +599,11 @@ body {
   background: linear-gradient(
     110deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.32) 50%,
     transparent 100%
   );
   transform: skewX(-20deg);
-  animation: btnShimmer 3.8s infinite;
+  animation: btnShimmer 3.6s infinite;
 }
 
 .btn-3d-glow:active {
@@ -562,6 +616,7 @@ body {
 .btn-3d-glow:disabled {
   opacity: 0.65;
   cursor: not-allowed;
+  transform: none;
 }
 
 @keyframes btnShimmer {
@@ -571,57 +626,177 @@ body {
 }
 
 /* =========================================
-   9. TRUST BADGES & FOOTER
+   8. 3D GLASS TRUST PILLS & FOOTER
    ========================================= */
 .auth-trust-features {
-  display: flex;
-  justify-content: space-around;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
   margin-top: 18px;
-  padding-top: 14px;
+  padding-top: 15px;
   border-top: 1px dashed rgba(7, 136, 102, 0.22);
 }
 
 .trust-feat {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  padding: 7px 8px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 10px rgba(3, 63, 51, 0.04);
 }
 
 .trust-feat span {
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .trust-feat small {
   font-size: 10px;
-  font-weight: 700;
-  color: var(--text-muted);
+  font-weight: 800;
+  color: var(--dark-green);
 }
 
 .login-footer-guarantee {
   text-align: center;
-  margin-top: 8px;
+  margin-top: 4px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 6px 16px rgba(3, 63, 51, 0.05);
   font-size: 10.5px;
-  font-weight: 700;
-  color: #4B665E;
+  font-weight: 800;
+  color: #3D5A52;
   line-height: 1.4;
+}
+
+/* =========================================
+   9. TECHNICIAN WORKSPACE MODAL (3D GLASS)
+   ========================================= */
+.modal-glass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(3, 63, 51, 0.62);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.tech-modal-card {
+  width: 100%;
+  max-width: 400px;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 26px 20px;
+  text-align: center;
+}
+
+.tech-verified-pill {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  color: #047857;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  padding: 4px 12px;
+  border-radius: 20px;
+  margin-bottom: 10px;
+}
+
+.tech-modal-title {
+  font-size: 19px;
+  font-weight: 900;
+  color: #10231E;
+  margin-bottom: 4px;
+}
+
+.tech-modal-sub {
+  font-size: 12px;
+  color: #536E66;
+  margin-bottom: 18px;
+}
+
+.tech-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.tech-choice-tile {
+  padding: 18px 10px;
+  border-radius: 18px;
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+
+.tech-choice-tile:hover {
+  transform: translateY(-3px);
+}
+
+.tile-emoji {
+  font-size: 28px;
+  display: block;
+  margin-bottom: 6px;
+}
+
+.tile-lab {
+  border: 2px solid #0F172A;
+  background: #FFFFFF;
+  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
+}
+
+.tile-lab strong {
+  font-size: 13.5px;
+  color: #0F172A;
+  display: block;
+}
+
+.tile-lab span {
+  font-size: 10.5px;
+  color: #64748B;
+}
+
+.tile-home {
+  border: 2px solid #078866;
+  background: #ECFDF5;
+  box-shadow: 0 10px 20px rgba(7, 136, 102, 0.16);
+}
+
+.tile-home strong {
+  font-size: 13.5px;
+  color: #045D49;
+  display: block;
+}
+
+.tile-home span {
+  font-size: 10.5px;
+  color: #078866;
 }
 
 /* =========================================
    10. 3D ENTRANCE & FLIP KEYFRAMES
    ========================================= */
 .anim-3d-rise {
-  animation: rise3D 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: rise3D 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .anim-3d-flip {
-  animation: flipIn3D 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: flipIn3D 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
   transform-origin: top center;
 }
 
 @keyframes rise3D {
   from {
     opacity: 0;
-    transform: translate3d(0, 16px, -30px) rotateX(6deg);
+    transform: translate3d(0, 18px, -30px) rotateX(8deg);
   }
   to {
     opacity: 1;
@@ -632,10 +807,10 @@ body {
 @keyframes flipIn3D {
   from {
     opacity: 0;
-    transform: perspective(900px) rotateX(-8deg) translateY(14px) scale(0.97);
+    transform: perspective(1000px) rotateX(-9deg) translateY(16px) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: perspective(900px) rotateX(0deg) translateY(0) scale(1);
+    transform: perspective(1000px) rotateX(0deg) translateY(0) scale(1);
   }
 }
