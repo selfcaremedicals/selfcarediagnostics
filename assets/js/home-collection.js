@@ -1,19 +1,33 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v6.3.0
- * Full Build:
+ * Selfcare Diagnostics - Home Collection Captain Portal v6.4.0
+ * Full Build (Zero lines omitted):
  * - From Lab: SELFCARE DIAGNOSTICS | Delivery Lab: Dr. Remedies Lab (Maps Link)
  * - 100m Geofence lock removed
  * - Mandatory live GPS check on every open / foreground resume
  * - Bold & highlighted Distance, Payment, Address, Single/Multiple Visit, Patient Count, Tests & Detailed Tube Types
- * - Same-house multiple booking customer count badge
- * - Sample photo upload to Google Drive folder (with customer name & booking ID)
- * - Pre-sample cancel -> penalty + re-broadcast to other technicians
- * - Fasting collected & PPBS cancelled -> ₹100 to current tech, re-dispatches PPBS-only (₹200) to other techs,
- *   same 3-stage flow (Reach -> Sample Collected -> Delivery Lab) with NO OTP required for PPBS
+ * - Same-house multiple booking grouping into ONE box before accept (with total patients & combined earning)
+ * - Splits into individual active trips after accept
+ * - 2-Cycle FBS + PPBS flow:
+ *     1) Reached Customer Doorstep (Fasting)
+ *     2) OTP Verify & Collect Fasting Sample
+ *     3) Fast compressed Photo Upload (Fasting)
+ *     4) Reached Customer Doorstep (PP • No OTP)
+ *     5) Collect PP Sample (No OTP)
+ *     6) Fast compressed Photo Upload (PP)
+ *     7) Drop at Dr. Remedies Lab
+ * - App icon badge (setAppBadge) + top notification based on customer count
+ * - Fast client-side image compression before Drive upload
+ * - Strict deduplication so accepted bookings never repeat
+ * - Pre-sample cancel -> penalty + re-broadcast to other active technicians
+ * - Fasting collected & PPBS cancelled / Change Technician -> ₹300 ref shown, ₹100 credited to current tech,
+ *   re-dispatches PPBS-only (₹200) to other techs with NO OTP required
  */
 
 const HomeCollectionApp = {
+  FASTING_BASE_FEE: 200,
+  FBS_PP_BASE_FEE: 300,
+  EXTRA_PATIENT_FEE: 50,
   SINGLE_VISIT_FEE: 200,
   MULTI_VISIT_FEE: 300,
   SAME_DAY_ADDON_FEE: 50,
@@ -45,6 +59,8 @@ const HomeCollectionApp = {
   _wakeLock: null,
   _pendingCancelBookingId: null,
   _photoTargetBookingId: null,
+  _photoStageTag: 'SAMPLE',
+  _otpMode: 'SINGLE',
   _selectedSamplePhotos: [],
   _locationReady: false,
 
@@ -53,6 +69,7 @@ const HomeCollectionApp = {
 
   currentCaptain: null,
   incomingOrders: [],
+  groupedIncomingOrders: [],
   missedOrders: [],
   activeTrips: [],
   completedTrips: [],
@@ -63,6 +80,7 @@ const HomeCollectionApp = {
   alertLoopTimerId: null,
   seenAlertIds: new Set(),
   declinedIds: new Set(),
+  acceptedIds: new Set(),
 
   ratingsData: {
     average: 4.9,
@@ -100,6 +118,52 @@ const HomeCollectionApp = {
     this.unlockAppShell();
     this.requestMandatoryLocation(false);
     this.checkUrlPopupAction();
+  },
+
+  updateAppBadge(count) {
+    const safeCount = Math.max(0, Number(count || 0));
+    try {
+      if (navigator.setAppBadge) {
+        if (safeCount > 0) navigator.setAppBadge(safeCount).catch(() => {});
+        else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+      }
+    } catch (e) {}
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(reg => {
+        if (reg.active) {
+          reg.active.postMessage({ type: 'UPDATE_APP_BADGE', count: safeCount });
+        }
+      }).catch(() => {});
+    }
+  },
+
+  showTopNotification(title, body, bookingId = '', badgeCount = 1) {
+    this.updateAppBadge(badgeCount);
+    if (!this.notificationsEnabled || !('Notification' in window) || Notification.permission !== 'granted') return;
+
+    const opts = {
+      body,
+      icon: './assets/images/logo.png',
+      badge: './assets/images/logo.png',
+      tag: bookingId ? `hc-pickup-${bookingId}` : 'hc-pickup-alert',
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [600, 200, 600],
+      data: { bookingId, badgeCount, url: bookingId ? `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}` : './home-collection.html' },
+      actions: [
+        { action: 'accept', title: '✓ Accept Pickup' },
+        { action: 'decline', title: '✕ Decline' }
+      ]
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(reg => reg.showNotification(title, opts)).catch(() => {
+        try { new Notification(title, opts); } catch (e) {}
+      });
+    } else {
+      try { new Notification(title, opts); } catch (e) {}
+    }
   },
 
   requestMandatoryLocation(fromButton = false) {
@@ -156,7 +220,7 @@ const HomeCollectionApp = {
 
   hasFastingAndPpbs(trip) {
     if (!trip) return false;
-    if (trip.fastingCollected === true) return true;
+    if (trip.fastingCollected === true || trip.requiresDualVisit === true) return true;
     const items = Array.isArray(trip.items) ? trip.items : [];
     const blob = items.map(i => `${i.name || i.TestName || ''} ${i.code || i.TestCode || ''}`).join(' ').toUpperCase();
     return /FBS|FASTING/.test(blob) && /PPBS|POST\s*PRANDIAL/.test(blob);
@@ -229,6 +293,23 @@ const HomeCollectionApp = {
     const items = Array.isArray(b.items) ? b.items : [];
     const patients = new Set(items.map(i => i.patientId || i.patientName || '').filter(Boolean));
     return Math.max(1, patients.size);
+  },
+
+  getHouseholdKey(b) {
+    const ymd = this.normalizeBookingDateYmd(b.collectionDate || b.date || b.appointmentDate) || this.getLocalYmd(new Date());
+    const phone = String(b.patientPhone || b.PatientPhone || '').replace(/\D/g, '').slice(-10);
+    const addr = String(b.address || b.CollectionAddress || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 28);
+    return `${ymd}|${phone || 'nophone'}|${addr || 'noaddr'}`;
+  },
+
+  computeGroupEarning(orders) {
+    if (!Array.isArray(orders) || orders.length === 0) return 0;
+    if (orders.length === 1 && this.isPpbsOnlyOrder(orders[0])) return this.PPBS_ONLY_FEE;
+    const anyDual = orders.some(o => this.hasFastingAndPpbs(o));
+    const totalPatients = orders.reduce((sum, o) => sum + this.getPatientCount(o), 0);
+    const extraPatients = Math.max(0, totalPatients - 1);
+    const base = anyDual ? this.FBS_PP_BASE_FEE : this.FASTING_BASE_FEE;
+    return base + (extraPatients * this.EXTRA_PATIENT_FEE);
   },
 
   getSameHouseGroupInfo(b, pool = []) {
@@ -339,8 +420,10 @@ const HomeCollectionApp = {
     try {
       const declined = JSON.parse(localStorage.getItem(`selfcare_hc_declined_${this.currentCaptain.id}`) || '[]');
       const seen = JSON.parse(localStorage.getItem(`selfcare_hc_seen_${this.currentCaptain.id}`) || '[]');
+      const accepted = JSON.parse(localStorage.getItem(`selfcare_hc_accepted_${this.currentCaptain.id}`) || '[]');
       this.declinedIds = new Set(Array.isArray(declined) ? declined : []);
       this.seenAlertIds = new Set(Array.isArray(seen) ? seen : []);
+      this.acceptedIds = new Set(Array.isArray(accepted) ? accepted : []);
     } catch (e) {}
   },
 
@@ -348,6 +431,7 @@ const HomeCollectionApp = {
     try {
       localStorage.setItem(`selfcare_hc_declined_${this.currentCaptain.id}`, JSON.stringify(Array.from(this.declinedIds).slice(-500)));
       localStorage.setItem(`selfcare_hc_seen_${this.currentCaptain.id}`, JSON.stringify(Array.from(this.seenAlertIds).slice(-500)));
+      localStorage.setItem(`selfcare_hc_accepted_${this.currentCaptain.id}`, JSON.stringify(Array.from(this.acceptedIds).slice(-500)));
     } catch (e) {}
   },
 
@@ -356,6 +440,7 @@ const HomeCollectionApp = {
     if (this.silentGpsTimer) clearInterval(this.silentGpsTimer);
     this.stopContinuousAlertLoop();
     this.syncDutyStatusToBackend(false);
+    this.updateAppBadge(0);
 
     localStorage.removeItem('selfcare_captain_session');
     localStorage.removeItem('selfcare_active_tech');
@@ -440,11 +525,12 @@ const HomeCollectionApp = {
         }
         if (msg.type === 'FCM_PUSH_RECEIVED') {
           const bid = String(msg.bookingId || '').trim();
+          if (bid && this.acceptedIds.has(bid)) return;
           this.switchTab('orders');
           this.selectDashboardBox('NEW');
           this.syncBookings(false).then(() => {
             if (bid) {
-              const target = this.incomingOrders.find(o => String(o.bookingId) === bid) || this.incomingOrders[0];
+              const target = this.groupedIncomingOrders.find(g => g.bookingIds.includes(bid)) || this.groupedIncomingOrders[0];
               if (target && !this.popupOrder) this.triggerRapidoIncomingAlert(target);
             }
           });
@@ -453,7 +539,9 @@ const HomeCollectionApp = {
         if (msg.type === 'CAPTAIN_POPUP_ACTION' && msg.bookingId) {
           if (msg.action === 'accept') {
             this.stopContinuousAlertLoop();
-            this.acceptBooking(msg.bookingId, true);
+            const grp = this.groupedIncomingOrders.find(g => g.bookingIds.includes(msg.bookingId));
+            if (grp) this.acceptGroupedBooking(grp.groupId, true);
+            else this.acceptBooking(msg.bookingId, true);
           } else if (msg.action === 'decline') {
             this.stopContinuousAlertLoop();
             this.markOrderDeclinedPermanently(msg.bookingId);
@@ -570,7 +658,7 @@ const HomeCollectionApp = {
     const actCountEl = document.getElementById('hc-box-active-count');
     const newCountEl = document.getElementById('hc-box-new-count');
     if (actCountEl) actCountEl.textContent = (this.activeTrips || []).length;
-    if (newCountEl) newCountEl.textContent = (this.incomingOrders || []).length;
+    if (newCountEl) newCountEl.textContent = (this.groupedIncomingOrders || []).length;
   },
 
   selectDashboardBox(boxType) {
@@ -770,7 +858,7 @@ const HomeCollectionApp = {
           const notif = payload?.notification || {};
           const merged = { ...notif, ...data };
           const bookingId = String(merged.bookingId || '').trim();
-          if (bookingId && this.declinedIds.has(bookingId)) return;
+          if (bookingId && (this.declinedIds.has(bookingId) || this.acceptedIds.has(bookingId))) return;
 
           if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
             if (bookingId) this.handleOrderMissedByOtherTech(bookingId);
@@ -782,7 +870,7 @@ const HomeCollectionApp = {
           this.playRapidoAlertTone();
 
           this.syncBookings(false).then(() => {
-            const target = (bookingId && this.incomingOrders.find(o => String(o.bookingId) === bookingId)) || this.incomingOrders[0];
+            const target = (bookingId && this.groupedIncomingOrders.find(g => g.bookingIds.includes(bookingId))) || this.groupedIncomingOrders[0];
             if (target && !this.popupOrder) {
               this.triggerRapidoIncomingAlert(target);
             }
@@ -847,7 +935,8 @@ const HomeCollectionApp = {
           lng: this.currentCaptain?.lng || null,
           broadcastAll: true,
           apiUrl: (typeof Config !== 'undefined' && Config.GAS_WEB_APP_URL) ? Config.GAS_WEB_APP_URL : '',
-          declinedIds: Array.from(this.declinedIds).slice(-300)
+          declinedIds: Array.from(this.declinedIds).slice(-300),
+          acceptedIds: Array.from(this.acceptedIds).slice(-300)
         });
       }
     } catch (e) {}
@@ -1152,6 +1241,7 @@ const HomeCollectionApp = {
       this.stopSilentLocationTracking();
       this.stopContinuousAlertLoop();
       this.syncDutyStatusToBackend(false);
+      this.updateAppBadge(0);
       if (this.pollTimer) clearInterval(this.pollTimer);
       this.renderIncomingList();
     }
@@ -1305,29 +1395,34 @@ const HomeCollectionApp = {
       });
     } catch (e) {}
 
-    if (this.popupOrder && this.popupOrder.bookingId) {
-      const targetId = String(this.popupOrder.bookingId).trim();
-      const matchedRaw = rawBookings.find(b => String(b.bookingId || '').trim() === targetId);
-      const assignedOther = matchedRaw && String(matchedRaw.assignedTechId || matchedRaw.captainId || '').trim();
-      const status = matchedRaw ? String(matchedRaw.bookingStatus || '').toUpperCase() : '';
+    if (this.popupOrder && this.popupOrder.bookingIds) {
+      for (const targetId of this.popupOrder.bookingIds) {
+        const matchedRaw = rawBookings.find(b => String(b.bookingId || '').trim() === targetId);
+        const assignedOther = matchedRaw && String(matchedRaw.assignedTechId || matchedRaw.captainId || '').trim();
+        const status = matchedRaw ? String(matchedRaw.bookingStatus || '').toUpperCase() : '';
 
-      if (
-        (assignedOther && assignedOther !== String(this.currentCaptain.id)) ||
-        status === 'COMPLETED' ||
-        status === 'CANCELLED' ||
-        status === 'TECHNICIAN_ASSIGNED'
-      ) {
-        this.handleOrderMissedByOtherTech(targetId);
+        if (
+          (assignedOther && assignedOther !== String(this.currentCaptain.id)) ||
+          status === 'COMPLETED' ||
+          status === 'CANCELLED' ||
+          status === 'TECHNICIAN_ASSIGNED'
+        ) {
+          this.handleOrderMissedByOtherTech(targetId);
+          break;
+        }
       }
     }
 
-    const doneIds = new Set(this.completedTrips.map(t => t.bookingId));
-    const activeIds = new Set(this.activeTrips.map(t => t.bookingId));
+    const doneIds = new Set(this.completedTrips.map(t => String(t.bookingId).trim()));
+    const activeIds = new Set(this.activeTrips.map(t => String(t.bookingId).trim()));
     const pool = [...this.activeTrips, ...rawBookings];
 
     const map = new Map();
     rawBookings.forEach(b => {
-      if (!this.isStrictCustomerHomeBooking(b) || doneIds.has(b.bookingId) || activeIds.has(b.bookingId) || this.declinedIds.has(b.bookingId)) return;
+      const bid = String(b?.bookingId || '').trim();
+      if (!bid || !this.isStrictCustomerHomeBooking(b)) return;
+      if (doneIds.has(bid) || activeIds.has(bid) || this.acceptedIds.has(bid) || this.declinedIds.has(bid)) return;
+
       const excludedTechs = Array.isArray(b.excludedTechIds) ? b.excludedTechIds : [];
       if (excludedTechs.includes(String(this.currentCaptain.id))) return;
 
@@ -1342,9 +1437,11 @@ const HomeCollectionApp = {
       const feeInfo = this.evaluateVisitFee(b, pool);
       const houseInfo = this.getSameHouseGroupInfo(b, pool);
       const ppbsOnly = this.isPpbsOnlyOrder(b);
+      const dualVisit = !ppbsOnly && this.hasFastingAndPpbs(b);
 
-      map.set(b.bookingId, {
+      map.set(bid, {
         ...b,
+        bookingId: bid,
         custCoords,
         deliveryLab: this.DEFAULT_DELIVERY_LAB,
         distanceKm: computedDist,
@@ -1352,7 +1449,8 @@ const HomeCollectionApp = {
         scheduleDayType,
         dateSlotLabel: this.formatBookingDateSlotLabel({ ...b, collectionDate: bookingDateYmd }),
         techEarning: feeInfo.fee,
-        isMultiVisit: feeInfo.isMulti,
+        isMultiVisit: feeInfo.isMulti || dualVisit,
+        requiresDualVisit: dualVisit,
         isPpbsOnly: ppbsOnly,
         skipOtp: ppbsOnly || Boolean(b.skipOtp),
         isSameDayAddon: feeInfo.isSameDayAddon,
@@ -1373,35 +1471,101 @@ const HomeCollectionApp = {
       return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     });
 
-    const todayCnt = this.incomingOrders.filter(o => o.scheduleDayType === 'TODAY').length;
-    const tmrwCnt = this.incomingOrders.filter(o => o.scheduleDayType === 'TOMORROW').length;
+    // Group same-house bookings into ONE box before accept
+    const groupMap = new Map();
+    this.incomingOrders.forEach(o => {
+      const key = o.isPpbsOnly ? `PPBS|${o.bookingId}` : this.getHouseholdKey(o);
+      if (!groupMap.has(key)) {
+        groupMap.set(key, {
+          groupId: `GRP_${key}`,
+          bookingIds: [],
+          orders: [],
+          patientName: o.patientName || 'Customer',
+          patientPhone: o.patientPhone || '',
+          address: o.address || 'Saved Customer Location',
+          collectionDate: o.collectionDate,
+          scheduleDayType: o.scheduleDayType,
+          dateSlotLabel: o.dateSlotLabel
+        });
+      }
+      const g = groupMap.get(key);
+      g.bookingIds.push(o.bookingId);
+      g.orders.push(o);
+    });
+
+    this.groupedIncomingOrders = Array.from(groupMap.values()).map(g => {
+      const totalPatients = g.orders.reduce((s, o) => s + (o.patientCount || 1), 0);
+      const totalEarning = this.computeGroupEarning(g.orders);
+      const totalAmount = g.orders.reduce((s, o) => s + Number(o.finalAmount || 0), 0);
+      const anyCash = g.orders.some(o => o.isCash);
+      const anyDual = g.orders.some(o => o.requiresDualVisit);
+      const isPpbsOnly = g.orders.length === 1 && g.orders[0].isPpbsOnly;
+      const allItems = g.orders.flatMap(o => Array.isArray(o.items) ? o.items : []);
+      const tubes = Array.from(new Set(g.orders.flatMap(o => o.tubeTypes || [])));
+      const distKm = this.computeOrderDistanceKm(g.orders[0]);
+
+      return {
+        ...g,
+        bookingId: g.bookingIds[0],
+        patientCount: totalPatients,
+        techEarning: totalEarning,
+        finalAmount: totalAmount,
+        isCash: anyCash,
+        requiresDualVisit: anyDual,
+        isMultiVisit: anyDual,
+        isPpbsOnly,
+        items: allItems,
+        tubeTypes: tubes,
+        distanceKm: distKm,
+        breakdownText: g.orders.map((o, idx) => {
+          const share = o.isPpbsOnly
+            ? this.PPBS_ONLY_FEE
+            : (idx === 0 ? (o.requiresDualVisit ? this.FBS_PP_BASE_FEE : this.FASTING_BASE_FEE) : this.EXTRA_PATIENT_FEE);
+          return `${o.patientName || `Patient ${idx + 1}`}: ₹${share}`;
+        }).join(' • ')
+      };
+    });
+
+    const totalCustomersBadge = this.groupedIncomingOrders.reduce((s, g) => s + (g.patientCount || 1), 0);
+    this.updateAppBadge(totalCustomersBadge);
+
+    const todayCnt = this.groupedIncomingOrders.filter(o => o.scheduleDayType === 'TODAY').length;
+    const tmrwCnt = this.groupedIncomingOrders.filter(o => o.scheduleDayType === 'TOMORROW').length;
 
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    set('hc-cnt-all', this.incomingOrders.length);
+    set('hc-cnt-all', this.groupedIncomingOrders.length);
     set('hc-cnt-today', todayCnt);
     set('hc-cnt-tomorrow', tmrwCnt);
 
     this.updateDashboardBoxCounts();
     if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
 
-    if (this.isOnline && !this.popupOrder && this.incomingOrders.length > 0) {
-      const pendingOrder = this.incomingOrders.find(o => !this.declinedIds.has(o.bookingId));
-      if (pendingOrder) {
-        this.seenAlertIds.add(pendingOrder.bookingId);
+    if (this.isOnline && !this.popupOrder && this.groupedIncomingOrders.length > 0) {
+      const pendingGroup = this.groupedIncomingOrders.find(g => !this.seenAlertIds.has(g.groupId));
+      if (pendingGroup) {
+        this.seenAlertIds.add(pendingGroup.groupId);
         this.saveAlertMemory();
-        this.triggerRapidoIncomingAlert(pendingOrder);
+        this.triggerRapidoIncomingAlert(pendingGroup);
+        this.showTopNotification(
+          `🛵 ${pendingGroup.patientCount} Patient${pendingGroup.patientCount > 1 ? 's' : ''} • Earn ₹${pendingGroup.techEarning}`,
+          `${pendingGroup.patientName} — ${pendingGroup.address}`,
+          pendingGroup.bookingId,
+          totalCustomersBadge
+        );
       }
     }
 
-    if (showToast) Utils.showToast(`Synced: ${this.incomingOrders.length} incoming bookings`, 'info');
+    if (showToast) Utils.showToast(`Synced: ${this.groupedIncomingOrders.length} incoming pickup box(es)`, 'info');
   },
 
   handleOrderMissedByOtherTech(bookingId) {
     this.stopContinuousAlertLoop();
     this.declinedIds.add(bookingId);
     this.incomingOrders = this.incomingOrders.filter(o => o.bookingId !== bookingId);
+    this.groupedIncomingOrders = this.groupedIncomingOrders.filter(g => !g.bookingIds.includes(bookingId));
     this.saveAlertMemory();
     this.updateDashboardBoxCounts();
+    this.updateAppBadge(this.groupedIncomingOrders.reduce((s, g) => s + (g.patientCount || 1), 0));
     if (this.selectedDashboardBox === 'NEW') this.renderIncomingList();
 
     if ('serviceWorker' in navigator) {
@@ -1449,12 +1613,12 @@ const HomeCollectionApp = {
     await this.requestMandatoryLocation(false);
     await this.syncBookings(false);
 
-    let target = this.incomingOrders.find(o => String(o.bookingId).toUpperCase() === String(bookingId || '').toUpperCase());
-    if (!target && this.incomingOrders.length > 0) target = this.incomingOrders[0];
+    let target = this.groupedIncomingOrders.find(g => g.bookingIds.some(id => String(id).toUpperCase() === String(bookingId || '').toUpperCase()));
+    if (!target && this.groupedIncomingOrders.length > 0) target = this.groupedIncomingOrders[0];
 
     if (target) {
-      target.distanceKm = this.computeOrderDistanceKm(target);
-      target.dateSlotLabel = this.formatBookingDateSlotLabel(target);
+      target.distanceKm = this.computeOrderDistanceKm(target.orders[0]);
+      target.dateSlotLabel = this.formatBookingDateSlotLabel(target.orders[0]);
       this.renderIncomingList();
       this.triggerRapidoIncomingAlert(target);
     }
@@ -1469,7 +1633,9 @@ const HomeCollectionApp = {
       if (act === 'accept') {
         await this.requestMandatoryLocation(false);
         await this.syncBookings(false);
-        this.acceptBooking(bid, true);
+        const grp = this.groupedIncomingOrders.find(g => g.bookingIds.includes(bid));
+        if (grp) this.acceptGroupedBooking(grp.groupId, true);
+        else this.acceptBooking(bid, true);
       } else if (act === 'decline') {
         this.markOrderDeclinedPermanently(bid);
       } else if (act === 'open') {
@@ -1527,20 +1693,22 @@ const HomeCollectionApp = {
     } catch (e) {}
   },
 
-  triggerRapidoIncomingAlert(order) {
-    if (!order || this.declinedIds.has(order.bookingId)) return;
+  triggerRapidoIncomingAlert(group) {
+    if (!group) return;
+    if (group.bookingIds && group.bookingIds.every(id => this.declinedIds.has(id) || this.acceptedIds.has(id))) return;
 
     this.stopContinuousAlertLoop();
-    const matchedDist = this.computeOrderDistanceKm(order);
-    const items = Array.isArray(order.items) ? order.items : [];
+    const baseOrder = (group.orders && group.orders[0]) ? group.orders[0] : group;
+    const matchedDist = this.computeOrderDistanceKm(baseOrder);
+    const items = Array.isArray(group.items) ? group.items : [];
     const testSummary = items.map(i => i.name || i.TestName || 'Lab Test').join(', ') || 'Diagnostic Package';
-    const tubesTxt = (order.tubeTypes || this.getTubeTypesFromItems(items)).join(', ');
-    const ppbsOnly = this.isPpbsOnlyOrder(order);
+    const tubesTxt = (group.tubeTypes || this.getTubeTypesFromItems(items)).join(', ');
+    const ppbsOnly = Boolean(group.isPpbsOnly);
 
     const enrichedOrder = {
-      ...order,
-      distanceKm: matchedDist !== null ? matchedDist : order.distanceKm,
-      dateSlotLabel: this.formatBookingDateSlotLabel(order)
+      ...group,
+      distanceKm: matchedDist !== null ? matchedDist : group.distanceKm,
+      dateSlotLabel: this.formatBookingDateSlotLabel(baseOrder)
     };
     this.popupOrder = enrichedOrder;
     this.requestScreenWakeLock();
@@ -1548,9 +1716,9 @@ const HomeCollectionApp = {
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
     setTxt('hc-rap-distance', enrichedOrder.distanceKm !== null ? `${enrichedOrder.distanceKm} km away` : 'Turn ON GPS');
     setTxt('hc-rap-fee', `₹${enrichedOrder.techEarning}`);
-    setTxt('hc-rap-visit-type', ppbsOnly ? 'PPBS ONLY (NO OTP)' : (enrichedOrder.isMultiVisit ? 'MULTIPLE VISIT' : 'SINGLE VISIT'));
+    setTxt('hc-rap-visit-type', ppbsOnly ? 'PPBS ONLY (NO OTP)' : (enrichedOrder.requiresDualVisit ? 'FBS + PPBS (2-VISIT)' : 'FASTING ONLY'));
     setTxt('hc-rap-patients', `👥 ${enrichedOrder.patientCount || 1} Patient${(enrichedOrder.patientCount || 1) > 1 ? 's' : ''}`);
-    setTxt('hc-rap-patient', `${enrichedOrder.patientName || 'Customer'} (${enrichedOrder.bookingId})`);
+    setTxt('hc-rap-patient', `${enrichedOrder.patientName || 'Customer'} (${enrichedOrder.breakdownText || enrichedOrder.bookingId})`);
     setTxt('hc-rap-address', enrichedOrder.address || 'Saved GPS Location');
     setTxt('hc-rap-slot', enrichedOrder.dateSlotLabel);
     setTxt('hc-rap-tests', `🧪 Tests: ${testSummary}`);
@@ -1567,7 +1735,7 @@ const HomeCollectionApp = {
     if (popupEl) popupEl.style.display = 'flex';
 
     const ringAndNotify = () => {
-      if (!this.popupOrder || this.declinedIds.has(enrichedOrder.bookingId)) {
+      if (!this.popupOrder) {
         this.stopContinuousAlertLoop();
         return;
       }
@@ -1580,22 +1748,31 @@ const HomeCollectionApp = {
 
   acceptIncomingPopup() {
     if (!this.popupOrder) return;
+    const gid = this.popupOrder.groupId;
     const bid = this.popupOrder.bookingId;
     this.stopContinuousAlertLoop();
-    this.acceptBooking(bid, true);
+    if (gid && this.groupedIncomingOrders.some(g => g.groupId === gid)) {
+      this.acceptGroupedBooking(gid, true);
+    } else if (bid) {
+      this.acceptBooking(bid, true);
+    }
   },
 
   declineIncomingPopup() {
     if (this.popupOrder) {
-      const bid = this.popupOrder.bookingId;
+      const grp = this.popupOrder;
       this.stopContinuousAlertLoop();
-      this.markOrderDeclinedPermanently(bid);
+      if (Array.isArray(grp.bookingIds)) {
+        grp.bookingIds.forEach(id => this.markOrderDeclinedPermanently(id));
+      } else if (grp.bookingId) {
+        this.markOrderDeclinedPermanently(grp.bookingId);
+      }
     } else this.stopContinuousAlertLoop();
   },
 
   markOrderDeclinedPermanently(bookingId) {
     this.stopContinuousAlertLoop();
-    const orderObj = this.incomingOrders.find(o => o.bookingId === bookingId) || this.popupOrder;
+    const orderObj = this.incomingOrders.find(o => o.bookingId === bookingId);
     if (orderObj && !this.rejectedTrips.some(r => r.bookingId === bookingId)) {
       this.rejectedTrips.unshift({
         bookingId: orderObj.bookingId,
@@ -1611,9 +1788,11 @@ const HomeCollectionApp = {
     this.declinedIds.add(bookingId);
     this.seenAlertIds.add(bookingId);
     this.incomingOrders = this.incomingOrders.filter(o => o.bookingId !== bookingId);
+    this.groupedIncomingOrders = this.groupedIncomingOrders.filter(g => !g.bookingIds.includes(bookingId));
     this.saveAlertMemory();
     this.saveTripsData();
     this.updateDashboardBoxCounts();
+    this.updateAppBadge(this.groupedIncomingOrders.reduce((s, g) => s + (g.patientCount || 1), 0));
     this.renderIncomingList();
   },
 
@@ -1670,7 +1849,11 @@ const HomeCollectionApp = {
     if (!trip) return;
     this._pendingCancelBookingId = bookingId;
 
-    const isPostFastingPpbsCancel = (trip.stage === 3 && this.hasFastingAndPpbs(trip) && !this.isPpbsOnlyOrder(trip));
+    const cycle = trip.visitCycle || '';
+    const isPostFastingPpbsCancel =
+      !this.isPpbsOnlyOrder(trip) &&
+      (trip.fastingCollected === true || ['FASTING_PHOTO', 'PP_ARRIVE', 'PP_COLLECT'].includes(cycle)) &&
+      this.hasFastingAndPpbs(trip);
 
     if (isPostFastingPpbsCancel) {
       const currentBal = Number(this.wallet.availableBalance || 0);
@@ -1687,14 +1870,15 @@ const HomeCollectionApp = {
 
       modal.innerHTML = `
         <div class="hc-modal-card" style="max-width:410px; border:2px solid #D97706;">
-          <div style="font-size:30px; text-align:center; margin-bottom:4px;">🧪</div>
-          <h3 style="text-align:center; color:#B45309; margin-bottom:4px;">Cancel Postprandial (PPBS) Pickup?</h3>
+          <div style="font-size:30px; text-align:center; margin-bottom:4px;">🔁</div>
+          <h3 style="text-align:center; color:#B45309; margin-bottom:4px;">Change Technician for PP?</h3>
           <p style="text-align:center; font-size:12px; color:#475569; margin-bottom:12px;">
             Booking <strong>${Utils.escapeHtml(trip.bookingId)}</strong> • ${Utils.escapeHtml(trip.patientName)}
           </p>
           <div style="background:#FFFBEB; border:1.5px solid #F59E0B; border-radius:14px; padding:12px; margin-bottom:12px; font-size:12px; color:#78350F;">
-            <div style="margin-bottom:6px;">✅ <strong>Fasting Sample Collected</strong> — You get <b>+₹${this.FASTING_PARTIAL_CREDIT}</b> credit.</div>
-            <div style="margin-bottom:6px;">📡 <strong>PPBS-Only</strong> will be re-dispatched to other technicians at <b>₹${this.PPBS_ONLY_FEE}</b> (No OTP needed).</div>
+            <div style="margin-bottom:6px;">💰 <strong>Total Booking Ref:</strong> ₹${this.FBS_PP_BASE_FEE}</div>
+            <div style="margin-bottom:6px;">✅ <strong>Fasting Collected — Your Credit:</strong> <b>+₹${this.FASTING_PARTIAL_CREDIT}</b></div>
+            <div style="margin-bottom:6px;">📡 <strong>PP-Only Re-Dispatch Pay:</strong> <b>₹${this.PPBS_ONLY_FEE}</b> (No OTP needed)</div>
             <div style="padding-top:6px; border-top:1px dashed #F59E0B; display:flex; justify-content:space-between;">
               <span>Current Wallet: <b>₹${currentBal}</b></span>
               <span>After Credit: <b style="color:#047857;">₹${projectedBal}</b></span>
@@ -1703,7 +1887,7 @@ const HomeCollectionApp = {
           <div class="hc-modal-actions">
             <button type="button" class="hc-btn-secondary" style="flex:1;" onclick="HomeCollectionApp.closeModal('hc-cancel-trip-modal')">Keep Trip</button>
             <button type="button" style="flex:1.5; background:#D97706; color:#FFFFFF; border:none; padding:11px 14px; border-radius:12px; font-size:12.5px; font-weight:900; cursor:pointer;" onclick="HomeCollectionApp.confirmCancelPpbsAfterFasting()">
-              Confirm (+₹${this.FASTING_PARTIAL_CREDIT} & Re-Dispatch PPBS)
+              Confirm (+₹${this.FASTING_PARTIAL_CREDIT} & Re-Dispatch PP ₹${this.PPBS_ONLY_FEE})
             </button>
           </div>
         </div>
@@ -1763,28 +1947,27 @@ const HomeCollectionApp = {
     const trip = this.activeTrips.find(t => t.bookingId === bookingId);
     if (!trip) { this.closeModal('hc-cancel-trip-modal'); return; }
 
-    // 1. Credit ₹100 to current technician for fasting sample collection
     this.wallet.availableBalance = Number(this.wallet.availableBalance || 0) + this.FASTING_PARTIAL_CREDIT;
     this.wallet.totalEarned = Number(this.wallet.totalEarned || 0) + this.FASTING_PARTIAL_CREDIT;
     this.wallet.ledger.unshift({
       id: `FAST_${Date.now()}`,
       type: 'CREDIT',
-      title: `Fasting Sample Credit (+₹${this.FASTING_PARTIAL_CREDIT}) • ${trip.bookingId}`,
-      sub: `${trip.patientName} • PPBS Re-dispatched to other techs`,
+      title: `Fasting Sample Credit (+₹${this.FASTING_PARTIAL_CREDIT} of ₹${this.FBS_PP_BASE_FEE}) • ${trip.bookingId}`,
+      sub: `${trip.patientName} • ₹${this.PPBS_ONLY_FEE} PP Re-dispatched to other techs`,
       amount: this.FASTING_PARTIAL_CREDIT,
       date: new Date().toISOString()
     });
 
-    // 2. Move current trip to completed/partial history
     this.completedTrips.unshift({
       ...trip,
       stage: 4,
+      visitCycle: 'COMPLETED_PARTIAL',
+      referenceTotalEarning: this.FBS_PP_BASE_FEE,
       techEarning: this.FASTING_PARTIAL_CREDIT,
-      visitLabel: 'Fasting Collected (PPBS Re-Dispatched)',
+      visitLabel: `Fasting Collected (₹${this.FASTING_PARTIAL_CREDIT} Credited • PP Re-Dispatched ₹${this.PPBS_ONLY_FEE})`,
       completedAt: new Date().toISOString()
     });
 
-    // 3. Create PPBS-only booking for other technicians (₹200, NO OTP required)
     const ppbsBookingId = `${trip.bookingId}_PPBS`;
     const ppbsOrder = {
       ...trip,
@@ -1792,8 +1975,10 @@ const HomeCollectionApp = {
       parentBookingId: trip.bookingId,
       items: this.getPpbsOnlyItems(trip.items),
       isMultiVisit: false,
+      requiresDualVisit: false,
       isPpbsOnly: true,
       skipOtp: true,
+      visitCycle: 'PP_ARRIVE',
       visitStageType: 'PPBS_ONLY',
       techEarning: this.PPBS_ONLY_FEE,
       visitLabel: 'PPBS Follow-Up Only (₹200)',
@@ -1820,13 +2005,14 @@ const HomeCollectionApp = {
         ppbsBookingId: ppbsBookingId,
         previousCaptainId: this.currentCaptain.id,
         previousCaptainName: this.currentCaptain.name,
+        referenceTotal: this.FBS_PP_BASE_FEE,
         partialCredit: this.FASTING_PARTIAL_CREDIT,
         nextTechEarning: this.PPBS_ONLY_FEE,
         skipOtp: true
       }).catch(() => {});
     }
 
-    Utils.showToast(`+₹${this.FASTING_PARTIAL_CREDIT} credited. PPBS-only (₹${this.PPBS_ONLY_FEE}, No OTP) sent to other technicians.`, 'success');
+    Utils.showToast(`+₹${this.FASTING_PARTIAL_CREDIT} credited (Ref ₹${this.FBS_PP_BASE_FEE}). PP-only (₹${this.PPBS_ONLY_FEE}, No OTP) sent to other technicians.`, 'success');
   },
 
   async confirmCancelAcceptedTrip() {
@@ -1861,10 +2047,10 @@ const HomeCollectionApp = {
       rejectedAt: new Date().toISOString()
     });
 
-    // Re-broadcast to other technicians (exclude current captain)
     const redispatchOrder = {
       ...trip,
       stage: 1,
+      visitCycle: trip.isPpbsOnly ? 'PP_ARRIVE' : (this.hasFastingAndPpbs(trip) ? 'FASTING_ARRIVE' : 'SINGLE_ARRIVE'),
       bookingStatus: 'CONFIRMED',
       assignedTechId: '',
       assignedTechName: '',
@@ -1875,6 +2061,7 @@ const HomeCollectionApp = {
     };
     this.saveRedispatchQueueLocally(redispatchOrder);
 
+    this.acceptedIds.delete(bookingId);
     this.declinedIds.add(bookingId);
     this.activeTrips = this.activeTrips.filter(t => t.bookingId !== bookingId);
     this.saveWalletData();
@@ -1909,61 +2096,145 @@ const HomeCollectionApp = {
       container.innerHTML = `<div class="hc-empty-state">You are currently <strong>OFFLINE</strong>. Switch Duty ON to receive requests.</div>`;
       return;
     }
-    const filtered = this.incomingOrders.filter(o => this.dayFilter === 'ALL' || o.scheduleDayType === this.dayFilter);
+    const filtered = this.groupedIncomingOrders.filter(g => this.dayFilter === 'ALL' || g.scheduleDayType === this.dayFilter);
     if (filtered.length === 0) {
       container.innerHTML = `<div class="hc-empty-state">No new customer bookings right now. Tap Sync Live to refresh.</div>`;
       return;
     }
 
-    container.innerHTML = filtered.map(o => {
-      const items = Array.isArray(o.items) ? o.items : [];
+    container.innerHTML = filtered.map(g => {
+      const items = Array.isArray(g.items) ? g.items : [];
       const testSummary = items.map(i => i.name || i.TestName || 'Diagnostic Test').join(', ') || 'Lab Checkup';
-      const tubesTxt = (o.tubeTypes || this.getTubeTypesFromItems(items)).join(', ');
-      const distKm = this.computeOrderDistanceKm(o);
+      const tubesTxt = (g.tubeTypes || this.getTubeTypesFromItems(items)).join(', ');
+      const distKm = g.orders && g.orders[0] ? this.computeOrderDistanceKm(g.orders[0]) : g.distanceKm;
       const distBadge = distKm !== null ? `📍 ${distKm} km away` : '📍 Enable GPS for distance';
-      const ppbsOnly = this.isPpbsOnlyOrder(o);
-      const visitClass = ppbsOnly ? 'hc-hl-visit-single' : (o.isMultiVisit ? 'hc-hl-visit-multi' : 'hc-hl-visit-single');
-      const visitBadgeText = ppbsOnly ? '🧪 PPBS ONLY (NO OTP)' : (o.isMultiVisit ? '🔁 MULTIPLE VISIT' : '1️⃣ SINGLE VISIT');
-      const sameHouseHtml = o.isMultipleHouseBookings
-        ? `<div class="hc-same-house-banner">🏠 Same House Multiple Bookings • Total Customers: ${o.sameHouseTotalCustomers} (${o.sameHouseBookingCount} Bookings)</div>`
+      const ppbsOnly = Boolean(g.isPpbsOnly);
+      const visitClass = ppbsOnly ? 'hc-hl-visit-single' : (g.requiresDualVisit ? 'hc-hl-visit-multi' : 'hc-hl-visit-single');
+      const visitBadgeText = ppbsOnly ? '🧪 PPBS ONLY (NO OTP)' : (g.requiresDualVisit ? '🔁 FBS + PPBS (2-VISIT)' : '1️⃣ FASTING ONLY');
+      const sameHouseHtml = (g.patientCount > 1 || g.bookingIds.length > 1)
+        ? `<div class="hc-same-house-banner">🏠 Same House • ${g.patientCount} Patients • Total ₹${g.techEarning} (${Utils.escapeHtml(g.breakdownText)})</div>`
         : '';
 
       return `
         <div class="hc-order-card">
           <div class="hc-order-top">
             <span class="hc-hl-distance">${distBadge}</span>
-            <span class="hc-fee-tag">+ ₹${o.techEarning} Payout</span>
+            <span class="hc-fee-tag">+ ₹${g.techEarning} Total Earn</span>
           </div>
           ${sameHouseHtml}
           <div class="hc-hl-lab-strip">
             <span class="hc-hl-from-lab">FROM: ${this.FROM_LAB_NAME}</span>
             <span class="hc-hl-to-lab">TO: Dr. Remedies Lab</span>
           </div>
-          <strong class="hc-order-title">${Utils.escapeHtml(o.patientName || 'Customer')} • ${Utils.escapeHtml(o.bookingId)}</strong>
-          <div class="hc-hl-address-box">🏠 ${Utils.escapeHtml(o.address || 'Saved Customer Location')}</div>
+          <strong class="hc-order-title">${Utils.escapeHtml(g.patientName || 'Customer')} • ${g.bookingIds.length} Booking${g.bookingIds.length > 1 ? 's' : ''}</strong>
+          <div class="hc-hl-address-box">🏠 ${Utils.escapeHtml(g.address || 'Saved Customer Location')}</div>
           <div class="hc-tags-wrap">
-            ${o.isCash ? `<span class="hc-hl-payment-cash">💵 CASH DUE: ₹${o.finalAmount || 0}</span>` : `<span class="hc-hl-payment-online">✅ PAID ONLINE (₹${o.finalAmount || 0})</span>`}
+            ${g.isCash ? `<span class="hc-hl-payment-cash">💵 CASH DUE: ₹${g.finalAmount || 0}</span>` : `<span class="hc-hl-payment-online">✅ PAID ONLINE (₹${g.finalAmount || 0})</span>`}
             <span class="${visitClass}">${visitBadgeText}</span>
-            <span class="hc-hl-patients">👥 ${o.patientCount || 1} Patient${(o.patientCount || 1) > 1 ? 's' : ''}</span>
-            <span class="hc-meta-pill">🗓️ ${Utils.escapeHtml(this.formatBookingDateSlotLabel(o))}</span>
+            <span class="hc-hl-patients">👥 ${g.patientCount || 1} Patient${(g.patientCount || 1) > 1 ? 's' : ''}</span>
+            <span class="hc-meta-pill">🗓️ ${Utils.escapeHtml(g.dateSlotLabel)}</span>
           </div>
           <div class="hc-hl-tests-box">🧪 Tests: ${Utils.escapeHtml(testSummary)}</div>
           <div class="hc-hl-tubes-box">🧬 Tubes: ${Utils.escapeHtml(tubesTxt)}</div>
           <div style="display:grid; grid-template-columns: 1fr 2fr; gap:8px;">
-            <button type="button" class="hc-btn-secondary" onclick="HomeCollectionApp.markOrderDeclinedPermanently('${o.bookingId}')">✕ Decline</button>
-            <button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.acceptBooking('${o.bookingId}', true)">✓ Accept (₹${o.techEarning})</button>
+            <button type="button" class="hc-btn-secondary" onclick="HomeCollectionApp.declineGroupedBooking('${g.groupId}')">✕ Decline</button>
+            <button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.acceptGroupedBooking('${g.groupId}', true)">✓ Accept Group (₹${g.techEarning})</button>
           </div>
         </div>
       `;
     }).join('');
   },
 
+  declineGroupedBooking(groupId) {
+    const g = this.groupedIncomingOrders.find(x => x.groupId === groupId);
+    if (!g) return;
+    g.bookingIds.forEach(bid => this.markOrderDeclinedPermanently(bid));
+  },
+
+  async acceptGroupedBooking(groupId, switchToOrdersTab = true) {
+    this.stopContinuousAlertLoop();
+    const group = this.groupedIncomingOrders.find(g => g.groupId === groupId);
+    if (!group) return;
+
+    const newTrips = [];
+    for (let idx = 0; idx < group.orders.length; idx++) {
+      const o = group.orders[idx];
+      if (this.acceptedIds.has(o.bookingId) || this.activeTrips.some(t => t.bookingId === o.bookingId)) continue;
+
+      const share = o.isPpbsOnly
+        ? this.PPBS_ONLY_FEE
+        : (idx === 0 ? (o.requiresDualVisit ? this.FBS_PP_BASE_FEE : this.FASTING_BASE_FEE) : this.EXTRA_PATIENT_FEE);
+
+      this.acceptedIds.add(o.bookingId);
+      this.removeRedispatchQueueLocally(o.bookingId);
+
+      if (navigator.onLine && typeof Api !== 'undefined') {
+        try {
+          const claimRes = await Api.request('assignHomeCollection', {
+            bookingId: o.bookingId,
+            captainId: this.currentCaptain.id,
+            captainName: this.currentCaptain.name,
+            techId: this.currentCaptain.id,
+            techName: this.currentCaptain.name,
+            techEarning: share
+          });
+          if (claimRes && claimRes.alreadyAssigned && String(claimRes.assignedTechId) !== String(this.currentCaptain.id)) {
+            this.handleOrderMissedByOtherTech(o.bookingId);
+            continue;
+          }
+        } catch (e) {}
+      }
+
+      const ppbsOnly = this.isPpbsOnlyOrder(o);
+      const dualVisit = !ppbsOnly && this.hasFastingAndPpbs(o);
+      newTrips.push({
+        ...o,
+        techEarning: share,
+        referenceTotalEarning: group.techEarning,
+        stage: 1,
+        visitCycle: ppbsOnly ? 'PP_ARRIVE' : (dualVisit ? 'FASTING_ARRIVE' : 'SINGLE_ARRIVE'),
+        isPpbsOnly: ppbsOnly,
+        requiresDualVisit: dualVisit,
+        skipOtp: ppbsOnly || Boolean(o.skipOtp),
+        fastingCollected: false,
+        ppCollected: false,
+        fastingPhotoUploaded: false,
+        ppPhotoUploaded: false,
+        samplePhotoUploaded: false,
+        cashReceivedConfirmed: !o.isCash,
+        acceptedAt: new Date().toISOString()
+      });
+    }
+
+    if (newTrips.length > 0) {
+      this.activeTrips = [...newTrips, ...this.activeTrips];
+    }
+    this.incomingOrders = this.incomingOrders.filter(o => !group.bookingIds.includes(o.bookingId));
+    this.groupedIncomingOrders = this.groupedIncomingOrders.filter(g => g.groupId !== groupId);
+    this.saveAlertMemory();
+    this.saveTripsData();
+    this.updateAppBadge(this.groupedIncomingOrders.reduce((s, g) => s + (g.patientCount || 1), 0));
+
+    if (switchToOrdersTab) {
+      this.switchTab('orders');
+      this.selectDashboardBox('ACTIVE');
+    } else {
+      this.renderIncomingList();
+      this.renderActiveTrips();
+    }
+  },
+
   async acceptBooking(bookingId, switchToOrdersTab = false) {
     this.stopContinuousAlertLoop();
-    if (this.declinedIds.has(bookingId)) return;
+    if (this.declinedIds.has(bookingId) || this.acceptedIds.has(bookingId)) return;
     if (this.activeTrips.some(t => t.bookingId === bookingId)) {
       if (switchToOrdersTab) { this.switchTab('orders'); this.selectDashboardBox('ACTIVE'); }
       return;
+    }
+
+    const grp = this.groupedIncomingOrders.find(g => g.bookingIds.includes(bookingId));
+    if (grp) {
+      return this.acceptGroupedBooking(grp.groupId, switchToOrdersTab);
     }
 
     let order = this.incomingOrders.find(o => o.bookingId === bookingId);
@@ -1973,6 +2244,7 @@ const HomeCollectionApp = {
     }
     if (!order) return;
 
+    this.acceptedIds.add(bookingId);
     this.removeRedispatchQueueLocally(bookingId);
 
     if (navigator.onLine && typeof Api !== 'undefined') {
@@ -1993,17 +2265,27 @@ const HomeCollectionApp = {
     }
 
     const ppbsOnly = this.isPpbsOnlyOrder(order);
+    const dualVisit = !ppbsOnly && this.hasFastingAndPpbs(order);
     this.activeTrips.unshift({
       ...order,
       stage: 1,
+      visitCycle: ppbsOnly ? 'PP_ARRIVE' : (dualVisit ? 'FASTING_ARRIVE' : 'SINGLE_ARRIVE'),
       isPpbsOnly: ppbsOnly,
+      requiresDualVisit: dualVisit,
       skipOtp: ppbsOnly || Boolean(order.skipOtp),
+      fastingCollected: false,
+      ppCollected: false,
+      fastingPhotoUploaded: false,
+      ppPhotoUploaded: false,
       samplePhotoUploaded: false,
       cashReceivedConfirmed: !order.isCash,
       acceptedAt: new Date().toISOString()
     });
     this.incomingOrders = this.incomingOrders.filter(o => o.bookingId !== bookingId);
+    this.groupedIncomingOrders = this.groupedIncomingOrders.filter(g => !g.bookingIds.includes(bookingId));
+    this.saveAlertMemory();
     this.saveTripsData();
+    this.updateAppBadge(this.groupedIncomingOrders.reduce((s, g) => s + (g.patientCount || 1), 0));
 
     if (switchToOrdersTab) {
       this.switchTab('orders');
@@ -2031,6 +2313,14 @@ const HomeCollectionApp = {
     Utils.showToast(`₹${trip.finalAmount || 0} Cash Received confirmed!`, 'success');
   },
 
+  setTripCycle(bookingId, nextCycle) {
+    const trip = this.activeTrips.find(t => t.bookingId === bookingId);
+    if (!trip) return;
+    trip.visitCycle = nextCycle;
+    this.saveTripsData();
+    this.renderActiveTrips();
+  },
+
   renderActiveTrips() {
     const box = document.getElementById('hc-active-trip-box');
     const countBadge = document.getElementById('hc-active-count-badge');
@@ -2055,36 +2345,47 @@ const HomeCollectionApp = {
         ? `<div class="hc-same-house-banner">🏠 Same House Multiple Bookings • Total Customers: ${houseInfo.totalCustomers} (${houseInfo.bookingCount} Bookings)</div>`
         : '';
       const ppbsOnly = this.isPpbsOnlyOrder(t);
-      const visitClass = ppbsOnly ? 'hc-hl-visit-single' : (t.isMultiVisit ? 'hc-hl-visit-multi' : 'hc-hl-visit-single');
-      const visitBadgeText = ppbsOnly ? '🧪 PPBS ONLY (NO OTP)' : (t.isMultiVisit ? '🔁 MULTIPLE VISIT' : '1️⃣ SINGLE VISIT');
+      const dualVisit = !ppbsOnly && this.hasFastingAndPpbs(t);
+      const cycle = t.visitCycle || (ppbsOnly ? 'PP_ARRIVE' : (dualVisit ? 'FASTING_ARRIVE' : 'SINGLE_ARRIVE'));
+      const visitClass = ppbsOnly ? 'hc-hl-visit-single' : (dualVisit ? 'hc-hl-visit-multi' : 'hc-hl-visit-single');
+      const visitBadgeText = ppbsOnly ? '🧪 PPBS ONLY (NO OTP)' : (dualVisit ? '🔁 FBS + PPBS (2-VISIT)' : '1️⃣ FASTING ONLY');
 
       let stepBtn = '';
-      if (t.stage === 1) {
-        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.markArrived('${t.bookingId}')">📍 Reached Customer Doorstep</button>`;
-      } else if (t.stage === 2) {
-        if (ppbsOnly || t.skipOtp) {
-          stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.collectSampleDirectNoOtp('${t.bookingId}')">🧪 Sample Collected (No OTP for PPBS)</button>`;
-        } else {
-          stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.openOtpModal('${t.bookingId}')">🔐 Enter Booking OTP & Collect Sample</button>`;
-        }
-      } else if (t.stage === 3) {
-        const photoBtn = `<button type="button" class="hc-btn-secondary" style="width:100%; margin-bottom:8px; border-color:#078866; color:#045D49;" onclick="HomeCollectionApp.openSamplePhotoModal('${t.bookingId}')">${t.samplePhotoUploaded ? '✅ Sample Photo Uploaded (Add More)' : '📸 Upload Sample Photo (Drive)'}</button>`;
+      if (cycle === 'SINGLE_ARRIVE') {
+        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.setTripCycle('${t.bookingId}','SINGLE_OTP')">📍 Reached Customer Doorstep</button>`;
+      } else if (cycle === 'SINGLE_OTP') {
+        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.openOtpModal('${t.bookingId}','SINGLE')">🔐 Enter OTP & Collect Sample</button>`;
+      } else if (cycle === 'SINGLE_DROP') {
+        const photoBtn = `<button type="button" class="hc-btn-secondary" style="width:100%; margin-bottom:8px; border-color:#078866; color:#045D49;" onclick="HomeCollectionApp.openSamplePhotoModal('${t.bookingId}','SINGLE')">${t.samplePhotoUploaded ? '✅ Sample Photo Uploaded (Add More)' : '📸 Upload Sample Photo (Fast Drive)'}</button>`;
+        stepBtn = `${photoBtn}<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.completeLabDrop('${t.bookingId}')">🏥 Drop at Dr. Remedies Lab & Credit ₹${t.techEarning}</button>`;
+      } else if (cycle === 'FASTING_ARRIVE') {
+        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.setTripCycle('${t.bookingId}','FASTING_OTP')">📍 Reached Customer Doorstep (Fasting)</button>`;
+      } else if (cycle === 'FASTING_OTP') {
+        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.openOtpModal('${t.bookingId}','FASTING')">🔐 Enter OTP & Collect Fasting Sample</button>`;
+      } else if (cycle === 'FASTING_PHOTO') {
+        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.openSamplePhotoModal('${t.bookingId}','FASTING')">📸 Upload Fasting Sample Photo (Fast Drive)</button>`;
+      } else if (cycle === 'PP_ARRIVE') {
+        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.setTripCycle('${t.bookingId}','PP_COLLECT')">📍 Reached Customer Doorstep (PP • No OTP)</button>`;
+      } else if (cycle === 'PP_COLLECT') {
+        stepBtn = `<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.collectSampleDirectNoOtp('${t.bookingId}')">🧪 Collect PP Sample (No OTP)</button>`;
+      } else if (cycle === 'PP_DROP') {
+        const photoBtn = `<button type="button" class="hc-btn-secondary" style="width:100%; margin-bottom:8px; border-color:#078866; color:#045D49;" onclick="HomeCollectionApp.openSamplePhotoModal('${t.bookingId}','PP')">${t.ppPhotoUploaded ? '✅ PP Photo Uploaded (Add More)' : '📸 Upload PP Sample Photo (Fast Drive)'}</button>`;
         stepBtn = `${photoBtn}<button type="button" class="hc-btn-3d-primary" onclick="HomeCollectionApp.completeLabDrop('${t.bookingId}')">🏥 Drop at Dr. Remedies Lab & Credit ₹${t.techEarning}</button>`;
       }
 
-      const showCancelBtn = (t.stage === 1 || t.stage === 2) || (t.stage === 3 && this.hasFastingAndPpbs(t) && !ppbsOnly);
-      const cancelBtnLabel = (t.stage === 3 && this.hasFastingAndPpbs(t) && !ppbsOnly)
-        ? `✕ Cancel PPBS (+₹${this.FASTING_PARTIAL_CREDIT} Fasting & Re-Dispatch)`
-        : '✕ Cancel Order';
-      const cancelBtn = showCancelBtn
-        ? `<button type="button" class="hc-btn-cancel-trip" onclick="HomeCollectionApp.openCancelTripWarningModal('${t.bookingId}')">${cancelBtnLabel}</button>`
-        : '';
+      const showPreCancel = ['SINGLE_ARRIVE', 'SINGLE_OTP', 'FASTING_ARRIVE', 'FASTING_OTP'].includes(cycle);
+      const showChangeTechPp = !ppbsOnly && dualVisit && ['FASTING_PHOTO', 'PP_ARRIVE', 'PP_COLLECT'].includes(cycle);
+      const cancelBtn = showPreCancel
+        ? `<button type="button" class="hc-btn-cancel-trip" onclick="HomeCollectionApp.openCancelTripWarningModal('${t.bookingId}')">✕ Cancel Order (Re-Dispatch)</button>`
+        : (showChangeTechPp
+          ? `<button type="button" class="hc-btn-cancel-trip" onclick="HomeCollectionApp.openCancelTripWarningModal('${t.bookingId}')">🔁 Change Technician for PP (₹${this.FASTING_PARTIAL_CREDIT} Credit / ₹${this.PPBS_ONLY_FEE} PP)</button>`
+          : '');
 
       return `
         <div class="hc-active-card">
           <div class="hc-order-top">
             <span class="hc-hl-distance">${distBadge}</span>
-            <span class="hc-fee-tag">Fee: ₹${t.techEarning}</span>
+            <span class="hc-fee-tag">Fee: ₹${t.techEarning}${t.referenceTotalEarning && t.referenceTotalEarning !== t.techEarning ? ` (Ref ₹${t.referenceTotalEarning})` : ''}</span>
           </div>
           ${sameHouseHtml}
           <div class="hc-hl-lab-strip">
@@ -2124,7 +2425,10 @@ const HomeCollectionApp = {
   markArrived(bookingId) {
     const trip = this.activeTrips.find(t => t.bookingId === bookingId);
     if (!trip) return;
-    trip.stage = 2;
+    if (trip.isPpbsOnly) trip.visitCycle = 'PP_COLLECT';
+    else if (this.hasFastingAndPpbs(trip) && !trip.fastingCollected) trip.visitCycle = 'FASTING_OTP';
+    else if (this.hasFastingAndPpbs(trip) && trip.fastingCollected) trip.visitCycle = 'PP_COLLECT';
+    else trip.visitCycle = 'SINGLE_OTP';
     this.saveTripsData();
     this.renderActiveTrips();
   },
@@ -2132,10 +2436,11 @@ const HomeCollectionApp = {
   collectSampleDirectNoOtp(bookingId) {
     const trip = this.activeTrips.find(t => t.bookingId === bookingId);
     if (!trip) return;
-    trip.stage = 3;
+    trip.ppCollected = true;
+    trip.visitCycle = 'PP_DROP';
     this.saveTripsData();
     this.renderActiveTrips();
-    this.openSamplePhotoModal(trip.bookingId);
+    this.openSamplePhotoModal(trip.bookingId, 'PP');
   },
 
   getExpectedBookingOtp(trip) {
@@ -2144,10 +2449,11 @@ const HomeCollectionApp = {
     return String(trip.bookingId || '').replace(/\D/g, '').slice(-4);
   },
 
-  openOtpModal(bookingId) {
+  openOtpModal(bookingId, mode = 'SINGLE') {
     const trip = this.activeTrips.find(t => t.bookingId === bookingId);
     if (!trip) return;
     this.otpTargetBookingId = bookingId;
+    this._otpMode = mode;
     document.getElementById('hc-otp-input').value = '';
     document.getElementById('hc-otp-modal').style.display = 'flex';
   },
@@ -2160,40 +2466,66 @@ const HomeCollectionApp = {
       Utils.showToast('Invalid OTP entered.', 'error');
       return;
     }
-    trip.stage = 3;
-    if (this.hasFastingAndPpbs(trip)) trip.fastingCollected = true;
-    this.saveTripsData();
     this.closeModal('hc-otp-modal');
-    this.renderActiveTrips();
-    this.openSamplePhotoModal(trip.bookingId);
+    if (this._otpMode === 'FASTING' || this.hasFastingAndPpbs(trip)) {
+      trip.fastingCollected = true;
+      trip.visitCycle = 'FASTING_PHOTO';
+      this.saveTripsData();
+      this.renderActiveTrips();
+      this.openSamplePhotoModal(trip.bookingId, 'FASTING');
+    } else {
+      trip.visitCycle = 'SINGLE_DROP';
+      this.saveTripsData();
+      this.renderActiveTrips();
+      this.openSamplePhotoModal(trip.bookingId, 'SINGLE');
+    }
   },
 
-  openSamplePhotoModal(bookingId) {
+  openSamplePhotoModal(bookingId, stageTag = 'SAMPLE') {
     const trip = this.activeTrips.find(t => t.bookingId === bookingId);
     if (!trip) return;
     this._photoTargetBookingId = bookingId;
+    this._photoStageTag = stageTag;
     this._selectedSamplePhotos = [];
-    document.getElementById('hc-sample-photo-desc').textContent = `Customer: ${trip.patientName || 'Customer'} (${trip.bookingId}) — Photo Drive-la save aagum.`;
+    document.getElementById('hc-sample-photo-desc').textContent = `Customer: ${trip.patientName || 'Customer'} (${stageTag}) — Auto-compressed for fast Drive upload.`;
     document.getElementById('hc-sample-photo-preview').innerHTML = '';
     document.getElementById('hc-sample-photo-input').value = '';
     document.getElementById('hc-sample-photo-modal').style.display = 'flex';
   },
 
-  handleSamplePhotoSelection(event) {
-    const files = Array.from(event.target.files || []);
-    const preview = document.getElementById('hc-sample-photo-preview');
-    files.forEach(file => {
+  compressImageFile(file, maxWidth = 1280, quality = 0.72) {
+    return new Promise((resolve) => {
       const reader = new FileReader();
-      reader.onload = (e) => {
-        const dataUrl = String(e.target.result || '');
-        this._selectedSamplePhotos.push({ name: file.name, mimeType: file.type || 'image/jpeg', dataUrl });
-        const img = document.createElement('img');
-        img.src = dataUrl;
-        img.className = 'hc-sample-thumb';
-        preview.appendChild(img);
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxWidth / (img.width || maxWidth));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round((img.width || maxWidth) * scale));
+          canvas.height = Math.max(1, Math.round((img.height || maxWidth) * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          resolve({ name: file.name, mimeType: 'image/jpeg', dataUrl });
+        };
+        img.onerror = () => resolve({ name: file.name, mimeType: file.type || 'image/jpeg', dataUrl: String(ev.target.result || '') });
+        img.src = String(ev.target.result || '');
       };
       reader.readAsDataURL(file);
     });
+  },
+
+  async handleSamplePhotoSelection(event) {
+    const files = Array.from(event.target.files || []);
+    const preview = document.getElementById('hc-sample-photo-preview');
+    for (const file of files) {
+      const compressed = await this.compressImageFile(file, 1280, 0.72);
+      this._selectedSamplePhotos.push(compressed);
+      const img = document.createElement('img');
+      img.src = compressed.dataUrl;
+      img.className = 'hc-sample-thumb';
+      preview.appendChild(img);
+    }
   },
 
   async uploadSamplePhotosToDrive() {
@@ -2205,30 +2537,46 @@ const HomeCollectionApp = {
     }
     const btn = document.getElementById('hc-btn-upload-sample-photos');
     btn.disabled = true;
-    btn.textContent = 'Uploading...';
+    btn.textContent = 'Uploading (Fast)...';
     const safeCustomer = String(trip.patientName || 'Customer').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
 
     try {
-      for (let i = 0; i < this._selectedSamplePhotos.length; i++) {
-        const p = this._selectedSamplePhotos[i];
-        const base64Data = p.dataUrl.split(',')[1] || '';
-        const fileName = `${safeCustomer}_${trip.bookingId}_Sample_${i + 1}_${Date.now()}.jpg`;
+      const uploadTasks = this._selectedSamplePhotos.map((p, i) => {
+        const base64Data = (p.dataUrl.split(',')[1] || '');
+        const fileName = `${safeCustomer}_${trip.bookingId}_${this._photoStageTag}_${i + 1}_${Date.now()}.jpg`;
         if (navigator.onLine && typeof Api !== 'undefined') {
-          await Api.request('uploadSamplePhoto', {
+          return Api.request('uploadSamplePhoto', {
             folderId: this.SAMPLE_DRIVE_FOLDER_ID,
             bookingId: trip.bookingId,
             customerName: trip.patientName || 'Customer',
+            stage: this._photoStageTag,
             fileName,
-            mimeType: p.mimeType || 'image/jpeg',
+            mimeType: 'image/jpeg',
             base64Data
           });
         }
+        return Promise.resolve();
+      });
+
+      await Promise.all(uploadTasks);
+
+      if (this._photoStageTag === 'FASTING') {
+        trip.fastingPhotoUploaded = true;
+        trip.samplePhotoUploaded = true;
+        trip.visitCycle = 'PP_ARRIVE';
+      } else if (this._photoStageTag === 'PP') {
+        trip.ppPhotoUploaded = true;
+        trip.samplePhotoUploaded = true;
+        trip.visitCycle = 'PP_DROP';
+      } else {
+        trip.samplePhotoUploaded = true;
+        trip.visitCycle = 'SINGLE_DROP';
       }
-      trip.samplePhotoUploaded = true;
+
       this.saveTripsData();
       this.renderActiveTrips();
       this.closeModal('hc-sample-photo-modal');
-      Utils.showToast('Sample photos uploaded to Drive!', 'success');
+      Utils.showToast(`${this._photoStageTag} sample photo uploaded fast!`, 'success');
     } catch (e) {
       Utils.showToast('Photo upload failed. Check internet & backend.', 'error');
     } finally {
@@ -2259,7 +2607,7 @@ const HomeCollectionApp = {
     this.wallet.ledger.unshift({
       id: `TXN${Date.now()}`,
       type: 'CREDIT',
-      title: `${trip.visitLabel} • ${trip.bookingId}`,
+      title: `${trip.visitLabel || 'Home Collection'} • ${trip.bookingId}`,
       sub: `${trip.patientName} (${trip.isCash ? `Cash ₹${codAmt}` : 'Paid Online'})`,
       amount: fee,
       date: new Date().toISOString()
