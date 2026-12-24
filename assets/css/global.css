@@ -1,6 +1,6 @@
 /**
- * Selfcare Diagnostics - Global CSS v2.0
- * High-performance styles: Zero touch delay, instant button feedback & hardware acceleration
+ * Selfcare Diagnostics - Global CSS v2.1
+ * High-performance styles: Zero touch delay, instant button feedback & festival theme support
  */
 
 :root {
@@ -9,6 +9,8 @@
   --deep-green: #033F33;
   --light-green: #35C39A;
   --primary-pink: #E4005A;
+  --festival-accent: #078866;
+  --festival-soft: #ECFDF5;
   --bg-color: #F5FBF9;
   --text-main: #10231E;
   --text-muted: #5A736B;
@@ -21,6 +23,14 @@
   --radius-md: 14px;
   --radius-sm: 8px;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+}
+
+html[data-festival] {
+  --primary-green: var(--brand-600, #078866);
+  --dark-green: var(--brand-700, #045D49);
+  --deep-green: var(--brand-900, #033F33);
+  --light-green: var(--festival-accent, #35C39A);
+  --bg-color: var(--brand-50, #F5FBF9);
 }
 
 *, *::before, *::after {
@@ -50,7 +60,6 @@ a {
 }
 
 /* ================= ULTRA-FAST TOUCH & INTERACTION ENGINE ================= */
-/* 300ms mobile tap delay-ஐ நீக்கி Instant Touch Feedback வழங்குகிறது */
 button,
 a,
 input,
@@ -67,7 +76,6 @@ select,
   user-select: none;
   cursor: pointer;
   transition: transform 0.08s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.08s ease;
-  will-change: transform;
 }
 
 button, input, select {
@@ -76,7 +84,6 @@ button, input, select {
   outline: none;
 }
 
-/* Instant Button Click / Tap Micro-Feedback */
 button:active,
 .add-member-top-btn:active,
 .modal-action-btn:active,
@@ -87,7 +94,6 @@ button:active,
   opacity: 0.88;
 }
 
-/* Disabled state */
 button:disabled,
 .modal-action-btn:disabled {
   opacity: 0.6;
@@ -95,7 +101,6 @@ button:disabled,
   transform: none !important;
 }
 
-/* Animations */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
@@ -105,7 +110,6 @@ button:disabled,
   animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

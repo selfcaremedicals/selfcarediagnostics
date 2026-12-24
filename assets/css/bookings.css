@@ -1,28 +1,41 @@
 /* file: assets/css/bookings.css */
 /**
- * Selfcare Diagnostics - Bookings & Multi-Patient Live Tracking CSS v6.5.0
+ * Selfcare Diagnostics - World-Class 3D Glassmorphism Booking Tracker CSS v8.0.0
  * Features:
- * - Direct Tracking Display & Random 4-Digit Pickup OTP Banner
- * - Horizontal Patient Name Selector Chips (Customer + Family Members)
- * - 3D Glassmorphism Cards with Emerald Theme
- * - Interactive Vertical Timeline Stepper with Pulse Animation
+ * - Multi-layered 3D Specular Glassmorphism & Smooth Entrance Animations
+ * - Hero Live Tracking Strip with Shimmer & Pulse Ring
+ * - Horizontal Patient Name Selector Chips (Customer + Family Members + VIP Crown)
+ * - Random 4-Digit Pickup OTP Banner
+ * - Assigned Phlebotomist 3D Card with Click-to-Call Button
+ * - Add-on Tests Clubbed Visit Center Banner
+ * - Interactive Vertical Timeline Stepper with Pulse Node & Report Ready CTA
+ * - Live Notification Bell (🔔) Dropdown Modal
  * - Responsive Mobile Bottom Navigation
  */
 
 :root {
   --primary-green: #078866;
   --dark-green: #045D49;
-  --deep-green: #033F33;
+  --deep-green: #02362B;
   --light-green: #35C39A;
   --primary-pink: #E4005A;
   --bg-main: #F4FBF9;
-  --text-main: #10231E;
-  --text-muted: #536E66;
+  --text-main: #0B1F1A;
+  --text-muted: #4A665E;
   --white: #FFFFFF;
-  --glass-bg: rgba(255, 255, 255, 0.96);
-  --glass-border: rgba(7, 136, 102, 0.2);
-  --radius-md: 14px;
-  --shadow-3d: 0 16px 40px rgba(3, 63, 51, 0.08), 0 4px 10px rgba(7, 136, 102, 0.05);
+  --glass-surface: linear-gradient(145deg, rgba(255, 255, 255, 0.90), rgba(242, 252, 248, 0.74));
+  --glass-border-top: rgba(255, 255, 255, 0.98);
+  --glass-border-subtle: rgba(7, 136, 102, 0.16);
+  --shadow-3d-lg:
+    0 18px 38px -12px rgba(4, 93, 73, 0.16),
+    0 6px 14px -4px rgba(0, 0, 0, 0.05),
+    inset 0 1.5px 2px rgba(255, 255, 255, 1),
+    inset 0 -2px 4px rgba(7, 136, 102, 0.06);
+  --shadow-3d-sm:
+    0 10px 22px -8px rgba(4, 93, 73, 0.14),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.95);
+  --radius-lg: 20px;
+  --radius-md: 15px;
 }
 
 * {
@@ -41,65 +54,177 @@ body {
 }
 
 .main-container {
-  padding: 14px 16px;
-  max-width: 600px;
+  position: relative;
+  z-index: 2;
+  padding: 12px 13px 22px;
+  max-width: 540px;
   margin: 0 auto;
+  perspective: 1200px;
 }
 
-/* Glass Card */
+/* =========================================================================
+   3D GLASS CARD BASE & ENTRANCE ANIMATIONS
+   ========================================================================= */
+.glass-card-3d,
 .glass-card {
-  background: var(--glass-bg);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-3d);
+  background: var(--glass-surface);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border-top);
+  border-bottom-color: var(--glass-border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3d-lg);
+  transform-style: preserve-3d;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.26s ease;
 }
 
-/* Header */
-.app-header {
-  position: sticky;
-  top: 0;
-  z-index: 100;
+.animate-rise {
+  animation: cardRise3D 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--delay, 0ms);
+}
+
+.animate-fade {
+  animation: fadeSlideUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-3d-pop {
+  animation: pop3D 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes cardRise3D {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, -24px) rotateX(4deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg);
+  }
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop3D {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(18px) rotateX(6deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0) rotateX(0deg);
+  }
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes pulseRing {
+  0% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
+  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(52, 211, 153, 0); }
+  100% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-5px) rotate(2deg); }
+}
+
+/* =========================================================================
+   HERO LIVE TRACKING STRIP
+   ========================================================================= */
+.hero-track-strip {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 18px;
-  background: rgba(255, 255, 255, 0.98);
-  border-bottom: 1px solid var(--glass-border);
+  padding: 16px 18px;
+  margin-bottom: 13px;
+  background: linear-gradient(135deg, rgba(4, 93, 73, 0.94), rgba(7, 136, 102, 0.88)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.35) !important;
+  color: #FFFFFF;
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    0 20px 38px -12px rgba(4, 93, 73, 0.38),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.4) !important;
 }
 
-.header-logo {
-  height: 38px;
-  object-fit: contain;
+.hero-track-strip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.16) 50%, transparent 70%);
+  background-size: 200% 100%;
+  animation: shimmer 5.5s infinite linear;
+  pointer-events: none;
 }
 
-.live-status-pill {
-  font-size: 11px;
-  font-weight: 800;
-  color: #059669;
-  background: #ECFDF5;
-  border: 1px solid #A7F3D0;
-  padding: 4px 10px;
-  border-radius: 20px;
+.vault-badge-live {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  padding: 3px 9px;
+  border-radius: 99px;
+  margin-bottom: 6px;
+  backdrop-filter: blur(8px);
+}
+
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34D399;
+  animation: pulseRing 2s infinite;
+}
+
+.hero-track-left h2 {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: -0.3px;
+  line-height: 1.2;
+}
+
+.hero-track-left p {
+  font-size: 11px;
+  color: rgba(236, 253, 245, 0.88);
+  margin-top: 3px;
+}
+
+.hero-track-icon {
+  font-size: 38px;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.25));
+  animation: floatSlow 3.8s ease-in-out infinite;
 }
 
 /* =========================================================================
    PATIENT SELECTOR CHIPS
    ========================================================================= */
 .patient-selector-section {
-  padding: 14px 16px;
-  margin-bottom: 14px;
+  padding: 15px 15px 12px;
+  margin-bottom: 13px;
 }
 
 .section-title-wrap {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 11px;
 }
 
 .section-title-wrap h3 {
@@ -109,28 +234,16 @@ body {
 }
 
 .section-title-wrap p {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
   margin-top: 2px;
-}
-
-.add-member-mini-btn {
-  background: transparent;
-  border: 1px solid rgba(7, 136, 102, 0.3);
-  color: var(--primary-green);
-  padding: 4px 9px;
-  font-size: 10.5px;
-  font-weight: 700;
-  border-radius: 8px;
-  cursor: pointer;
-  white-space: nowrap;
 }
 
 .patient-chips-scroll {
   display: flex;
   gap: 10px;
   overflow-x: auto;
-  padding-bottom: 6px;
+  padding: 3px 2px 7px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
@@ -143,27 +256,34 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 14px;
-  border-radius: 12px;
-  background: #ffffff;
-  border: 1.5px solid rgba(7, 136, 102, 0.2);
+  padding: 9px 14px;
+  border-radius: 15px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(242, 251, 248, 0.85));
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: var(--shadow-3d-sm);
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.2s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
   user-select: none;
 }
 
+.patient-chip:active {
+  transform: scale(0.95);
+}
+
 .patient-chip .chip-avatar {
-  width: 28px;
-  height: 28px;
+  position: relative;
+  width: 31px;
+  height: 31px;
   border-radius: 50%;
-  background: rgba(7, 136, 102, 0.1);
-  color: var(--primary-green);
+  background: linear-gradient(135deg, rgba(7, 136, 102, 0.16), rgba(53, 195, 154, 0.28));
+  color: var(--dark-green);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 800;
+  font-size: 12.5px;
+  font-weight: 900;
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.9);
 }
 
 .patient-chip .chip-info {
@@ -179,24 +299,24 @@ body {
 
 .patient-chip .chip-relation {
   font-size: 9.5px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-muted);
 }
 
 .patient-chip.active {
-  background: linear-gradient(135deg, var(--primary-green), var(--dark-green));
-  border-color: var(--dark-green);
-  box-shadow: 0 4px 14px rgba(7, 136, 102, 0.3);
-  transform: translateY(-1px);
+  background: linear-gradient(135deg, #078866, #045D49);
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 10px 22px -6px rgba(4, 93, 73, 0.42), inset 0 1.5px 2px rgba(255, 255, 255, 0.35);
+  transform: translateY(-2px);
 }
 
 .patient-chip.active .chip-avatar {
   background: rgba(255, 255, 255, 0.25);
-  color: #ffffff;
+  color: #FFFFFF;
 }
 
 .patient-chip.active .chip-name {
-  color: #ffffff;
+  color: #FFFFFF;
 }
 
 .patient-chip.active .chip-relation {
@@ -211,40 +331,48 @@ body {
   gap: 8px;
   overflow-x: auto;
   margin-bottom: 12px;
+  padding-bottom: 3px;
   scrollbar-width: none;
+}
+
+.bookings-subnav-container::-webkit-scrollbar {
+  display: none;
 }
 
 .booking-subtab {
   padding: 7px 12px;
-  border-radius: 9px;
-  background: #ffffff;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(7, 136, 102, 0.25);
   font-size: 11px;
   font-weight: 700;
   color: var(--dark-green);
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: 0 4px 10px rgba(4, 93, 73, 0.06);
+  transition: all 0.2s ease;
 }
 
 .booking-subtab.active {
-  background: var(--dark-green);
-  color: #ffffff;
-  box-shadow: 0 3px 10px rgba(4, 93, 73, 0.25);
+  background: linear-gradient(135deg, #078866, #045D49);
+  color: #FFFFFF;
+  border-color: transparent;
+  box-shadow: 0 6px 14px rgba(4, 93, 73, 0.28);
 }
 
 /* =========================================================================
-   BOOKING META DETAILS CARD & PICKUP OTP BANNER
+   BOOKING META CARD, PICKUP OTP & ASSIGNED PHLEBOTOMIST CARD
    ========================================================================= */
 .booking-meta-card {
-  padding: 16px 18px;
-  margin-bottom: 14px;
+  padding: 16px;
+  margin-bottom: 13px;
 }
 
 .meta-head-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid rgba(7, 136, 102, 0.1);
   padding-bottom: 10px;
   margin-bottom: 12px;
 }
@@ -255,6 +383,7 @@ body {
   color: var(--text-muted);
   font-weight: 700;
   text-transform: uppercase;
+  letter-spacing: 0.4px;
 }
 
 .meta-id-val {
@@ -266,8 +395,8 @@ body {
 .meta-mode-badge {
   font-size: 10.5px;
   font-weight: 800;
-  padding: 3px 10px;
-  border-radius: 20px;
+  padding: 4px 10px;
+  border-radius: 99px;
 }
 
 .meta-mode-badge.home-mode {
@@ -290,9 +419,10 @@ body {
   gap: 10px;
   background: linear-gradient(135deg, #FEF3C7, #FFFBEB);
   border: 1.5px solid #F59E0B;
-  border-radius: 12px;
-  padding: 10px 14px;
+  border-radius: 14px;
+  padding: 10px 13px;
   margin-bottom: 12px;
+  box-shadow: 0 6px 14px -4px rgba(245, 158, 11, 0.18);
 }
 
 .otp-banner-title {
@@ -307,6 +437,7 @@ body {
   font-size: 10px;
   color: #B45309;
   margin-top: 1px;
+  line-height: 1.3;
 }
 
 .otp-banner-code {
@@ -318,7 +449,87 @@ body {
   padding: 6px 12px;
   border-radius: 10px;
   flex-shrink: 0;
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+}
+
+/* Assigned Phlebotomist 3D Card (Shown ONLY after technician accepts) */
+.phleb-card-3d {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  margin-bottom: 12px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, #ECFAF5, #F0FDF4);
+  border: 1px solid #6EE7B7;
+  box-shadow: 0 8px 18px -6px rgba(5, 150, 105, 0.2), inset 0 1px 1.5px #FFFFFF;
+}
+
+.phleb-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.phleb-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #078866, #045D49);
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  box-shadow: 0 6px 14px rgba(4, 93, 73, 0.28);
+  flex-shrink: 0;
+}
+
+.phleb-tag {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #059669;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.phleb-left strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: var(--text-main);
+  margin-top: 1px;
+}
+
+.phleb-phone {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.phleb-call-btn {
+  text-decoration: none;
+  background: linear-gradient(135deg, #078866, #045D49);
+  color: #FFFFFF;
+  padding: 9px 14px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-shadow: 0 8px 16px -4px rgba(4, 93, 73, 0.4);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.phleb-call-btn:active {
+  transform: scale(0.94);
 }
 
 .meta-info-grid {
@@ -340,11 +551,65 @@ body {
 }
 
 /* =========================================================================
+   ADD TESTS CENTER BANNER
+   ========================================================================= */
+.add-tests-center-banner {
+  margin-bottom: 14px;
+  background: linear-gradient(135deg, rgba(240, 253, 249, 0.98), rgba(255, 255, 255, 0.98));
+  border: 1.5px solid rgba(7, 136, 102, 0.28);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 8px 20px rgba(7, 136, 102, 0.1);
+}
+
+.add-tests-banner-left strong {
+  font-size: 12.5px;
+  color: var(--dark-green);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.add-tests-banner-left span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+  display: block;
+  margin-top: 2px;
+}
+
+.add-tests-banner-btn {
+  background: linear-gradient(135deg, #078866, #045D49);
+  color: #FFFFFF;
+  border: none;
+  padding: 9px 15px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 6px 14px rgba(7, 136, 102, 0.3);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.add-tests-banner-btn:active {
+  transform: scale(0.95);
+}
+
+/* =========================================================================
    LIVE TRACKING STEPPER
    ========================================================================= */
 .stepper-card {
-  padding: 16px 18px;
-  margin-bottom: 14px;
+  padding: 16px;
+  margin-bottom: 13px;
 }
 
 .stepper-title-row {
@@ -356,26 +621,30 @@ body {
 
 .stepper-title-row h4 {
   font-size: 13.5px;
-  font-weight: 800;
+  font-weight: 900;
   color: var(--dark-green);
 }
 
 .step-update-time {
   font-size: 9.5px;
-  font-weight: 700;
-  color: var(--text-muted);
+  font-weight: 800;
+  color: #059669;
+  background: #ECFDF5;
+  padding: 3px 8px;
+  border-radius: 99px;
+  border: 1px solid #A7F3D0;
 }
 
 .vertical-stepper {
   display: flex;
   flex-direction: column;
   position: relative;
-  padding-left: 28px;
+  padding-left: 30px;
 }
 
 .step-item {
   position: relative;
-  padding-bottom: 24px;
+  padding-bottom: 22px;
 }
 
 .step-item:last-child {
@@ -385,11 +654,11 @@ body {
 .step-item::before {
   content: '';
   position: absolute;
-  left: -19px;
-  top: 16px;
+  left: -20px;
+  top: 18px;
   bottom: -4px;
   width: 2.5px;
-  background: #E5E7EB;
+  background: #E2E8F0;
 }
 
 .step-item:last-child::before {
@@ -402,36 +671,36 @@ body {
 
 .step-node {
   position: absolute;
-  left: -28px;
+  left: -30px;
   top: 0;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  background: #E5E7EB;
-  color: #9CA3AF;
+  background: #E2E8F0;
+  color: #94A3B8;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 10px;
-  font-weight: 800;
-  border: 2px solid #ffffff;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+  font-weight: 900;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
 }
 
 .step-item.completed .step-node {
-  background: var(--primary-green);
-  color: #ffffff;
+  background: linear-gradient(135deg, #10B981, #045D49);
+  color: #FFFFFF;
 }
 
 .step-item.active .step-node {
   background: #2563EB;
-  color: #ffffff;
-  animation: pulseNode 1.5s infinite;
+  color: #FFFFFF;
+  animation: pulseNode 1.6s infinite;
 }
 
 @keyframes pulseNode {
-  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.6); }
-  70% { box-shadow: 0 0 0 8px rgba(37, 99, 235, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55); }
+  70% { box-shadow: 0 0 0 9px rgba(37, 99, 235, 0); }
   100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
 }
 
@@ -443,34 +712,56 @@ body {
 }
 
 .step-item.pending .step-content strong {
-  color: #9CA3AF;
+  color: #94A3B8;
 }
 
 .step-content p {
   font-size: 11px;
   color: var(--text-muted);
   margin-top: 2px;
+  line-height: 1.35;
 }
 
 .step-time-badge {
   font-size: 9.5px;
   color: #047857;
-  font-weight: 700;
-  margin-top: 3px;
+  background: #ECFDF5;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-weight: 800;
+  margin-top: 4px;
   display: inline-block;
+}
+
+.report-ready-btn-3d {
+  width: 100%;
+  padding: 12px 14px;
+  border: none;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #078866, #045D49);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 12px 24px -8px rgba(4, 93, 73, 0.5), inset 0 1px 1.5px rgba(255, 255, 255, 0.35);
+  transition: transform 0.18s ease;
+}
+
+.report-ready-btn-3d:active {
+  transform: scale(0.97);
 }
 
 /* =========================================================================
    TESTS SUMMARY & WHATSAPP SUPPORT
    ========================================================================= */
 .tests-summary-card {
-  padding: 14px 16px;
-  margin-bottom: 14px;
+  padding: 15px 16px;
+  margin-bottom: 13px;
 }
 
 .tests-summary-card h4 {
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 900;
   color: var(--dark-green);
   margin-bottom: 8px;
 }
@@ -498,8 +789,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: linear-gradient(135deg, #ECFDF5, #F0FDF4);
-  border: 1px solid #A7F3D0;
+  background: linear-gradient(135deg, #ECFDF5, #F0FDF4) !important;
+  border: 1px solid #A7F3D0 !important;
 }
 
 .support-details strong {
@@ -515,11 +806,11 @@ body {
 }
 
 .whatsapp-support-btn {
-  background: #25D366;
-  color: #ffffff;
+  background: linear-gradient(135deg, #25D366, #16A34A);
+  color: #FFFFFF;
   border: none;
   padding: 11px 14px;
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 12.5px;
   font-weight: 800;
   cursor: pointer;
@@ -527,12 +818,95 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  box-shadow: 0 4px 12px rgba(37, 211, 102, 0.25);
-  transition: transform 0.12s ease;
+  box-shadow: 0 8px 18px -6px rgba(22, 163, 74, 0.45);
+  transition: transform 0.16s ease;
 }
 
 .whatsapp-support-btn:active {
   transform: scale(0.96);
+}
+
+/* =========================================================================
+   NOTIFICATION BELL (🔔) MODAL DROPDOWN
+   ========================================================================= */
+.notif-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: rgba(2, 34, 27, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 72px 14px 16px;
+}
+
+.notif-modal-card {
+  width: 100%;
+  max-width: 440px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+.notif-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(7, 136, 102, 0.14);
+}
+
+.notif-modal-head h4 {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--dark-green);
+}
+
+.notif-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: #F1F5F9;
+  color: #475569;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.notif-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.notif-item-row {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(7, 136, 102, 0.16);
+}
+
+.notif-item-row strong {
+  display: block;
+  font-size: 12px;
+  color: var(--dark-green);
+}
+
+.notif-item-row p {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.notif-item-row span {
+  display: block;
+  font-size: 9.5px;
+  color: #64748B;
+  margin-top: 4px;
 }
 
 /* =========================================================================
@@ -548,12 +922,15 @@ body {
 }
 
 .empty-state-icon {
-  font-size: 42px;
+  font-size: 44px;
+  filter: drop-shadow(0 8px 16px rgba(4, 93, 73, 0.2));
+  animation: floatSlow 3.5s ease-in-out infinite;
 }
 
 .empty-state-card h3 {
-  font-size: 16px;
+  font-size: 15.5px;
   color: var(--dark-green);
+  font-weight: 900;
 }
 
 .empty-state-card p {
@@ -571,22 +948,22 @@ body {
 
 .action-btn {
   padding: 10px 16px;
-  border-radius: 8px;
+  border-radius: 11px;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 800;
   cursor: pointer;
   border: none;
 }
 
 .action-btn.primary-btn {
-  background: linear-gradient(135deg, var(--primary-green), var(--dark-green));
-  color: #ffffff;
+  background: linear-gradient(135deg, #078866, #045D49);
+  color: #FFFFFF;
 }
 
 .action-btn.secondary-btn {
-  background: #ffffff;
+  background: #FFFFFF;
   color: var(--dark-green);
-  border: 1px solid var(--primary-green);
+  border: 1px solid rgba(7, 136, 102, 0.3);
 }
 
 .bottom-nav {
@@ -624,4 +1001,19 @@ body {
 .nav-item.active {
   color: var(--primary-green);
   font-weight: 800;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb,
+  .animate-rise,
+  .animate-fade,
+  .animate-3d-pop,
+  .hero-track-icon,
+  .empty-state-icon,
+  .hero-track-strip::after,
+  .pulse-dot,
+  .step-item.active .step-node {
+    animation: none !important;
+    transition: none !important;
+  }
 }
