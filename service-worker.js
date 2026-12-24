@@ -1,13 +1,15 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.1.0
+ * Selfcare Diagnostics - Service Worker v26.2.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
  * - Works reliably for both already-logged-in and newly-logged-in sessions
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
+ * - 10 km radius guard on background order polling when coordinates are available
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
+ * - Dedicated STOP_BG_RING / MARK_BOOKING_HANDLED client sync & stale timer cleanup
  * - Network-First fresh fetch for all core JS/CSS modules & Festival Theme assets
  */
 
@@ -25,8 +27,11 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.1.0';
+const CACHE_VERSION = '26.2.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
+const MAX_DISPATCH_RADIUS_KM = 10;
+const MAX_BG_RING_CYCLES = 40;
+const BG_RING_INTERVAL_MS = 2500;
 
 const ASSETS_TO_CACHE = [
   './',
@@ -117,14 +122,43 @@ let captainState = {
   acceptedIds: []
 };
 
-let bgRingTimers = new Map();
+const bgRingTimers = new Map();
 
 function stopBgNotificationLoop(bookingId) {
-  if (!bookingId) return;
-  if (bgRingTimers.has(bookingId)) {
-    clearInterval(bgRingTimers.get(bookingId));
-    bgRingTimers.delete(bookingId);
+  const id = String(bookingId || '').trim();
+  if (!id) return;
+  if (bgRingTimers.has(id)) {
+    clearInterval(bgRingTimers.get(id));
+    bgRingTimers.delete(id);
   }
+}
+
+function closeBookingNotifications(bookingId) {
+  const id = String(bookingId || '').trim();
+  if (!id) return Promise.resolve();
+  return self.registration.getNotifications({ tag: `hc-pickup-${id}` }).then((list) => {
+    list.forEach((n) => n.close());
+  }).catch(() => {});
+}
+
+function addUniqueId(listKey, bookingId) {
+  const id = String(bookingId || '').trim();
+  if (!id) return;
+  if (!Array.isArray(captainState[listKey])) captainState[listKey] = [];
+  if (!captainState[listKey].includes(id)) {
+    captainState[listKey].push(id);
+    if (captainState[listKey].length > 250) {
+      captainState[listKey] = captainState[listKey].slice(-250);
+    }
+  }
+}
+
+function isBookingHandled(bookingId) {
+  const id = String(bookingId || '').trim();
+  if (!id) return false;
+  const declined = Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(id);
+  const accepted = Array.isArray(captainState.acceptedIds) && captainState.acceptedIds.includes(id);
+  return declined || accepted;
 }
 
 function getLocalYmd(dateObj = new Date()) {
@@ -245,18 +279,13 @@ swMessaging.onBackgroundMessage((payload) => {
 
   notifyOpenClientsAboutPush(payload).catch(() => {});
 
-  if (
-    (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) ||
-    (Array.isArray(captainState.acceptedIds) && captainState.acceptedIds.includes(bookingId))
-  ) {
-    return;
+  if (isBookingHandled(bookingId)) {
+    return Promise.resolve();
   }
 
   if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
     stopBgNotificationLoop(bookingId);
-    self.registration.getNotifications({ tag: `hc-pickup-${bookingId}` }).then((list) => {
-      list.forEach((n) => n.close());
-    });
+    closeBookingNotifications(bookingId);
     return self.registration.showNotification('⚠️ You missed that order', {
       body: 'Another technician accepted this home collection order.',
       icon: './assets/images/logo.png',
@@ -268,11 +297,9 @@ swMessaging.onBackgroundMessage((payload) => {
   const targetOpenUrl = `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}`;
 
   const showHeadsUp = () => {
-    if (
-      (Array.isArray(captainState.declinedIds) && captainState.declinedIds.includes(bookingId)) ||
-      (Array.isArray(captainState.acceptedIds) && captainState.acceptedIds.includes(bookingId))
-    ) {
+    if (isBookingHandled(bookingId) || captainState.isOnline === false || captainState.notificationsEnabled === false) {
       stopBgNotificationLoop(bookingId);
+      closeBookingNotifications(bookingId);
       return Promise.resolve();
     }
     return self.registration.showNotification(details.title, {
@@ -296,12 +323,12 @@ swMessaging.onBackgroundMessage((payload) => {
   let ringCount = 0;
   const timer = setInterval(() => {
     ringCount++;
-    if (ringCount > 40) {
+    if (ringCount > MAX_BG_RING_CYCLES) {
       stopBgNotificationLoop(bookingId);
       return;
     }
     showHeadsUp();
-  }, 2500);
+  }, BG_RING_INTERVAL_MS);
   bgRingTimers.set(bookingId, timer);
 
   return showHeadsUp();
@@ -344,19 +371,35 @@ async function checkNearbyOrdersInBackground() {
     const list = data?.bookings || data?.data || (Array.isArray(data) ? data : []);
     if (!Array.isArray(list)) return;
 
-    const declinedSet = new Set(captainState.declinedIds || []);
-    const acceptedSet = new Set(captainState.acceptedIds || []);
+    const hasCaptainCoords = Number.isFinite(Number(captainState.lat)) &&
+      Number.isFinite(Number(captainState.lng)) &&
+      Number(captainState.lat) !== 0 &&
+      Number(captainState.lng) !== 0;
+
     let pendingCount = 0;
 
     for (const b of list) {
       if (!b || !b.bookingId) continue;
-      if (declinedSet.has(b.bookingId) || acceptedSet.has(b.bookingId)) continue;
+      if (isBookingHandled(b.bookingId)) continue;
 
       const status = String(b.bookingStatus || 'CONFIRMED').toUpperCase();
       if (status === 'COMPLETED' || status === 'CANCELLED' || status === 'TECHNICIAN_ASSIGNED') continue;
 
       const assignedId = String(b.assignedTechId || b.captainId || '').trim();
       if (assignedId) continue;
+
+      if (hasCaptainCoords) {
+        const custCoords = extractCustomerCoords(b);
+        if (custCoords) {
+          const distKm = getDistanceKm(
+            Number(captainState.lat),
+            Number(captainState.lng),
+            custCoords.lat,
+            custCoords.lng
+          );
+          if (distKm > MAX_DISPATCH_RADIUS_KM) continue;
+        }
+      }
 
       pendingCount += Math.max(1, Number(b.patientCount || 1));
       const details = buildBookingNotificationDetails(b);
@@ -394,7 +437,7 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then(async (cache) => {
       const cachePromises = ASSETS_TO_CACHE.map(async (url) => {
         try {
-          const response = await fetch(`${url}?sw_bust=${CACHE_VERSION}`, { cache: 'no-cache' });
+          const response = await fetch(url, { cache: 'reload' });
           if (response.ok) await cache.put(url, response);
         } catch (err) {}
       });
@@ -426,13 +469,36 @@ self.addEventListener('activate', (event) => {
    ========================================================= */
 self.addEventListener('message', (event) => {
   if (!event.data) return;
-  if (event.data.type === 'SKIP_WAITING' || event.data.action === 'skipWaiting') {
+  const { type, bookingId } = event.data;
+
+  if (type === 'SKIP_WAITING' || event.data.action === 'skipWaiting') {
     self.skipWaiting();
   }
-  if (event.data.type === 'CAPTAIN_STATE_SYNC') {
+  if (type === 'CAPTAIN_STATE_SYNC') {
+    const prevDeclined = Array.isArray(captainState.declinedIds) ? captainState.declinedIds : [];
+    const prevAccepted = Array.isArray(captainState.acceptedIds) ? captainState.acceptedIds : [];
     captainState = { ...captainState, ...event.data };
+    captainState.declinedIds = Array.from(new Set([...prevDeclined, ...(event.data.declinedIds || [])]));
+    captainState.acceptedIds = Array.from(new Set([...prevAccepted, ...(event.data.acceptedIds || [])]));
+
+    if (captainState.isOnline === false || captainState.notificationsEnabled === false) {
+      Array.from(bgRingTimers.keys()).forEach((id) => {
+        stopBgNotificationLoop(id);
+        closeBookingNotifications(id);
+      });
+    }
   }
-  if (event.data.type === 'UPDATE_APP_BADGE' && 'setAppBadge' in self.navigator) {
+  if (type === 'STOP_BG_RING' || type === 'CLEAR_BOOKING_ALERT') {
+    stopBgNotificationLoop(bookingId);
+    closeBookingNotifications(bookingId);
+  }
+  if (type === 'MARK_BOOKING_HANDLED' && bookingId) {
+    const mode = event.data.status === 'ACCEPTED' ? 'acceptedIds' : 'declinedIds';
+    addUniqueId(mode, bookingId);
+    stopBgNotificationLoop(bookingId);
+    closeBookingNotifications(bookingId);
+  }
+  if (type === 'UPDATE_APP_BADGE' && 'setAppBadge' in self.navigator) {
     const count = Math.max(0, Number(event.data.count || 0));
     if (count > 0) self.navigator.setAppBadge(count).catch(() => {});
     else if (self.navigator.clearAppBadge) self.navigator.clearAppBadge().catch(() => {});
@@ -463,15 +529,15 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const action = event.action || '';
-  const bookingId = data.bookingId || '';
+  const bookingId = String(data.bookingId || '').trim();
 
-  if (bookingId) stopBgNotificationLoop(bookingId);
+  if (bookingId) {
+    stopBgNotificationLoop(bookingId);
+    closeBookingNotifications(bookingId);
+  }
 
   if (action === 'decline' && bookingId) {
-    if (!Array.isArray(captainState.declinedIds)) captainState.declinedIds = [];
-    if (!captainState.declinedIds.includes(bookingId)) {
-      captainState.declinedIds.push(bookingId);
-    }
+    addUniqueId('declinedIds', bookingId);
     event.waitUntil(
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         clientList.forEach((client) => {
@@ -480,6 +546,10 @@ self.addEventListener('notificationclick', (event) => {
       })
     );
     return;
+  }
+
+  if (action === 'accept' && bookingId) {
+    addUniqueId('acceptedIds', bookingId);
   }
 
   let targetUrl = data.url || './home-collection.html';
