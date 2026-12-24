@@ -5,65 +5,286 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
   <title>My Account - Selfcare Diagnostics</title>
-  
-  <!-- Favicon & PWA Manifest -->
+
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#078866">
+  <meta name="theme-color" content="#045D49">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <!-- Versioned Stylesheets -->
   <link rel="stylesheet" href="assets/css/global.css?v=16.0.0">
   <link rel="stylesheet" href="assets/css/components.css?v=16.0.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=16.0.0">
-  <link rel="stylesheet" href="assets/css/profile.css?v=16.0.0">
+  <link rel="stylesheet" href="assets/css/profile.css?v=19.0.0">
+  <link rel="stylesheet" href="assets/css/festival.css?v=2.2.0">
+
+  <style>
+    :root {
+      --brand-primary: #078866;
+      --brand-dark: #045D49;
+      --primary-pink: #E4005A;
+      --text-dark: #10231E;
+      --text-muted: #536E66;
+      --glass-border: rgba(255, 255, 255, 0.96);
+      --shadow-3d:
+        0 14px 32px -10px rgba(4, 93, 73, 0.14),
+        0 4px 10px rgba(0, 0, 0, 0.03),
+        inset 0 1.5px 2px rgba(255, 255, 255, 1),
+        inset 0 -1.5px 3px rgba(7, 136, 102, 0.06);
+    }
+
+    html { scroll-behavior: smooth; overflow-x: clip; }
+
+    body {
+      background: #F4FBF9 !important;
+      color: var(--text-dark);
+      padding-bottom: 94px !important;
+      min-height: 100vh;
+      position: relative;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(55px);
+      opacity: 0.35;
+      animation: orbFloat 10s ease-in-out infinite alternate;
+    }
+
+    .orb-1 {
+      width: 240px;
+      height: 240px;
+      top: -70px;
+      right: -60px;
+      background: radial-gradient(circle, rgba(16, 185, 129, 0.52), transparent 70%);
+    }
+
+    .orb-2 {
+      width: 220px;
+      height: 220px;
+      bottom: 90px;
+      left: -80px;
+      background: radial-gradient(circle, rgba(4, 93, 73, 0.24), transparent 70%);
+      animation-delay: -4s;
+    }
+
+    @keyframes orbFloat {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to   { transform: translate3d(18px, 24px, 0) scale(1.08); }
+    }
+
+    /* Full-Width Sticky App Header (Matches customer.html) */
+    .app-header {
+      position: sticky !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100% !important;
+      height: 60px !important;
+      margin: 0 !important;
+      border-radius: 0 !important;
+      z-index: 300 !important;
+      display: flex !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      padding: 10px 14px !important;
+      background: linear-gradient(180deg, rgba(244, 251, 249, 0.98), rgba(236, 250, 246, 0.94)) !important;
+      backdrop-filter: blur(20px) saturate(170%) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(170%) !important;
+      border-bottom: 1px solid rgba(7, 136, 102, 0.12) !important;
+      box-shadow: 0 6px 20px rgba(4, 93, 73, 0.08), inset 0 -1px 0 rgba(255, 255, 255, 0.85) !important;
+      isolation: isolate;
+    }
+
+    .header-left { cursor: pointer; display: flex; align-items: center; }
+    .header-logo { height: 38px; max-width: 170px; object-fit: contain; transition: transform 0.2s ease; }
+    .header-left:active .header-logo { transform: scale(0.96); }
+    .fallback-logo { display: flex; flex-direction: column; }
+    .logo-text { font-size: 16px; font-weight: 900; color: var(--brand-dark); letter-spacing: -0.4px; }
+    .logo-sub { color: var(--brand-primary); font-weight: 700; }
+    .tagline { font-size: 10px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.7px; }
+    .header-right { display: flex; gap: 8px; align-items: center; }
+
+    .icon-btn {
+      background: linear-gradient(145deg, #FFFFFF, #EFFAF6);
+      border: 1px solid rgba(7, 136, 102, 0.18);
+      color: var(--brand-dark);
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      box-shadow: 0 6px 14px rgba(7, 136, 102, 0.1), inset 0 1px 1px #FFFFFF;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .icon-btn svg { width: 17px; height: 17px; }
+    .icon-btn:active { transform: scale(0.92); }
+
+    .header-right .cart-badge {
+      position: absolute !important;
+      top: -4px !important;
+      right: -4px !important;
+      background: linear-gradient(135deg, #E4005A, #ff2a78) !important;
+      color: #FFFFFF !important;
+      font-size: 9px !important;
+      font-weight: 800 !important;
+      padding: 1px 5px !important;
+      border-radius: 10px !important;
+      min-width: 16px !important;
+      text-align: center !important;
+      border: 1.5px solid #FFFFFF;
+    }
+
+    .account-container {
+      position: relative;
+      z-index: 2;
+      max-width: 520px;
+      margin: 0 auto;
+    }
+
+    .account-banner,
+    .account-menu-list,
+    .sia-modal-content {
+      backdrop-filter: blur(20px) saturate(160%) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
+      border: 1px solid var(--glass-border) !important;
+      box-shadow: var(--shadow-3d) !important;
+    }
+
+    .menu-item-row {
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+    }
+    .menu-item-row:active { transform: scale(0.985); }
+
+    /* Docked 5-Tab 3D Glass Footer */
+    .bottom-nav {
+      position: fixed !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      z-index: 900 !important;
+      display: flex !important;
+      justify-content: space-around !important;
+      padding: 8px 6px calc(8px + env(safe-area-inset-bottom)) 6px !important;
+      background: rgba(255, 255, 255, 0.96) !important;
+      backdrop-filter: blur(24px) saturate(180%) !important;
+      -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+      border-top: 1px solid rgba(7, 136, 102, 0.15) !important;
+      border-radius: 0 !important;
+      box-shadow: 0 -10px 28px rgba(4, 93, 73, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+    }
+
+    .nav-item {
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: center !important;
+      gap: 2px !important;
+      text-decoration: none !important;
+      color: #536E66 !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      position: relative !important;
+      flex: 1 !important;
+      text-align: center !important;
+      transition: transform 0.18s ease, color 0.18s ease;
+    }
+
+    .nav-item span:first-child { font-size: 18px !important; }
+    .nav-item.active, .nav-item:hover { color: #E4005A !important; }
+
+    .bottom-nav .cart-badge {
+      position: absolute !important;
+      top: -4px !important;
+      right: calc(50% - 16px) !important;
+      background: #E4005A !important;
+      color: #FFFFFF !important;
+      font-size: 9px !important;
+      font-weight: 800 !important;
+      padding: 1px 5px !important;
+      border-radius: 10px !important;
+      min-width: 16px !important;
+      text-align: center !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .orb, .menu-item-row, .icon-btn, .nav-item { animation: none !important; transition: none !important; }
+    }
+  </style>
 </head>
 <body>
 
-  <!-- Top App Header -->
-  <header class="account-top-header">
-    <div class="logo-wrapper" onclick="window.location.href='customer.html'">
-      <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="brand-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-      <div class="brand-logo-fallback" style="display: none;">
+  <!-- Ambient 3D Mesh Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+  </div>
+
+  <!-- Full-Width Sticky App Header (Same as customer.html) -->
+  <header class="app-header">
+    <div class="header-left" onclick="window.location.href='customer.html'">
+      <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="header-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+      <div class="fallback-logo" style="display:none;">
         <h1 class="logo-text">SELFCARE <span class="logo-sub">DIAGNOSTICS</span></h1>
         <p class="tagline">Empowering Wellness</p>
       </div>
+    </div>
+    <div class="header-right">
+      <button type="button" id="customer-bell-btn" class="icon-btn bell-btn" aria-label="Notifications">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      </button>
+      <button type="button" class="icon-btn cart-btn" aria-label="Cart" onclick="window.location.href='cart.html'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+        <span class="cart-badge" style="display:none;">0</span>
+      </button>
     </div>
   </header>
 
   <!-- Main My Account Container -->
   <main class="account-container">
 
-    <!-- Header Banner -->
-    <div class="account-banner">
+    <!-- 3D Glass Hero Card (View opens Personal Profile Modal) -->
+    <section class="account-banner" onclick="ProfilePage.openMyProfileModal()">
+      <div class="banner-shine" aria-hidden="true"></div>
       <div class="banner-title-wrap">
-        <span class="user-avatar-icon">👤</span>
-        <div>
-          <h2>My Account</h2>
+        <div class="user-avatar-icon" id="hero-avatar-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </div>
+        <div class="banner-copy">
+          <div class="banner-heading-row">
+            <h2 id="banner-account-title">My Account</h2>
+            <span class="hero-vip-crown" id="banner-vip-crown" style="display:none;" title="VIP Member">👑 VIP</span>
+          </div>
           <p class="banner-sub-text" id="banner-account-sub">Manage profile, family &amp; membership</p>
         </div>
       </div>
-    </div>
+      <span class="banner-edit-chip">
+        View
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </span>
+    </section>
 
-    <!-- Clean Menu List -->
+    <!-- Group 1: Family & Membership -->
+    <div class="menu-group-label">Care &amp; Plan</div>
     <div class="account-menu-list">
 
-      <!-- 1. My Profile -->
-      <div class="menu-item-row" onclick="ProfilePage.openMyProfileModal()">
-        <div class="menu-left">
-          <span class="menu-icon">👤</span>
-          <div class="menu-text-col">
-            <span class="menu-label">My Profile</span>
-            <span class="menu-sub-label" id="menu-profile-sub">View &amp; edit personal details</span>
-          </div>
-        </div>
-        <span class="menu-chevron">›</span>
-      </div>
-
-      <!-- 2. Family Members -->
       <div class="menu-item-row" onclick="ProfilePage.openFamilyMembersModal()">
         <div class="menu-left">
-          <span class="menu-icon">👨‍👩‍👧‍👦</span>
+          <span class="menu-icon-tile tile-teal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </span>
           <div class="menu-text-col">
             <span class="menu-label">Family Members</span>
             <span class="menu-sub-label" id="menu-family-sub">Loading members...</span>
@@ -75,10 +296,11 @@
         </div>
       </div>
 
-      <!-- 3. Membership -->
       <div class="menu-item-row" onclick="window.location.href='membership.html'">
         <div class="menu-left">
-          <span class="menu-icon">👑</span>
+          <span class="menu-icon-tile tile-gold">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></svg>
+          </span>
           <div class="menu-text-col">
             <span class="menu-label">Membership</span>
             <span class="menu-sub-label" id="menu-membership-sub">Checking membership status...</span>
@@ -90,10 +312,17 @@
         </div>
       </div>
 
-      <!-- 4. Blood Connect -->
+    </div>
+
+    <!-- Group 2: Community & Rewards -->
+    <div class="menu-group-label">Community &amp; Rewards</div>
+    <div class="account-menu-list">
+
       <div class="menu-item-row" onclick="window.location.href='blood.html'">
         <div class="menu-left">
-          <span class="menu-icon">🩸</span>
+          <span class="menu-icon-tile tile-rose">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+          </span>
           <div class="menu-text-col">
             <span class="menu-label">Blood Connect</span>
             <div class="sub-chip-group" id="profile-blood-badges">
@@ -108,61 +337,72 @@
         </div>
       </div>
 
-      <!-- 5. Refer And Earn -->
       <div class="menu-item-row" onclick="window.location.href='refer.html'">
         <div class="menu-left">
-          <span class="menu-icon">🎁</span>
+          <span class="menu-icon-tile tile-indigo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+          </span>
           <div class="menu-text-col">
             <span class="menu-label">Refer And Earn</span>
             <span class="menu-sub-label">Get Free Health Checkup • 100% OFF</span>
           </div>
         </div>
         <div class="menu-right-flex">
-          <span class="status-pill">FREE</span>
+          <span class="status-pill pill-active">FREE</span>
           <span class="menu-chevron">›</span>
         </div>
       </div>
 
-      <!-- 6. Rate & Review Us (Direct Google Review Link) -->
       <a href="https://www.google.com/search?client=ms-android-samsung-rvo1&hs=3Jqq&sca_esv=bd9c22ed1e338c70&biw=384&bih=710&sxsrf=AKL5yDgCm95XDE4UXdMSDFGOAZDy8jH_fw:1793494962814&q=selfcare+diagnostics+-+chennai+reviews&uds=AE2AFgZ1mCZtyFaKGASvh9jAw7YXHq65cI_DrJsjZKqR2cKr-UlvnIynDOn1CgE04eSa3TTMJSR2L0ps57hNAWpDeTFjUkM4ki_oBqgUN1AplQeIxYZ6tMXV4rMez5qrIWytJdxQEl23afc3PGTS-di7CkdaLPmCRas08AqVtUiPu-VyEUEeMullLvK0Bd90j3SDq2Z2Tb0bqw9VTlp84MLn5bJ5_BoupExuIrZKgYDYCFBU3FgBHkjK4lgUE7SNY_Po736KlcT07fYVFkKFY5eFNDDfEBwVqFHkoeJkpEWgagqYMSpoBsgK-_RiLb5JVNL3yTIarKMM5MxiOWFy_RaMl5cupDWOy6KVwy2IV4S6J8eN3Tj4a44ZiP4wVVSX-97PnzejmffMChLUnwVTB-XW0SjlCcyuWuPyYpyPn2y_tfAe9iubi8OajXbLf7JIJdPvKTHtj08NXrm8YunbTdesA90X6nbi849u-ntrqj6Au2Vu-5tcDzcYDiRfmLkD3AdRBmX0fMzO66eD0JlTb791YjiLnngucxv6fRf2q8gqmaTrUmIcVfQM&si=AE1YtOqiKPb2pdLXAi8quZ9vbH4aVq_aX8-3H9iFBLRNK95c7WXML8BjLNXbrVFQMH0I5fTtXZwRsdfnewhWVocRQ7EAViU_tfS_ISWzM6YpSRBp5HDR346N5sgIR7WyDmUgMm6u3xtiwrFddFIBcKCNnfP8Z1_xQ%3D%3D&sa=X&ved=2ahUKEwjptqixyeWXAxXJS2cHHXRdATYQk8gLegQIGhAB&ictx=1"
          target="_blank"
          rel="noopener noreferrer"
          class="menu-item-row">
         <div class="menu-left">
-          <span class="menu-icon">⭐</span>
+          <span class="menu-icon-tile tile-amber">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+          </span>
           <div class="menu-text-col">
             <span class="menu-label">Rate &amp; Review Us</span>
             <span class="menu-sub-label">5.0 Google Rating</span>
           </div>
         </div>
         <div class="menu-right-flex">
-          <span class="status-pill">5.0 ★</span>
+          <span class="status-pill pill-gold">5.0 ★</span>
           <span class="menu-chevron">›</span>
         </div>
       </a>
 
-      <!-- 7. Privacy & Policy -->
+    </div>
+
+    <!-- Group 3: Support & Session -->
+    <div class="menu-group-label">Support &amp; Settings</div>
+    <div class="account-menu-list">
+
       <div class="menu-item-row" onclick="window.location.href='privacy.html'">
         <div class="menu-left">
-          <span class="menu-icon">🛡️</span>
+          <span class="menu-icon-tile tile-slate">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </span>
           <span class="menu-label">Privacy &amp; Policy</span>
         </div>
         <span class="menu-chevron">›</span>
       </div>
 
-      <!-- 8. Support Desk -->
       <div class="menu-item-row" onclick="ProfilePage.openSupportDeskModal()">
         <div class="menu-left">
-          <span class="menu-icon">🎧</span>
+          <span class="menu-icon-tile tile-emerald">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+          </span>
           <span class="menu-label">Support Desk</span>
         </div>
         <span class="menu-chevron">›</span>
       </div>
 
-      <!-- 9. Logout -->
       <div class="menu-item-row" onclick="ProfilePage.handleLogout()">
         <div class="menu-left">
-          <span class="menu-icon">🚪</span>
+          <span class="menu-icon-tile tile-danger">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </span>
           <span class="menu-label text-danger">Logout</span>
         </div>
         <span class="menu-chevron">›</span>
@@ -172,23 +412,18 @@
 
   </main>
 
-  <!-- =========================================================================
-       MODALS (CLEAN FLAT DESIGN)
-       ========================================================================= -->
-
-  <!-- Modal 1: My Profile Details -->
+  <!-- Modal 1: Personal Profile Details -->
   <div id="modal-my-profile" class="sia-modal-overlay">
     <div class="sia-modal-content">
       <div class="sia-modal-header">
         <div class="modal-title-wrap">
-          <span>👤</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           <h3 id="profile-modal-main-title">Personal Profile</h3>
         </div>
-        <button id="my-profile-close-btn" class="sia-close-btn" onclick="ProfilePage.closeModal('modal-my-profile')">✕</button>
+        <button type="button" id="my-profile-close-btn" class="sia-close-btn" onclick="ProfilePage.closeModal('modal-my-profile')">✕</button>
       </div>
 
       <div class="sia-modal-body">
-        <!-- View Mode -->
         <div id="profile-view-mode">
           <div class="profile-meta-head">
             <div class="profile-avatar-circle" id="self-avatar-letter">U</div>
@@ -199,20 +434,19 @@
           </div>
 
           <div class="details-data-box">
-            <div class="info-row"><span class="lbl">Mobile:</span><strong class="val" id="self-view-mobile">Not provided</strong></div>
-            <div class="info-row"><span class="lbl">Membership:</span><strong class="val" id="self-view-membership">Regular</strong></div>
-            <div class="info-row"><span class="lbl">Email:</span><strong class="val" id="self-view-email">Not provided</strong></div>
-            <div class="info-row"><span class="lbl">Date of Birth:</span><strong class="val" id="self-view-dob">Not set</strong></div>
-            <div class="info-row"><span class="lbl">Age / Gender:</span><strong class="val" id="self-view-age-gender">Age not set • Male</strong></div>
-            <div class="info-row"><span class="lbl">Blood Group:</span><strong class="val" id="self-view-blood">O+</strong></div>
-            <div class="info-row"><span class="lbl">Pickup Address:</span><strong class="val" id="self-view-address">Address not provided</strong></div>
-            <div class="info-row"><span class="lbl">GPS Location:</span><strong class="val loc-val" id="self-view-location">Not set</strong></div>
+            <div class="info-row"><span class="lbl">Mobile</span><strong class="val" id="self-view-mobile">Not provided</strong></div>
+            <div class="info-row"><span class="lbl">Membership</span><strong class="val" id="self-view-membership">Regular</strong></div>
+            <div class="info-row"><span class="lbl">Email</span><strong class="val" id="self-view-email">Not provided</strong></div>
+            <div class="info-row"><span class="lbl">Date of Birth</span><strong class="val" id="self-view-dob">Not set</strong></div>
+            <div class="info-row"><span class="lbl">Age / Gender</span><strong class="val" id="self-view-age-gender">Age not set • Male</strong></div>
+            <div class="info-row"><span class="lbl">Blood Group</span><strong class="val" id="self-view-blood">O+</strong></div>
+            <div class="info-row"><span class="lbl">Pickup Address</span><strong class="val" id="self-view-address">Address not provided</strong></div>
+            <div class="info-row"><span class="lbl">GPS Location</span><strong class="val loc-val" id="self-view-location">Not set</strong></div>
           </div>
 
           <button type="button" class="modal-action-btn" style="margin-top: 12px;" onclick="ProfilePage.toggleSelfEditMode(true)">Edit Profile Details</button>
         </div>
 
-        <!-- Edit Mode -->
         <div id="profile-edit-mode" style="display: none;">
           <div class="form-row-salutation">
             <div class="form-field">
@@ -297,7 +531,6 @@
             <button id="self-edit-save-btn" type="button" class="modal-action-btn" onclick="ProfilePage.saveSelfDetails()">Save Profile Details</button>
           </div>
         </div>
-
       </div>
     </div>
   </div>
@@ -307,10 +540,10 @@
     <div class="sia-modal-content">
       <div class="sia-modal-header">
         <div class="modal-title-wrap">
-          <span id="family-modal-icon">👨‍👩‍👧‍👦</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           <h3 id="family-modal-title">Family &amp; Friends Directory</h3>
         </div>
-        <button class="sia-close-btn" onclick="ProfilePage.closeModal('modal-family-members')">✕</button>
+        <button type="button" class="sia-close-btn" onclick="ProfilePage.closeModal('modal-family-members')">✕</button>
       </div>
 
       <div class="sia-modal-body">
@@ -446,10 +679,10 @@
     <div class="sia-modal-content">
       <div class="sia-modal-header">
         <div class="modal-title-wrap">
-          <span>🎧</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
           <h3>Customer Support Desk</h3>
         </div>
-        <button class="sia-close-btn" onclick="ProfilePage.closeModal('modal-support-desk')">✕</button>
+        <button type="button" class="sia-close-btn" onclick="ProfilePage.closeModal('modal-support-desk')">✕</button>
       </div>
       <div class="sia-modal-body">
         <p class="modal-helper-text">
@@ -457,7 +690,9 @@
         </p>
 
         <a href="tel:+917010174890" class="support-channel-card">
-          <div class="channel-icon">📞</div>
+          <div class="channel-icon tile-emerald">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+          </div>
           <div class="channel-info">
             <strong>Phone Support</strong>
             <span>+91 7010174890</span>
@@ -465,8 +700,10 @@
           <span class="channel-arrow">›</span>
         </a>
 
-        <a href="https://wa.me/917010174890?text=Hello%20Selfcare%20Diagnostics,%20I%20need%20assistance" target="_blank" class="support-channel-card">
-          <div class="channel-icon">💬</div>
+        <a href="https://wa.me/917010174890?text=Hello%20Selfcare%20Diagnostics,%20I%20need%20assistance" target="_blank" rel="noopener noreferrer" class="support-channel-card">
+          <div class="channel-icon tile-teal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          </div>
           <div class="channel-info">
             <strong>WhatsApp Live Desk</strong>
             <span>Chat instantly with support team</span>
@@ -477,39 +714,40 @@
     </div>
   </div>
 
-  <!-- Bottom Navigation -->
-  <nav class="bottom-nav">
+  <!-- 5-Tab Footer Navigation (Matches customer.html) -->
+  <nav class="bottom-nav glass-card">
     <a href="customer.html" class="nav-item">
-      <span class="nav-icon">🏠</span>
-      <span class="nav-label">Home</span>
+      <span>🏠</span>
+      <span>Home</span>
     </a>
     <a href="reports.html" class="nav-item">
-      <span class="nav-icon">📑</span>
-      <span class="nav-label">Reports</span>
+      <span>📑</span>
+      <span>Reports</span>
     </a>
     <a href="bookings.html" class="nav-item">
-      <span class="nav-icon">📍</span>
-      <span class="nav-label">Track Booking</span>
-    </a>
-    <a href="profile.html" class="nav-item active">
-      <span class="nav-icon">👤</span>
-      <span class="nav-label">My Account</span>
+      <span>📍</span>
+      <span>Track Booking</span>
     </a>
     <a href="cart.html" class="nav-item">
-      <span class="nav-icon">🛒</span>
-      <span class="nav-label">Cart</span>
+      <span>🛒</span>
+      <span>Cart</span>
       <span class="cart-badge" style="display:none;">0</span>
+    </a>
+    <a href="profile.html" class="nav-item active">
+      <span>👤</span>
+      <span>Profile</span>
     </a>
   </nav>
 
   <!-- Core Scripts -->
   <script src="assets/js/config.js?v=16.0.0"></script>
+  <script src="assets/js/festival-theme.js?v=2.2.0"></script>
   <script src="assets/js/utils.js?v=16.0.0"></script>
   <script src="assets/js/api.js?v=16.0.0"></script>
   <script src="assets/js/offline-db.js?v=16.0.0"></script>
   <script src="assets/js/offline-sync.js?v=16.0.0"></script>
   <script src="assets/js/auth.js?v=16.0.0"></script>
   <script src="assets/js/app.js?v=16.0.0"></script>
-  <script src="assets/js/profile.js?v=16.0.0"></script>
+  <script src="assets/js/profile.js?v=19.0.0"></script>
 </body>
 </html>

@@ -8,7 +8,6 @@
   <meta name="description" content="Book blood tests and diagnostic tests in Chennai with Selfcare Diagnostics. View test details, preparation guidelines, and schedule quick home sample collection.">
 
   <meta name="robots" content="index, follow">
-
   <link rel="canonical" href="https://selfcarediagnostics.in/tests.html">
 
   <meta property="og:title" content="Lab Tests in Chennai | Selfcare Diagnostics">
@@ -51,28 +50,174 @@
 
   <!-- Favicon & Manifest -->
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#078866">
+  <meta name="theme-color" content="#045D49">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Versioned Stylesheets -->
-  <link rel="stylesheet" href="assets/css/global.css?v=6.4.0">
-  <link rel="stylesheet" href="assets/css/components.css?v=6.4.0">
-  <link rel="stylesheet" href="assets/css/responsive.css?v=6.4.0">
-  <link rel="stylesheet" href="assets/css/tests.css?v=6.4.0">
+  <link rel="stylesheet" href="assets/css/global.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/responsive.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/tests.css?v=6.5.0">
+  <link rel="stylesheet" href="assets/css/festival.css?v=2.2.0">
 
   <style>
-    /* Sticky Top Bar (Search + Single Box Slider) */
-    .search-section {
+    :root {
+      --brand-primary: #078866;
+      --brand-dark: #045D49;
+      --primary-pink: #E4005A;
+      --text-dark: #10231E;
+      --text-muted: #536E66;
+      --glass-border: rgba(255, 255, 255, 0.96);
+      --shadow-3d:
+        0 14px 32px -10px rgba(4, 93, 73, 0.14),
+        0 4px 10px rgba(0, 0, 0, 0.03),
+        inset 0 1.5px 2px rgba(255, 255, 255, 1),
+        inset 0 -1.5px 3px rgba(7, 136, 102, 0.06);
+      --shadow-hover:
+        0 20px 40px -10px rgba(4, 93, 73, 0.22),
+        0 6px 14px rgba(4, 93, 73, 0.08),
+        inset 0 1.5px 2px rgba(255, 255, 255, 1);
+    }
+
+    html { scroll-behavior: smooth; overflow-x: clip; }
+
+    body {
+      background: #F4FBF9 !important;
+      color: var(--text-dark);
+      padding-bottom: 94px !important;
+      min-height: 100vh;
+      position: relative;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Ambient 3D Mesh Background */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(55px);
+      opacity: 0.35;
+      animation: orbFloat 10s ease-in-out infinite alternate;
+    }
+
+    .orb-1 {
+      width: 240px;
+      height: 240px;
+      top: -70px;
+      right: -60px;
+      background: radial-gradient(circle, rgba(16, 185, 129, 0.52), transparent 70%);
+    }
+
+    .orb-2 {
+      width: 220px;
+      height: 220px;
+      bottom: 90px;
+      left: -80px;
+      background: radial-gradient(circle, rgba(4, 93, 73, 0.24), transparent 70%);
+      animation-delay: -4s;
+    }
+
+    @keyframes orbFloat {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to   { transform: translate3d(18px, 24px, 0) scale(1.08); }
+    }
+
+    /* Full-Width Sticky App Header (Matches customer.html) */
+    .app-header {
       position: sticky !important;
       top: 0 !important;
-      z-index: 100 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100% !important;
+      height: 60px !important;
+      margin: 0 !important;
+      border-radius: 0 !important;
+      z-index: 300 !important;
+      display: flex !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      padding: 10px 14px !important;
+      background: linear-gradient(180deg, rgba(244, 251, 249, 0.98), rgba(236, 250, 246, 0.94)) !important;
+      backdrop-filter: blur(20px) saturate(170%) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(170%) !important;
+      border-bottom: 1px solid rgba(7, 136, 102, 0.12) !important;
+      box-shadow: 0 6px 20px rgba(4, 93, 73, 0.08), inset 0 -1px 0 rgba(255, 255, 255, 0.85) !important;
+      isolation: isolate;
+    }
+
+    .header-left { cursor: pointer; display: flex; align-items: center; }
+    .header-logo { height: 38px; max-width: 170px; object-fit: contain; transition: transform 0.2s ease; }
+    .header-left:active .header-logo { transform: scale(0.96); }
+    .fallback-logo { display: flex; flex-direction: column; }
+    .logo-text { font-size: 16px; font-weight: 900; color: var(--brand-dark); letter-spacing: -0.4px; }
+    .logo-sub { color: var(--brand-primary); font-weight: 700; }
+    .tagline { font-size: 10px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.7px; }
+    .header-right { display: flex; gap: 8px; align-items: center; }
+
+    .icon-btn {
+      background: linear-gradient(145deg, #FFFFFF, #EFFAF6);
+      border: 1px solid rgba(7, 136, 102, 0.18);
+      color: var(--brand-dark);
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      box-shadow: 0 6px 14px rgba(7, 136, 102, 0.1), inset 0 1px 1px #FFFFFF;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+    }
+
+    .icon-btn svg { width: 17px; height: 17px; }
+    .icon-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(7, 136, 102, 0.16); }
+    .icon-btn:active { transform: scale(0.92); }
+
+    .header-right .cart-badge {
+      position: absolute !important;
+      top: -4px !important;
+      right: -4px !important;
+      background: linear-gradient(135deg, #E4005A, #ff2a78) !important;
+      color: #FFFFFF !important;
+      font-size: 9px !important;
+      font-weight: 800 !important;
+      padding: 1px 5px !important;
+      border-radius: 10px !important;
+      min-width: 16px !important;
+      text-align: center !important;
+      border: 1.5px solid #FFFFFF;
+      box-shadow: 0 2px 6px rgba(228, 0, 90, 0.35);
+    }
+
+    .main-container {
+      position: relative;
+      z-index: 2;
+      padding: 0 12px;
+      max-width: 520px;
+      margin: 0 auto;
+    }
+
+    /* Sticky Top Bar (Offset below 60px header) */
+    .search-section {
+      position: sticky !important;
+      top: 60px !important;
+      z-index: 200 !important;
+      margin: 0 -12px 12px !important;
+      padding: 8px 12px 10px !important;
       background: #F4FBF9 !important;
-      padding-top: 10px !important;
-      padding-bottom: 8px !important;
-      backdrop-filter: blur(16px) !important;
-      -webkit-backdrop-filter: blur(16px) !important;
-      margin-bottom: 15px !important;
+      border-bottom: 1px solid rgba(7, 136, 102, 0.1) !important;
+      box-shadow: 0 12px 24px -12px rgba(4, 93, 73, 0.16) !important;
+      isolation: isolate;
     }
 
     .search-bar {
@@ -80,39 +225,41 @@
       align-items: center !important;
       padding: 10px 14px !important;
       gap: 10px !important;
-      border-radius: 14px !important;
-      background: rgba(255, 255, 255, 0.98) !important;
-      box-shadow: 0 4px 18px rgba(7, 136, 102, 0.08) !important;
-      border: 1px solid rgba(7, 136, 102, 0.22) !important;
+      border-radius: 16px !important;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.99), rgba(244, 252, 249, 0.92)) !important;
+      box-shadow: var(--shadow-3d) !important;
+      border: 1px solid var(--glass-border) !important;
       margin-bottom: 10px !important;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .search-bar:focus-within {
+      transform: translateY(-1px);
+      box-shadow: var(--shadow-hover) !important;
     }
 
     .search-bar input {
       flex: 1 !important;
       background: transparent !important;
       font-size: 13px !important;
-      color: #10231E !important;
+      color: var(--text-dark) !important;
       font-weight: 500 !important;
       border: none !important;
       outline: none !important;
     }
 
-    /* Premium 3D Glassmorphic Horizontal Promo Slider */
+    /* 3D Glassmorphic Horizontal Promo Slider */
     .single-slider-box {
       width: 100% !important;
-      min-height: 84px !important;
+      min-height: 86px !important;
       position: relative !important;
       overflow: hidden !important;
       border-radius: 18px !important;
-      background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 253, 249, 0.88) 100%) !important;
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.97) 0%, rgba(240, 253, 249, 0.9) 100%) !important;
       backdrop-filter: blur(24px) saturate(190%) !important;
       -webkit-backdrop-filter: blur(24px) saturate(190%) !important;
-      border: 1.5px solid rgba(255, 255, 255, 0.95) !important;
-      box-shadow: 
-        0 14px 36px -8px rgba(4, 93, 73, 0.14),
-        0 4px 12px rgba(0, 0, 0, 0.03),
-        inset 0 1.5px 2px rgba(255, 255, 255, 1),
-        inset 0 -1.5px 3px rgba(7, 136, 102, 0.08) !important;
+      border: 1.5px solid var(--glass-border) !important;
+      box-shadow: var(--shadow-3d) !important;
       box-sizing: border-box !important;
     }
 
@@ -122,8 +269,8 @@
       top: 0 !important;
       left: 0 !important;
       right: 0 !important;
-      height: 1px !important;
-      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.95) 30%, rgba(16, 185, 129, 0.4) 70%, transparent) !important;
+      height: 1.5px !important;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 1) 30%, rgba(16, 185, 129, 0.45) 70%, transparent) !important;
       pointer-events: none !important;
       z-index: 2 !important;
     }
@@ -132,7 +279,7 @@
       display: flex !important;
       width: 100% !important;
       height: 100% !important;
-      transition: transform 1.1s cubic-bezier(0.22, 1, 0.36, 1) !important;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1) !important;
       will-change: transform !important;
     }
 
@@ -140,85 +287,60 @@
       min-width: 100% !important;
       width: 100% !important;
       height: 100% !important;
-      padding: 12px 18px !important;
+      padding: 12px 16px !important;
       display: flex !important;
       justify-content: space-between !important;
       align-items: center !important;
-      gap: 14px !important;
+      gap: 12px !important;
       box-sizing: border-box !important;
     }
 
-    .slide-content {
-      flex: 1 !important;
-      display: flex !important;
-      flex-direction: column !important;
-      justify-content: center !important;
-      gap: 2px !important;
-    }
+    .slide-content { flex: 1 !important; display: flex !important; flex-direction: column !important; gap: 2px !important; }
 
     .slide-badge {
       font-size: 9px !important;
       font-weight: 800 !important;
       color: #E4005A !important;
-      background: linear-gradient(135deg, rgba(253, 242, 248, 0.95), rgba(255, 228, 230, 0.9)) !important;
+      background: linear-gradient(135deg, rgba(253, 242, 248, 0.96), rgba(255, 228, 230, 0.92)) !important;
       border: 1px solid rgba(225, 29, 72, 0.2) !important;
       box-shadow: 0 2px 6px rgba(225, 29, 72, 0.08), inset 0 1px 1px #ffffff !important;
       padding: 2.5px 8px !important;
       border-radius: 6px !important;
       display: inline-flex !important;
-      align-items: center !important;
       width: fit-content !important;
       letter-spacing: 0.4px !important;
       text-transform: uppercase !important;
       margin-bottom: 2px !important;
     }
 
-    .slide-content h4 {
-      font-size: 13.5px !important;
-      font-weight: 900 !important;
-      color: #045D49 !important;
-      line-height: 1.25 !important;
-      letter-spacing: -0.2px !important;
-      margin: 0 !important;
-    }
-
-    .slide-content p {
-      font-size: 11px !important;
-      color: #536E66 !important;
-      font-weight: 600 !important;
-      line-height: 1.35 !important;
-      margin: 0 !important;
-    }
+    .slide-content h4 { font-size: 13.5px !important; font-weight: 900 !important; color: #045D49 !important; line-height: 1.24 !important; margin: 0 !important; }
+    .slide-content p { font-size: 10.8px !important; color: #536E66 !important; font-weight: 600 !important; line-height: 1.32 !important; margin: 0 !important; }
 
     .slide-btn {
       flex-shrink: 0 !important;
       background: linear-gradient(135deg, #078866, #045D49) !important;
       color: #ffffff !important;
-      border: 1px solid rgba(255, 255, 255, 0.4) !important;
+      border: 1px solid rgba(255, 255, 255, 0.45) !important;
       padding: 8px 14px !important;
       border-radius: 10px !important;
       font-size: 11.5px !important;
       font-weight: 800 !important;
       cursor: pointer !important;
       white-space: nowrap !important;
-      box-shadow: 0 4px 14px rgba(7, 136, 102, 0.3), inset 0 1px 1px rgba(255, 255, 255, 0.5) !important;
-      transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
-      display: inline-flex !important;
-      align-items: center !important;
-      justify-content: center !important;
+      box-shadow: 0 6px 16px rgba(7, 136, 102, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.55) !important;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease !important;
     }
 
-    .slide-btn:active {
-      transform: translateY(1px) scale(0.96) !important;
-      box-shadow: 0 2px 6px rgba(7, 136, 102, 0.25) !important;
-    }
+    .slide-btn:hover { transform: translateY(-1.5px) scale(1.02) !important; }
+    .slide-btn:active { transform: translateY(1px) scale(0.96) !important; }
 
-    /* 2-Column Compact Tests Grid */
+    /* 2-Column 3D Glassmorphic Tests Grid */
     .tests-grid {
       display: grid !important;
       grid-template-columns: repeat(2, 1fr) !important;
       gap: 10px !important;
       margin-bottom: 40px !important;
+      padding-top: 4px;
     }
 
     .test-card {
@@ -227,141 +349,64 @@
       flex-direction: column !important;
       justify-content: space-between !important;
       gap: 8px !important;
-      background: #FFFFFF !important;
-      border: 1px solid rgba(0, 0, 0, 0.08) !important;
-      border-radius: 14px !important;
-      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.04) !important;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.98), rgba(247, 253, 251, 0.92)) !important;
+      backdrop-filter: blur(18px) !important;
+      -webkit-backdrop-filter: blur(18px) !important;
+      border: 1px solid var(--glass-border) !important;
+      border-radius: 16px !important;
+      box-shadow: var(--shadow-3d) !important;
+      transform: perspective(800px) translateZ(0);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease !important;
+      animation: cardRise 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
-    .test-card-top {
-      display: flex !important;
-      flex-direction: column !important;
-      gap: 4px !important;
+    .test-card:hover {
+      transform: perspective(800px) translateY(-3px) rotateX(1.2deg) !important;
+      box-shadow: var(--shadow-hover) !important;
     }
 
-    .test-card-header-row {
-      display: flex !important;
-      justify-content: space-between !important;
-      align-items: center !important;
-      margin-bottom: 2px !important;
+    .test-card:active { transform: scale(0.97) !important; }
+
+    @keyframes cardRise {
+      from { opacity: 0; transform: translate3d(0, 14px, 0); }
+      to   { opacity: 1; transform: translate3d(0, 0, 0); }
     }
 
-    .test-card-top h4 {
-      font-size: 12px !important;
-      font-weight: 700 !important;
-      color: #10231E !important;
-      line-height: 1.3 !important;
-      min-height: 32px !important;
-    }
+    .test-card-top { display: flex !important; flex-direction: column !important; gap: 4px !important; }
+    .test-card-header-row { display: flex !important; justify-content: space-between !important; align-items: center !important; margin-bottom: 2px !important; }
+    .test-card-top h4 { font-size: 12px !important; font-weight: 700 !important; color: #10231E !important; line-height: 1.3 !important; min-height: 32px !important; }
+    .test-code-tag { font-size: 9px !important; font-weight: 700 !important; color: #536E66 !important; text-transform: uppercase !important; }
 
-    .test-code-tag {
-      font-size: 9px !important;
-      font-weight: 700 !important;
-      color: #536E66 !important;
-      text-transform: uppercase !important;
-    }
-
-    .card-fasting-tag {
-      font-size: 8px !important;
-      font-weight: 800 !important;
-      padding: 2px 6px !important;
-      border-radius: 6px !important;
-      text-transform: uppercase !important;
-      letter-spacing: 0.2px !important;
-      white-space: nowrap !important;
-    }
-
-    .card-fasting-tag.fasting {
-      background: rgba(228, 0, 90, 0.1) !important;
-      color: #E4005A !important;
-      border: 1px solid rgba(228, 0, 90, 0.25) !important;
-    }
-
-    .card-fasting-tag.non-fasting {
-      background: rgba(7, 136, 102, 0.1) !important;
-      color: #078866 !important;
-      border: 1px solid rgba(7, 136, 102, 0.25) !important;
-    }
+    .card-fasting-tag { font-size: 8px !important; font-weight: 800 !important; padding: 2px 6px !important; border-radius: 6px !important; text-transform: uppercase !important; white-space: nowrap !important; }
+    .card-fasting-tag.fasting { background: rgba(228, 0, 90, 0.1) !important; color: #E4005A !important; border: 1px solid rgba(228, 0, 90, 0.25) !important; }
+    .card-fasting-tag.non-fasting { background: rgba(7, 136, 102, 0.1) !important; color: #078866 !important; border: 1px solid rgba(7, 136, 102, 0.25) !important; }
 
     .card-param-badge {
-      display: inline-flex !important;
-      align-items: center !important;
-      gap: 4px !important;
-      background: rgba(7, 136, 102, 0.08) !important;
-      color: #045D49 !important;
-      border: 1px solid rgba(7, 136, 102, 0.2) !important;
-      font-size: 9.5px !important;
-      font-weight: 700 !important;
-      padding: 3px 6px !important;
-      border-radius: 6px !important;
-      width: fit-content !important;
-      margin-top: 2px !important;
+      display: inline-flex !important; align-items: center !important; gap: 4px !important;
+      background: rgba(7, 136, 102, 0.08) !important; color: #045D49 !important;
+      border: 1px solid rgba(7, 136, 102, 0.2) !important; font-size: 9.5px !important;
+      font-weight: 700 !important; padding: 3px 6px !important; border-radius: 6px !important; width: fit-content !important;
     }
 
     .know-more-row {
-      display: flex !important;
-      align-items: center !important;
-      justify-content: space-between !important;
-      padding: 6px 8px !important;
-      background: rgba(111, 66, 193, 0.05) !important;
-      border-radius: 6px !important;
-      cursor: pointer !important;
+      display: flex !important; align-items: center !important; justify-content: space-between !important;
+      padding: 6px 8px !important; background: rgba(111, 66, 193, 0.06) !important;
+      border-radius: 8px !important; cursor: pointer !important; transition: background 0.2s ease;
     }
+    .know-more-row:hover { background: rgba(111, 66, 193, 0.11) !important; }
+    .know-more-text { flex: 1 !important; margin-left: 5px !important; font-size: 11px !important; font-weight: 600 !important; color: #6b21a8 !important; }
+    .info-icon, .arrow-icon { font-size: 11px !important; color: #6b21a8 !important; }
 
-    .know-more-text {
-      flex: 1 !important;
-      margin-left: 5px !important;
-      font-size: 11px !important;
-      font-weight: 600 !important;
-      color: #6b21a8 !important;
-    }
+    .test-pricing-row { display: flex !important; align-items: baseline !important; gap: 6px !important; }
+    .mrp { font-size: 11px !important; color: #dc2626 !important; text-decoration: line-through !important; font-weight: 600 !important; }
+    .offer-price { font-size: 13px !important; font-weight: 800 !important; color: #10231E !important; }
 
-    .info-icon, .arrow-icon {
-      font-size: 11px !important;
-      color: #6b21a8 !important;
-    }
+    .book-btn { width: 100% !important; padding: 8px 6px !important; font-size: 11px !important; font-weight: 700 !important; border-radius: 9px !important; border: none !important; cursor: pointer !important; text-align: center !important; transition: transform 0.15s ease, box-shadow 0.2s ease !important; }
+    .book-btn:active { transform: scale(0.95) !important; }
+    .add-cart-btn { background: linear-gradient(135deg, #E4005A, #ff2474) !important; color: #ffffff !important; box-shadow: 0 6px 14px rgba(228, 0, 90, 0.26) !important; }
+    .book-btn.added-btn { background: linear-gradient(135deg, #10b981, #059669) !important; color: #ffffff !important; }
 
-    .test-pricing-row {
-      display: flex !important;
-      align-items: baseline !important;
-      gap: 6px !important;
-    }
-
-    .mrp {
-      font-size: 11px !important;
-      color: #dc2626 !important;
-      text-decoration: line-through !important;
-      font-weight: 600 !important;
-    }
-
-    .offer-price {
-      font-size: 13px !important;
-      font-weight: 800 !important;
-      color: #10231E !important;
-    }
-
-    .book-btn {
-      width: 100% !important;
-      padding: 8px 6px !important;
-      font-size: 11px !important;
-      font-weight: 700 !important;
-      border-radius: 8px !important;
-      border: none !important;
-      cursor: pointer !important;
-      text-align: center !important;
-    }
-
-    .add-cart-btn {
-      background: #E4005A !important;
-      color: #ffffff !important;
-    }
-
-    .book-btn.added-btn {
-      background: #10b981 !important;
-      color: #ffffff !important;
-    }
-
-    /* 5-Tab Footer Navigation */
+    /* Docked 5-Tab 3D Glass Footer */
     .bottom-nav {
       position: fixed !important;
       bottom: 0 !important;
@@ -371,36 +416,24 @@
       display: flex !important;
       justify-content: space-around !important;
       padding: 8px 6px calc(8px + env(safe-area-inset-bottom)) 6px !important;
-      background: rgba(255, 255, 255, 0.98) !important;
-      backdrop-filter: blur(24px) !important;
-      -webkit-backdrop-filter: blur(24px) !important;
+      background: rgba(255, 255, 255, 0.96) !important;
+      backdrop-filter: blur(24px) saturate(180%) !important;
+      -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
       border-top: 1px solid rgba(7, 136, 102, 0.15) !important;
-      box-shadow: 0 -8px 25px rgba(0, 0, 0, 0.06) !important;
+      border-radius: 0 !important;
+      box-shadow: 0 -10px 28px rgba(4, 93, 73, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
     }
 
     .nav-item {
-      display: flex !important;
-      flex-direction: column !important;
-      align-items: center !important;
-      gap: 2px !important;
-      text-decoration: none !important;
-      color: #536E66 !important;
-      font-size: 10px !important;
-      font-weight: 700 !important;
-      position: relative !important;
-      flex: 1 !important;
-      text-align: center !important;
+      display: flex !important; flex-direction: column !important; align-items: center !important; gap: 2px !important;
+      text-decoration: none !important; color: #536E66 !important; font-size: 10px !important; font-weight: 700 !important;
+      position: relative !important; flex: 1 !important; text-align: center !important; transition: transform 0.18s ease, color 0.18s ease;
     }
+    .nav-item span:first-child { font-size: 18px !important; transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+    .nav-item:active span:first-child { transform: translateY(-2px) scale(1.12); }
+    .nav-item.active, .nav-item:hover { color: #E4005A !important; }
 
-    .nav-item span:first-child {
-      font-size: 18px !important;
-    }
-
-    .nav-item.active, .nav-item:hover {
-      color: #E4005A !important;
-    }
-
-    .cart-badge {
+    .bottom-nav .cart-badge {
       position: absolute !important;
       top: -4px !important;
       right: calc(50% - 16px) !important;
@@ -413,25 +446,55 @@
       min-width: 16px !important;
       text-align: center !important;
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      .orb, .test-card, .icon-btn, .nav-item { animation: none !important; transition: none !important; }
+    }
   </style>
 </head>
 <body>
 
+  <!-- Ambient 3D Mesh Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+  </div>
+
+  <!-- Full-Width Sticky App Header (Same as customer.html) -->
+  <header class="app-header">
+    <div class="header-left" onclick="window.location.href='customer.html'">
+      <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="header-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+      <div class="fallback-logo" style="display:none;">
+        <h1 class="logo-text">SELFCARE <span class="logo-sub">DIAGNOSTICS</span></h1>
+        <p class="tagline">Empowering Wellness</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <button type="button" id="customer-bell-btn" class="icon-btn bell-btn" aria-label="Notifications">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      </button>
+      <button type="button" class="icon-btn cart-btn" aria-label="Cart" onclick="window.location.href='cart.html'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+        <span class="cart-badge" style="display:none;">0</span>
+      </button>
+    </div>
+  </header>
+
   <!-- Main Container -->
-  <main class="main-container" style="padding-top: 10px;">
-    
+  <main class="main-container">
+
     <!-- Top Sticky Search Bar & 3D Auto-Slider -->
     <section class="search-section">
       <div class="search-bar glass-card">
         <span class="search-icon">🔍</span>
         <input type="text" id="tests-search-input" placeholder="Search tests by name, symptoms (e.g. fever, joint pain)..." autocomplete="off">
-        <button class="voice-search-btn" id="voice-search-btn" onclick="TestsPage.startVoiceSearch()" title="Voice Search">🎙️</button>
+        <button type="button" class="voice-search-btn" id="voice-search-btn" onclick="TestsPage.startVoiceSearch()" title="Voice Search" aria-label="Voice Search">🎙️</button>
       </div>
 
       <!-- Slim 3D Glassmorphic Package Advertisement Auto-Slider -->
       <div class="single-slider-box">
         <div class="slider-track" id="singleSliderTrack">
-        
+
           <!-- Slide 1: Free Home Collection (Orders Above ₹500) -->
           <div class="slide-item">
             <div class="slide-content">
@@ -439,28 +502,28 @@
               <h4>Zero Doorstep Collection Charges</h4>
               <p>100% Free certified home sample collection on orders above ₹500</p>
             </div>
-            <button class="slide-btn" onclick="window.location.href='tests.html'">Book Now →</button>
+            <button type="button" class="slide-btn" onclick="window.location.href='tests.html'">Book Now →</button>
           </div>
 
-          <!-- Slide 2: Annual Care Membership (₹49/Year - Flat 10% Online Payment Discount) -->
+          <!-- Slide 2: Annual Care Membership -->
           <div class="slide-item">
             <div class="slide-content">
               <span class="slide-badge">🛡️ ANNUAL CARE MEMBERSHIP</span>
-              <h4>Save Flat 10% on Every Lab Test @ ₹49/Year</h4>
+              <h4>Save Flat 10% on Every Lab Test @ ₹99/Year</h4>
               <p>1-year validity • Unlimited tests • Valid exclusively on online payments</p>
             </div>
-            <button class="slide-btn" onclick="window.location.href='membership.html#membership'">Activate Plan →</button>
+            <button type="button" class="slide-btn" onclick="window.location.href='membership.html#membership'">Activate Plan →</button>
           </div>
 
-          <!-- Slide 3: Corporate & Apartment Camp (₹1,299 Package @ ₹999 - Min 5 Persons) -->
-<div class="slide-item">
-  <div class="slide-content">
-    <span class="slide-badge">🏢 CORPORATE & APARTMENT CAMP</span>
-    <h4>₹1,299 Health Package @ ₹999 Only</h4>
-    <p>Comprehensive group screening panel • Minimum 5 persons required</p>
-  </div>
-  <button class="slide-btn" onclick="window.location.href='https://wa.me/917010174890?text=Hi%2C%20I%20would%20like%20to%20enquire%20about%20the%20Corporate%2FApartment%20Health%20Camp%20offer%20(Rs.999%20package%20for%20min%205%20persons).'">Enquire →</button>
-</div>
+          <!-- Slide 3: Corporate & Apartment Camp -->
+          <div class="slide-item">
+            <div class="slide-content">
+              <span class="slide-badge">🏢 CORPORATE &amp; APARTMENT CAMP</span>
+              <h4>₹1,299 Health Package @ ₹999 Only</h4>
+              <p>Comprehensive group screening panel • Minimum 5 persons required</p>
+            </div>
+            <button type="button" class="slide-btn" onclick="window.location.href='https://wa.me/917010174890?text=Hi%2C%20I%20would%20like%20to%20enquire%20about%20the%20Corporate%2FApartment%20Health%20Camp%20offer%20(Rs.999%20package%20for%20min%205%20persons).'">Enquire →</button>
+          </div>
 
           <!-- Slide 4: Routine Blood Tests Starts from ₹40 -->
           <div class="slide-item">
@@ -469,18 +532,18 @@
               <h4>Routine Blood Tests Starting @ ₹40</h4>
               <p>Certified clinical diagnostics including Blood Glucose from ₹40</p>
             </div>
-            <button class="slide-btn" onclick="window.location.href='tests.html'">Explore →</button>
+            <button type="button" class="slide-btn" onclick="window.location.href='tests.html'">Explore →</button>
           </div>
 
           <!-- Slide 5: Blood for Checkup & Life Saving -->
-<div class="slide-item">
-  <div class="slide-content">
-    <span class="slide-badge">🩸 HEALTH FOR YOU • LIFE FOR ANOTHER</span>
-    <h4>Blood for Your Checkup • Blood to Save a Life!</h4>
-    <p>Track your health with routine diagnostics and donate to save a life in need</p>
-  </div>
-  <button class="slide-btn" onclick="window.location.href='blood.html'">Donate →</button>
-</div>
+          <div class="slide-item">
+            <div class="slide-content">
+              <span class="slide-badge">🩸 HEALTH FOR YOU • LIFE FOR ANOTHER</span>
+              <h4>Blood for Your Checkup • Blood to Save a Life!</h4>
+              <p>Track your health with routine diagnostics and donate to save a life in need</p>
+            </div>
+            <button type="button" class="slide-btn" onclick="window.location.href='blood.html'">Donate →</button>
+          </div>
 
         </div>
       </div>
@@ -489,7 +552,6 @@
     <!-- Tests Catalogue Container -->
     <section class="catalogue-section">
       <div id="tests-catalogue-container" class="tests-grid">
-        <!-- Dynamically rendered via tests.js -->
         <div class="skeleton-card"></div>
         <div class="skeleton-card"></div>
       </div>
@@ -523,13 +585,48 @@
   </nav>
 
   <!-- Core JavaScript Scripts -->
-  <script src="assets/js/config.js?v=6.4.0"></script>
-  <script src="assets/js/utils.js?v=6.4.0"></script>
-  <script src="assets/js/api.js?v=6.4.0"></script>
-  <script src="assets/js/offline-db.js?v=6.4.0"></script>
-  <script src="assets/js/offline-sync.js?v=6.4.0"></script>
-  <script src="assets/js/auth.js?v=6.4.0"></script>
-  <script src="assets/js/app.js?v=6.4.0"></script>
-  <script src="assets/js/tests.js?v=6.4.1"></script>
+  <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/festival-theme.js?v=2.2.0"></script>
+  <script src="assets/js/utils.js?v=8.4.0"></script>
+  <script src="assets/js/api.js?v=8.4.0"></script>
+  <script src="assets/js/offline-db.js?v=8.4.0"></script>
+  <script src="assets/js/offline-sync.js?v=8.4.0"></script>
+  <script src="assets/js/auth.js?v=8.4.0"></script>
+  <script src="assets/js/app.js?v=8.4.0"></script>
+  <script src="assets/js/tests.js?v=6.5.0"></script>
+  <script>
+    // Bell drawer trigger on tests.html (reuses CustomerDashboard drawer if loaded, else opens bookings/notifications fallback)
+    document.addEventListener('DOMContentLoaded', () => {
+      const bellBtn = document.getElementById('customer-bell-btn');
+      if (!bellBtn) return;
+
+      const updateBadge = () => {
+        try {
+          const readSet = new Set(JSON.parse(localStorage.getItem('selfcare_read_bell_ids') || '[]'));
+          const bookings = JSON.parse(localStorage.getItem('selfcare_recent_bookings') || '[]');
+          const count = Array.isArray(bookings) ? bookings.filter(b => b && b.bookingId && !readSet.has(`${b.bookingId}_S1`)).length : 0;
+          let badge = bellBtn.querySelector('.scd-bell-badge');
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'scd-bell-badge';
+            badge.style.cssText = 'position:absolute;top:-4px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:10px;background:#E4005A;color:#fff;font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;border:1.5px solid #fff;';
+            bellBtn.appendChild(badge);
+          }
+          badge.textContent = count > 99 ? '99+' : String(count);
+          badge.style.display = count > 0 ? 'flex' : 'none';
+        } catch (_) {}
+      };
+
+      updateBadge();
+      bellBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (window.CustomerDashboard && typeof window.CustomerDashboard.openBellNotificationDrawer === 'function') {
+          window.CustomerDashboard.openBellNotificationDrawer();
+        } else {
+          window.location.href = 'bookings.html';
+        }
+      });
+    });
+  </script>
 </body>
 </html>

@@ -15,7 +15,8 @@
   <link rel="stylesheet" href="assets/css/global.css?v=6.8.0">
   <link rel="stylesheet" href="assets/css/components.css?v=6.8.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=6.8.0">
-  <link rel="stylesheet" href="assets/css/technician.css?v=7.2.0">
+  <link rel="stylesheet" href="assets/css/technician.css?v=8.0.0">
+  <link rel="stylesheet" href="assets/css/festival.css?v=1.0.0">
 
   <!-- Native Vector PDF Engine (jsPDF) & Razorpay Checkout -->
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -88,9 +89,12 @@
 
         <!-- 1. Patient Registration & Identification -->
         <section class="minimal-card glass-card-3d patient-reg-card">
-          <div class="group-title-row">
-            <h4>Patient Registration <span id="active-patient-slot-badge" class="slot-indicator-pill">Patient #1</span></h4>
-            <div style="display: flex; align-items: center; gap: 6px;">
+          <div class="group-title-row patient-reg-head-row">
+            <div class="patient-reg-title-group">
+              <h4>Patient Registration</h4>
+              <span id="active-patient-slot-badge" class="slot-indicator-pill">#1</span>
+            </div>
+            <div class="patient-reg-actions-group">
               <span class="id-tag-pill" id="disp-patient-id-tag">ID: Auto</span>
               <button type="button" class="btn-add-patient-mini" id="btn-add-another-patient" onclick="TechnicianApp.addCurrentPatientAndStartNew()">
                 + Add Patient
@@ -205,8 +209,11 @@
 
         <!-- 3. Billing Cart & Calculations -->
         <section class="minimal-card glass-card-3d inpage-cart-card">
-          <div class="group-title-row">
-            <h4>Selected Tests & Packages <span id="cart-patient-tag" class="cart-patient-subtag">(Patient #1)</span></h4>
+          <div class="group-title-row patient-reg-head-row">
+            <div class="patient-reg-title-group">
+              <h4>Selected Tests & Packages</h4>
+              <span id="cart-patient-tag" class="cart-patient-subtag">#1</span>
+            </div>
             <span class="cart-pill-counter" id="inpage-cart-count">0 Items</span>
           </div>
 
@@ -451,11 +458,38 @@
     </div>
   </div>
 
+  <!-- Modal 2B: Post-Bill Print Report Popup (With Logo / Without Logo) -->
+  <div id="print-report-choice-modal" class="sia-modal-overlay no-print-section" style="display: none; z-index: 4600;">
+    <div class="sia-modal-content minimal-modal glass-modal-3d print-choice-modal-card">
+      <div class="print-choice-head">
+        <div>
+          <h3>Print Report</h3>
+          <p id="print-choice-meta">Select report copy from Health Records</p>
+        </div>
+        <button type="button" class="act-btn-close" onclick="TechnicianApp.closeModal('print-report-choice-modal')">✕</button>
+      </div>
+
+      <div class="print-choice-actions">
+        <button type="button" class="print-choice-btn logo-copy" id="btn-print-with-logo" onclick="TechnicianApp.handlePrintReportChoice('with_logo')">
+          <span>Print with Logo</span>
+          <small id="status-with-logo-url">Checking Health Records...</small>
+        </button>
+        <button type="button" class="print-choice-btn nologo-copy" id="btn-print-without-logo" onclick="TechnicianApp.handlePrintReportChoice('without_logo')">
+          <span>Print without Logo</span>
+          <small id="status-without-logo-url">Checking Health Records...</small>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal 3: Official Laboratory Invoice (Fallback / Preview) -->
   <div id="bill-receipt-modal" class="sia-modal-overlay" style="display: none;">
     <div class="sia-modal-content receipt-modal-wrap glass-modal-3d">
       <div class="receipt-top-actions no-print">
-        <button type="button" class="act-btn act-btn-primary" onclick="TechnicianApp.openPdfPage()">
+        <button type="button" class="act-btn act-btn-primary" onclick="TechnicianApp.openPrintReportPopup()">
+          Print Report
+        </button>
+        <button type="button" class="act-btn act-btn-secondary" onclick="TechnicianApp.openPdfPage()">
           Open PDF Page
         </button>
         <button type="button" class="act-btn act-btn-secondary" onclick="TechnicianApp.shareInvoicePDFOnWhatsApp()">
@@ -575,10 +609,11 @@
 
   <!-- Core Scripts -->
   <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/festival-theme.js?v=1.2.0"></script>
   <script src="assets/js/utils.js?v=14.1.0"></script>
   <script src="assets/js/api.js?v=6.8.0"></script>
   <script src="assets/js/offline-db.js?v=5.2.0"></script>
   <script src="assets/js/offline-sync.js?v=5.2.0"></script>
-  <script src="assets/js/technician.js?v=7.2.0"></script>
+  <script src="assets/js/technician.js?v=8.0.0"></script>
 </body>
 </html>

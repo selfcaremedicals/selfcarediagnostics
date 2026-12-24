@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.0.0
+ * Selfcare Diagnostics - Service Worker v26.1.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
@@ -8,7 +8,7 @@
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
- * - Network-First fresh fetch for all core JS/CSS modules
+ * - Network-First fresh fetch for all core JS/CSS modules & Festival Theme assets
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -25,12 +25,13 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.0.0';
+const CACHE_VERSION = '26.1.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
+  './login.html',
   './customer.html',
   './tests.html',
   './packages.html',
@@ -53,6 +54,8 @@ const ASSETS_TO_CACHE = [
   './assets/css/global.css',
   './assets/css/components.css',
   './assets/css/responsive.css',
+  './assets/css/festival.css',
+  './assets/css/login.css',
   './assets/css/customer.css',
   './assets/css/tests.css',
   './assets/css/packages.css',
@@ -71,6 +74,8 @@ const ASSETS_TO_CACHE = [
   './assets/css/membership.css',
   './assets/css/blood.css',
   './assets/js/config.js',
+  './assets/js/festival-theme.js',
+  './assets/js/login.js',
   './assets/js/api.js',
   './assets/js/utils.js',
   './assets/js/auth.js',
@@ -550,6 +555,10 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (
+    url.pathname.endsWith('/festival.css') ||
+    url.pathname.endsWith('/festival-theme.js') ||
+    url.pathname.endsWith('/login.css') ||
+    url.pathname.endsWith('/login.js') ||
     url.pathname.endsWith('/technician.js') ||
     url.pathname.endsWith('/technician.css') ||
     url.pathname.endsWith('/home-collection.js') ||

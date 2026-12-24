@@ -5,23 +5,173 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
   <title>Track Bookings - Selfcare Diagnostics</title>
-  
+
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#078866">
+  <meta name="theme-color" content="#045D49">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Versioned Stylesheets -->
-  <link rel="stylesheet" href="assets/css/global.css?v=5.8.0">
-  <link rel="stylesheet" href="assets/css/components.css?v=5.8.0">
-  <link rel="stylesheet" href="assets/css/responsive.css?v=5.8.0">
-  <link rel="stylesheet" href="assets/css/bookings.css?v=6.5.0">
+  <link rel="stylesheet" href="assets/css/global.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/responsive.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/bookings.css?v=8.0.0">
+  <link rel="stylesheet" href="assets/css/festival.css?v=2.2.0">
 
   <style>
-    /* Membership Crown Badges */
-    .chip-avatar {
-      position: relative !important;
+    :root {
+      --brand-primary: #078866;
+      --brand-dark: #045D49;
+      --primary-pink: #E4005A;
+      --text-dark: #0B1F1A;
+      --text-muted: #4A665E;
+      --glass-border: rgba(255, 255, 255, 0.96);
+      --shadow-3d:
+        0 14px 32px -10px rgba(4, 93, 73, 0.14),
+        0 4px 10px rgba(0, 0, 0, 0.03),
+        inset 0 1.5px 2px rgba(255, 255, 255, 1),
+        inset 0 -1.5px 3px rgba(7, 136, 102, 0.06);
     }
+
+    html { scroll-behavior: smooth; overflow-x: clip; }
+
+    body {
+      background: radial-gradient(circle at 12% 10%, #E7FBF4 0%, #F4FBF9 42%, #EEF7F5 100%) !important;
+      color: var(--text-dark);
+      padding-bottom: 100px !important;
+      min-height: 100vh;
+      position: relative;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Ambient 3D Mesh Background */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(65px);
+      opacity: 0.45;
+      animation: orbFloat 12s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+
+    .orb-1 {
+      width: 280px;
+      height: 280px;
+      top: -80px;
+      right: -70px;
+      background: radial-gradient(circle, rgba(16, 185, 129, 0.55), transparent 70%);
+    }
+
+    .orb-2 {
+      width: 250px;
+      height: 250px;
+      bottom: 80px;
+      left: -80px;
+      background: radial-gradient(circle, rgba(4, 93, 73, 0.28), transparent 70%);
+      animation-delay: -5s;
+    }
+
+    .orb-3 {
+      width: 190px;
+      height: 190px;
+      top: 42%;
+      right: -60px;
+      background: radial-gradient(circle, rgba(53, 195, 154, 0.34), transparent 70%);
+      animation-delay: -8s;
+    }
+
+    @keyframes orbFloat {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to   { transform: translate3d(20px, 28px, 0) scale(1.1); }
+    }
+
+    /* Full-Width Sticky App Header */
+    .app-header {
+      position: sticky !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100% !important;
+      height: 62px !important;
+      margin: 0 !important;
+      border-radius: 0 !important;
+      z-index: 300 !important;
+      display: flex !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      padding: 10px 14px !important;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(240, 252, 248, 0.78)) !important;
+      backdrop-filter: blur(26px) saturate(190%) !important;
+      -webkit-backdrop-filter: blur(26px) saturate(190%) !important;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.9) !important;
+      box-shadow: 0 10px 28px -8px rgba(4, 93, 73, 0.14), inset 0 -1px 0 rgba(7, 136, 102, 0.12) !important;
+      isolation: isolate;
+    }
+
+    .header-left { cursor: pointer; display: flex; align-items: center; }
+    .header-logo { height: 38px; max-width: 170px; object-fit: contain; transition: transform 0.2s ease; }
+    .header-left:active .header-logo { transform: scale(0.95); }
+    .fallback-logo { display: flex; flex-direction: column; }
+    .logo-text { font-size: 16px; font-weight: 900; color: var(--brand-dark); letter-spacing: -0.4px; }
+    .logo-sub { color: var(--brand-primary); font-weight: 700; }
+    .tagline { font-size: 10px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.7px; }
+    .header-right { display: flex; gap: 8px; align-items: center; }
+
+    .icon-btn {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.95), rgba(235, 249, 244, 0.85));
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      color: var(--brand-dark);
+      width: 38px;
+      height: 38px;
+      border-radius: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      box-shadow: 0 8px 18px rgba(4, 93, 73, 0.12), inset 0 1.5px 1.5px #FFFFFF;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .icon-btn svg { width: 17px; height: 17px; }
+    .icon-btn:active { transform: scale(0.91); }
+
+    .header-right .cart-badge,
+    .header-right .bell-badge {
+      position: absolute !important;
+      top: -4px !important;
+      right: -4px !important;
+      background: linear-gradient(135deg, #E4005A, #ff2a78) !important;
+      color: #FFFFFF !important;
+      font-size: 9px !important;
+      font-weight: 800 !important;
+      padding: 1px 5px !important;
+      border-radius: 10px !important;
+      min-width: 16px !important;
+      text-align: center !important;
+      border: 1.5px solid #FFFFFF;
+      box-shadow: 0 3px 8px rgba(228, 0, 90, 0.35);
+    }
+
+    .main-container {
+      position: relative;
+      z-index: 2;
+      max-width: 540px;
+      margin: 0 auto;
+      padding: 12px 13px 22px;
+    }
+
+    /* Membership Crown Badges */
+    .chip-avatar { position: relative !important; }
     .crown-avatar-badge {
       position: absolute !important;
       top: -8px !important;
@@ -35,60 +185,74 @@
       vertical-align: middle !important;
       filter: drop-shadow(0 1px 2px rgba(217, 119, 6, 0.4)) !important;
     }
-    /* Add Tests Dedicated Center Banner */
-    .add-tests-center-banner {
-      margin-bottom: 15px !important;
-      background: linear-gradient(135deg, rgba(240, 253, 249, 0.98), rgba(255, 255, 255, 0.98)) !important;
-      border: 1.5px solid rgba(7, 136, 102, 0.28) !important;
-      border-radius: 14px !important;
-      padding: 12px 14px !important;
+
+    /* Docked 5-Tab 3D Glass Footer */
+    .bottom-nav {
+      position: fixed !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      z-index: 900 !important;
       display: flex !important;
-      justify-content: space-between !important;
-      align-items: center !important;
-      gap: 12px !important;
-      box-shadow: 0 4px 18px rgba(7, 136, 102, 0.08) !important;
+      justify-content: space-around !important;
+      padding: 9px 6px calc(9px + env(safe-area-inset-bottom)) 6px !important;
+      background: rgba(255, 255, 255, 0.86) !important;
+      backdrop-filter: blur(28px) saturate(190%) !important;
+      -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+      border-top: 1px solid rgba(255, 255, 255, 0.95) !important;
+      border-radius: 0 !important;
+      box-shadow: 0 -12px 32px rgba(4, 93, 73, 0.1), inset 0 1px 0 rgba(255, 255, 255, 1) !important;
     }
-    .add-tests-banner-left strong {
-      font-size: 12.5px !important;
-      color: #045D49 !important;
+
+    .nav-item {
       display: flex !important;
+      flex-direction: column !important;
       align-items: center !important;
-      gap: 5px !important;
-    }
-    .add-tests-banner-left span {
-      font-size: 10.5px !important;
+      gap: 2px !important;
+      text-decoration: none !important;
       color: #536E66 !important;
-      font-weight: 600 !important;
-      display: block !important;
-      margin-top: 2px !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      position: relative !important;
+      flex: 1 !important;
+      text-align: center !important;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
     }
-    .add-tests-banner-btn {
-      background: linear-gradient(135deg, #078866, #045D49) !important;
-      color: #ffffff !important;
-      border: none !important;
-      padding: 9px 16px !important;
-      border-radius: 10px !important;
-      font-size: 12px !important;
+
+    .nav-item span:first-child { font-size: 18px !important; }
+    .nav-item.active, .nav-item:hover { color: #E4005A !important; transform: translateY(-2px); }
+
+    .bottom-nav .cart-badge {
+      position: absolute !important;
+      top: -4px !important;
+      right: calc(50% - 16px) !important;
+      background: #E4005A !important;
+      color: #FFFFFF !important;
+      font-size: 9px !important;
       font-weight: 800 !important;
-      cursor: pointer !important;
-      display: inline-flex !important;
-      align-items: center !important;
-      gap: 6px !important;
-      box-shadow: 0 4px 14px rgba(7, 136, 102, 0.28) !important;
-      white-space: nowrap !important;
-      flex-shrink: 0 !important;
-      transition: transform 0.2s ease !important;
+      padding: 1px 5px !important;
+      border-radius: 10px !important;
+      min-width: 16px !important;
+      text-align: center !important;
     }
-    .add-tests-banner-btn:active {
-      transform: scale(0.96) !important;
+
+    @media (prefers-reduced-motion: reduce) {
+      .orb, .glass-card, .icon-btn, .nav-item { animation: none !important; transition: none !important; }
     }
   </style>
 </head>
 <body>
 
-  <!-- Floating App Header -->
-  <header class="app-header glass-card">
-    <div class="header-left" onclick="window.location.href='customer.html'" style="cursor: pointer;">
+  <!-- Ambient 3D Mesh Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+    <span class="orb orb-3"></span>
+  </div>
+
+  <!-- Full-Width Sticky App Header -->
+  <header class="app-header">
+    <div class="header-left" onclick="window.location.href='customer.html'">
       <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="header-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
       <div class="fallback-logo" style="display:none;">
         <h1 class="logo-text">SELFCARE <span class="logo-sub">DIAGNOSTICS</span></h1>
@@ -96,15 +260,32 @@
       </div>
     </div>
     <div class="header-right">
-      <span class="live-status-pill">● Live Tracking</span>
+      <button type="button" id="customer-bell-btn" class="icon-btn bell-btn" aria-label="Notifications" onclick="BookingsPage.toggleNotificationsPanel()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span class="bell-badge" id="bell-notif-badge" style="display:none;">0</span>
+      </button>
+      <button type="button" class="icon-btn cart-btn" aria-label="Cart" onclick="window.location.href='cart.html'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+        <span class="cart-badge" style="display:none;">0</span>
+      </button>
     </div>
   </header>
 
   <!-- Main Container -->
   <main class="main-container">
 
+    <!-- Hero Status Strip -->
+    <section class="hero-track-strip glass-card-3d animate-rise" style="--delay: 0ms;">
+      <div class="hero-track-left">
+        <span class="vault-badge-live"><span class="pulse-dot"></span> Live Sync Active</span>
+        <h2>Track Sample Journey</h2>
+        <p>Real-time phlebotomist assignment, collection proof & branded reports</p>
+      </div>
+      <div class="hero-track-icon">🛵</div>
+    </section>
+
     <!-- Section 1: Patient & Family Selector -->
-    <section class="patient-selector-section glass-card animate-fade">
+    <section class="patient-selector-section glass-card-3d animate-rise" style="--delay: 60ms;">
       <div class="section-title-wrap">
         <div>
           <h3>👥 Patient Bookings</h3>
@@ -127,7 +308,7 @@
     <div id="active-track-view" style="display: none;">
 
       <!-- 1. Booking Info Overview Card -->
-      <section class="booking-meta-card glass-card animate-fade">
+      <section class="booking-meta-card glass-card-3d animate-rise" style="--delay: 110ms;">
         <div class="meta-head-row">
           <div>
             <span class="meta-label">Booking Reference:</span>
@@ -143,6 +324,21 @@
             <small class="otp-banner-sub">Share this code with the phlebotomist only after sample collection</small>
           </div>
           <strong class="otp-banner-code" id="disp-pickup-otp-val">0000</strong>
+        </div>
+
+        <!-- Assigned Phlebotomist 3D Card (Shown ONLY after technician accepts; last accepted wins) -->
+        <div id="disp-phlebotomist-card" class="phleb-card-3d" style="display: none;">
+          <div class="phleb-left">
+            <div class="phleb-avatar">🧑‍⚕️</div>
+            <div>
+              <span class="phleb-tag">Assigned Phlebotomist</span>
+              <strong id="disp-phleb-name">-</strong>
+              <span class="phleb-phone" id="disp-phleb-phone">-</span>
+            </div>
+          </div>
+          <a id="disp-phleb-call-btn" href="#" class="phleb-call-btn">
+            <span>📞</span> Call
+          </a>
         </div>
 
         <div class="meta-info-grid">
@@ -171,19 +367,26 @@
       </div>
 
       <!-- 3. Dynamic Live Tracking Stepper -->
-      <section class="stepper-card glass-card animate-fade">
+      <section class="stepper-card glass-card-3d animate-rise" style="--delay: 160ms;">
         <div class="stepper-title-row">
           <h4>🧪 Live Diagnostic Progress</h4>
-          <span class="step-update-time" id="disp-last-updated">Updated Just Now</span>
+          <span class="step-update-time" id="disp-last-updated">Live Sync</span>
         </div>
 
         <div class="vertical-stepper" id="tracking-stepper-list">
           <!-- Dynamically Injected by bookings.js -->
         </div>
+
+        <!-- Quick Report CTA shown ONLY when Branded Report is ready -->
+        <div id="disp-report-ready-cta" style="display:none; margin-top:14px;">
+          <button type="button" class="report-ready-btn-3d" onclick="window.location.href='reports.html'">
+            <span>📄</span> View & Download Branded Report ➔
+          </button>
+        </div>
       </section>
 
       <!-- 4. Booked Tests Summary List -->
-      <section class="tests-summary-card glass-card animate-fade">
+      <section class="tests-summary-card glass-card-3d animate-rise" style="--delay: 210ms;">
         <h4>📋 Booked Tests & Packages</h4>
         <div class="booked-tests-list" id="disp-tests-list">
           <!-- Dynamically populated -->
@@ -191,7 +394,7 @@
       </section>
 
       <!-- 5. Lab Support Action -->
-      <section class="support-card glass-card animate-fade">
+      <section class="support-card glass-card-3d animate-rise" style="--delay: 250ms;">
         <div class="support-details">
           <strong>Need Instant Help with Sample Pickup?</strong>
           <p>Directly chat with our Chennai Diagnostic Coordinator via WhatsApp.</p>
@@ -204,7 +407,7 @@
     </div>
 
     <!-- Section 4: EMPTY STATE -->
-    <section id="patient-empty-state" class="empty-state-card glass-card" style="display: none;">
+    <section id="patient-empty-state" class="empty-state-card glass-card-3d animate-rise" style="display: none; --delay: 110ms;">
       <div class="empty-state-icon">📋</div>
       <h3 id="empty-patient-title">No Active Bookings</h3>
       <p id="empty-patient-desc">There are no diagnostic bookings for this member yet. You can book tests or health checkup packages anytime.</p>
@@ -216,39 +419,53 @@
 
   </main>
 
-  <!-- 5-Tab Fixed Bottom Navigation -->
+  <!-- In-App Notification Bell Dropdown Modal -->
+  <div id="notif-bell-modal" class="notif-modal-overlay" style="display:none;" onclick="if(event.target===this) BookingsPage.toggleNotificationsPanel(false)">
+    <div class="notif-modal-card glass-card-3d animate-3d-pop">
+      <div class="notif-modal-head">
+        <h4>🔔 Live Notifications</h4>
+        <button type="button" class="notif-close-btn" onclick="BookingsPage.toggleNotificationsPanel(false)">✕</button>
+      </div>
+      <div id="notif-list-body" class="notif-list-body">
+        <p style="font-size:12px; color:#536E66; text-align:center; padding:18px 0;">No notifications yet.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5-Tab Footer Navigation -->
   <nav class="bottom-nav">
     <a href="customer.html" class="nav-item">
-      <span class="nav-icon">🏠</span>
-      <span class="nav-label">Home</span>
+      <span>🏠</span>
+      <span>Home</span>
     </a>
     <a href="reports.html" class="nav-item">
-      <span class="nav-icon">📑</span>
-      <span class="nav-label">Reports</span>
+      <span>📑</span>
+      <span>Reports</span>
     </a>
     <a href="bookings.html" class="nav-item active">
-      <span class="nav-icon">📍</span>
-      <span class="nav-label">Track Booking</span>
-    </a>
-    <a href="profile.html" class="nav-item">
-      <span class="nav-icon">👤</span>
-      <span class="nav-label">My Account</span>
+      <span>📍</span>
+      <span>Track Booking</span>
     </a>
     <a href="cart.html" class="nav-item">
-      <span class="nav-icon">🛒</span>
-      <span class="nav-label">Cart</span>
+      <span>🛒</span>
+      <span>Cart</span>
       <span class="cart-badge" style="display:none;">0</span>
+    </a>
+    <a href="profile.html" class="nav-item">
+      <span>👤</span>
+      <span>Profile</span>
     </a>
   </nav>
 
   <!-- Core JavaScript Scripts -->
-  <script src="assets/js/config.js?v=5.8.0"></script>
-  <script src="assets/js/utils.js?v=5.8.0"></script>
-  <script src="assets/js/api.js?v=5.8.0"></script>
-  <script src="assets/js/offline-db.js?v=5.8.0"></script>
-  <script src="assets/js/offline-sync.js?v=5.8.0"></script>
-  <script src="assets/js/auth.js?v=5.8.0"></script>
-  <script src="assets/js/app.js?v=5.8.0"></script>
-  <script src="assets/js/bookings.js?v=8.0.0"></script>
+  <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/festival-theme.js?v=2.2.0"></script>
+  <script src="assets/js/utils.js?v=8.4.0"></script>
+  <script src="assets/js/api.js?v=8.4.0"></script>
+  <script src="assets/js/offline-db.js?v=8.4.0"></script>
+  <script src="assets/js/offline-sync.js?v=8.4.0"></script>
+  <script src="assets/js/auth.js?v=8.4.0"></script>
+  <script src="assets/js/app.js?v=8.4.0"></script>
+  <script src="assets/js/bookings.js?v=9.0.0"></script>
 </body>
 </html>

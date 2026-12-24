@@ -1,6 +1,6 @@
 <!-- file: index.html -->
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="scd-fest-index">
 <head>
   <meta charset="UTF-8">
 
@@ -28,7 +28,7 @@
   </script>
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
-  <title>Selfcare Diagnostics - Empowering Wellness</title>
+  <title>Selfcare Diagnostics — Empowering Wellness</title>
   <meta name="description" content="Selfcare Diagnostics - Diagnostic laboratory in Chennai offering blood tests, health checkups, preventive health packages and convenient home sample collection.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://selfcarediagnostics.in/">
@@ -39,11 +39,21 @@
 
   <link rel="icon" type="image/png" href="https://selfcarediagnostics.in/assets/images/logo.png">
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#078866">
+  <meta name="theme-color" content="#045D49">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="assets/css/festival.css?v=2.2.0">
 
   <style>
+    :root {
+      --splash-bg: #045D49;
+      --splash-deep: #022C24;
+      --surface: #FFFFFF;
+      --bg: #F4F6F5;
+      --ink: #111827;
+      --muted: #6B7280;
+    }
+
     * {
       box-sizing: border-box;
       margin: 0;
@@ -53,74 +63,284 @@
 
     body {
       min-height: 100vh;
-      background: linear-gradient(135deg, #033F33, #045D49, #078866);
+      background: var(--bg);
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .splash-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      background: radial-gradient(circle at 50% 42%, var(--splash-bg) 0%, var(--splash-deep) 100%);
+      color: #FFFFFF;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      color: #FFFFFF;
-      text-align: center;
-      padding: 20px;
+      overflow: hidden;
+      transition: opacity 0.45s ease, transform 0.45s ease;
     }
 
-    .splash-wrap {
+    .splash-screen.is-done {
+      opacity: 0;
+      transform: scale(1.04);
+      pointer-events: none;
+    }
+
+    .splash-ripple {
+      position: absolute;
+      width: 150px;
+      height: 150px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.34);
+      opacity: 0;
+      z-index: 2;
+      animation: rippleExpand 1.9s cubic-bezier(0.16, 1, 0.3, 1) 0.55s forwards;
+    }
+
+    .orbit-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    .orbit-icon {
+      position: absolute;
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      display: grid;
+      place-items: center;
+      font-size: 22px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+      opacity: 0;
+    }
+
+    .orbit-1 { top: 20%; left: 16%; animation: convergeTL 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .orbit-2 { top: 23%; right: 16%; animation: convergeTR 1.45s cubic-bezier(0.22, 1, 0.36, 1) 0.12s forwards; }
+    .orbit-3 { bottom: 26%; left: 18%; animation: convergeBL 1.45s cubic-bezier(0.22, 1, 0.36, 1) 0.22s forwards; }
+    .orbit-4 { bottom: 24%; right: 18%; animation: convergeBR 1.45s cubic-bezier(0.22, 1, 0.36, 1) 0.32s forwards; }
+
+    .splash-center {
+      position: relative;
+      z-index: 6;
       display: flex;
       flex-direction: column;
       align-items: center;
-      animation: splashPop 0.7s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+      gap: 10px;
+      opacity: 0;
+      transform: perspective(900px) scale(0.76) translateZ(-20px);
+      animation: logoConvergePop 1.05s cubic-bezier(0.18, 1.24, 0.35, 1) 0.4s forwards;
+    }
+
+    .splash-logo-box {
+      position: relative;
+      background: #FFFFFF;
+      padding: 14px 22px;
+      border-radius: 18px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.32);
     }
 
     .splash-logo {
-      height: 70px;
+      height: 52px;
       object-fit: contain;
-      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.35));
+      display: block;
     }
 
-    .splash-title {
-      font-size: 24px;
+    .splash-fallback {
+      font-size: 22px;
       font-weight: 900;
-      letter-spacing: 1.2px;
-      margin-top: 10px;
+      color: var(--splash-bg);
+      letter-spacing: 0.6px;
     }
 
-    .splash-sub {
-      color: #A7F3D0;
-      font-size: 13px;
+    .splash-wordmark {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      opacity: 0;
+      transform: translateY(8px);
+      animation: wordSettle 0.65s ease 1.05s forwards;
+    }
+
+    .splash-tag {
+      font-size: 12px;
       font-weight: 600;
-      margin-top: 4px;
+      color: rgba(255, 255, 255, 0.88);
     }
 
-    .spinner {
-      width: 36px;
-      height: 36px;
-      border: 3px solid rgba(255, 255, 255, 0.25);
-      border-top-color: #FFFFFF;
-      border-radius: 50%;
-      animation: spin 0.75s linear infinite;
-      margin-top: 22px;
+    /* Phase 2: Skeleton Shell */
+    .skeleton-shell {
+      flex: 1;
+      max-width: 480px;
+      width: 100%;
+      margin: 0 auto;
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 16px 86px;
+      gap: 14px;
     }
 
-    @keyframes splashPop {
-      from { opacity: 0; transform: scale(0.85) translateY(12px); }
-      to { opacity: 1; transform: scale(1) translateY(0); }
+    .sk-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .sk-line { height: 14px; border-radius: 8px; background: #E5E7EB; }
+    .sk-pill { width: 78px; height: 28px; border-radius: 999px; background: #E5E7EB; }
+    .sk-cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .sk-cat { height: 62px; border-radius: 12px; background: #EEF2F0; }
+    .sk-hero { height: 156px; border-radius: 16px; background: #E5E7EB; }
+    .sk-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .sk-card { height: 148px; border-radius: 12px; background: #EEF2F0; }
+
+    .shimmer { position: relative; overflow: hidden; }
+    .shimmer::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      transform: translateX(-100%);
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+      animation: skSweep 1.35s infinite;
     }
 
-    @keyframes spin {
-      to { transform: rotate(360deg); }
+    .sk-quote {
+      text-align: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 6px 8px;
+    }
+
+    .sk-bottom-pill {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      width: min(420px, calc(100% - 28px));
+      height: 54px;
+      border-radius: 999px;
+      background: #FFFFFF;
+      border: 1px solid #E5E7EB;
+      box-shadow: 0 10px 28px rgba(17, 24, 39, 0.12);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      align-items: center;
+      padding: 6px;
+      gap: 6px;
+    }
+
+    .sk-nav-tab { height: 100%; border-radius: 999px; background: #F3F4F6; }
+    .sk-nav-tab.is-active { background: rgba(4, 93, 73, 0.18); }
+
+    @keyframes convergeTL {
+      0% { opacity: 0; transform: translate(-30px, -30px) scale(0.75) rotate(-14deg); }
+      45% { opacity: 1; }
+      100% { opacity: 0; transform: translate(85px, 110px) scale(0.35) rotate(12deg); }
+    }
+    @keyframes convergeTR {
+      0% { opacity: 0; transform: translate(30px, -30px) scale(0.75) rotate(14deg); }
+      45% { opacity: 1; }
+      100% { opacity: 0; transform: translate(-85px, 105px) scale(0.35) rotate(-12deg); }
+    }
+    @keyframes convergeBL {
+      0% { opacity: 0; transform: translate(-30px, 30px) scale(0.75) rotate(-10deg); }
+      45% { opacity: 1; }
+      100% { opacity: 0; transform: translate(80px, -110px) scale(0.35) rotate(10deg); }
+    }
+    @keyframes convergeBR {
+      0% { opacity: 0; transform: translate(30px, 30px) scale(0.75) rotate(10deg); }
+      45% { opacity: 1; }
+      100% { opacity: 0; transform: translate(-80px, -105px) scale(0.35) rotate(-10deg); }
+    }
+    @keyframes logoConvergePop {
+      0% { opacity: 0; transform: perspective(900px) scale(0.76) translateZ(-20px); }
+      65% { opacity: 1; transform: perspective(900px) scale(1.06) translateZ(14px); }
+      100% { opacity: 1; transform: perspective(900px) scale(1) translateZ(0); }
+    }
+    @keyframes rippleExpand {
+      0% { opacity: 0.72; transform: scale(0.65); }
+      100% { opacity: 0; transform: scale(3.2); }
+    }
+    @keyframes wordSettle {
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes skSweep {
+      100% { transform: translateX(100%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .orbit-icon, .splash-ripple, .splash-center, .splash-wordmark, .shimmer::after {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
     }
   </style>
 </head>
 <body>
 
-  <div class="splash-wrap">
-    <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="splash-logo" onerror="this.style.display='none'; document.getElementById('fb-title').style.display='block';">
-    <div id="fb-title" style="display:none;" class="splash-title">
-      SELFCARE <span style="color:#A7F3D0;">DIAGNOSTICS</span>
+  <div class="splash-screen" id="splash-screen">
+    <div class="splash-ripple" aria-hidden="true"></div>
+    <div class="orbit-layer" aria-hidden="true">
+      <div class="orbit-icon orbit-1">🩸</div>
+      <div class="orbit-icon orbit-2">🧪</div>
+      <div class="orbit-icon orbit-3">🏠</div>
+      <div class="orbit-icon orbit-4">📄</div>
     </div>
-    <p class="splash-sub">Empowering Wellness</p>
-    <div class="spinner"></div>
+
+    <div class="splash-center">
+      <div class="splash-logo-box">
+        <img
+          src="assets/images/logo.png"
+          alt="Selfcare Diagnostics"
+          class="splash-logo"
+          onerror="this.style.display='none'; document.getElementById('splash-fb').style.display='block';"
+        >
+        <div id="splash-fb" class="splash-fallback" style="display:none;">SELFCARE</div>
+      </div>
+      <div class="splash-wordmark">SELFCARE DIAGNOSTICS</div>
+      <p class="splash-tag">Empowering Wellness • Chennai</p>
+      <span id="festival-greeting-pill" style="margin-top:4px;"></span>
+    </div>
   </div>
 
+  <div class="skeleton-shell" aria-hidden="true">
+    <div class="sk-top">
+      <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
+        <div class="sk-line shimmer" style="width:52%;"></div>
+        <div class="sk-line shimmer" style="width:34%; height:10px;"></div>
+      </div>
+      <div class="sk-pill shimmer"></div>
+    </div>
+
+    <div class="sk-cats">
+      <div class="sk-cat shimmer"></div>
+      <div class="sk-cat shimmer"></div>
+      <div class="sk-cat shimmer"></div>
+      <div class="sk-cat shimmer"></div>
+    </div>
+
+    <div class="sk-hero shimmer"></div>
+    <p class="sk-quote">“Early screening is the smartest investment in health.”</p>
+
+    <div class="sk-cards">
+      <div class="sk-card shimmer"></div>
+      <div class="sk-card shimmer"></div>
+      <div class="sk-card shimmer"></div>
+    </div>
+
+    <div class="sk-bottom-pill">
+      <div class="sk-nav-tab is-active"></div>
+      <div class="sk-nav-tab"></div>
+      <div class="sk-nav-tab"></div>
+      <div class="sk-nav-tab"></div>
+    </div>
+  </div>
+
+  <script src="assets/js/festival-theme.js?v=2.2.0"></script>
   <script>
     (function () {
       const params = new URLSearchParams(window.location.search);
@@ -144,13 +364,18 @@
       const queryStr = window.location.search || '';
 
       setTimeout(() => {
+        const splash = document.getElementById('splash-screen');
+        if (splash) splash.classList.add('is-done');
+      }, 1850);
+
+      setTimeout(() => {
         if (role === 'admin' && activeUser && activeUser.toUpperCase().startsWith('SCDADMIN')) {
           window.location.replace('admin.html');
           return;
         }
 
         if (role === 'technician' && activeUser && activeUser.toUpperCase().startsWith('SCDTECH')) {
-          const lastWorkspace = localStorage.getItem('selfcare_tech_workspace') || 'technician.html';
+          const lastWorkspace = localStorage.getItem('selfcare_tech_workspace') || 'home-collection.html';
           window.location.replace(lastWorkspace);
           return;
         }
@@ -172,7 +397,7 @@
         }
 
         window.location.replace('login.html' + queryStr);
-      }, 450);
+      }, 2350);
     })();
   </script>
 </body>

@@ -4,10 +4,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
-  <title>Login - Selfcare Diagnostics</title>
-  
+  <title>Login — Selfcare Diagnostics</title>
+
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#078866">
+  <meta name="theme-color" content="#045D49">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -15,215 +15,231 @@
   <link rel="stylesheet" href="assets/css/global.css?v=6.0.0">
   <link rel="stylesheet" href="assets/css/components.css?v=6.0.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=6.0.0">
-  <link rel="stylesheet" href="assets/css/login.css?v=9.0.0">
+  <link rel="stylesheet" href="assets/css/login.css?v=10.0.0">
+  <link rel="stylesheet" href="assets/css/festival.css?v=1.0.0">
 </head>
 <body>
 
-  <!-- 3D Aurora Mesh & Floating Glass Spheres -->
-  <div class="bg-3d-scene" aria-hidden="true">
-    <div class="aurora-grid"></div>
-    <div class="orb-3d orb-1"></div>
-    <div class="orb-3d orb-2"></div>
-    <div class="orb-3d orb-3"></div>
-    <div class="glass-ring ring-1"></div>
-    <div class="glass-ring ring-2"></div>
+  <div class="auth-shell">
+
+    <!-- LEFT: Brand Authority Panel (Visible on Desktop/Tablet, Compact Header on Mobile) -->
+    <aside class="brand-panel">
+      <div class="brand-panel-inner">
+        <div class="brand-logo-wrap">
+          <img
+            src="assets/images/logo.png"
+            alt="Selfcare Diagnostics"
+            class="brand-logo"
+            onerror="this.style.display='none'; this.nextElementSibling.style.display='block';"
+          >
+          <div class="brand-logo-fallback" style="display:none;">
+            <span class="logo-main">SELFCARE</span>
+            <span class="logo-accent">DIAGNOSTICS</span>
+          </div>
+        </div>
+
+        <div class="brand-hero">
+          <div class="nabl-chip">
+            <span class="chip-dot"></span>
+            <span>NABL Accredited • Chennai</span>
+          </div>
+          <h1>Precision diagnostics,<br>delivered to your doorstep.</h1>
+          <p>Book blood tests, manage family health profiles, and download verified lab reports in one secure place.</p>
+        </div>
+
+        <div class="brand-metrics">
+          <div class="metric-item">
+            <strong>100%</strong>
+            <span>Secure Reports</span>
+          </div>
+          <div class="metric-divider"></div>
+          <div class="metric-item">
+            <strong>5.0 ★</strong>
+            <span>Google Rated</span>
+          </div>
+          <div class="metric-divider"></div>
+          <div class="metric-item">
+            <strong>Home</strong>
+            <span>Sample Pickup</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT: Clean Minimal Authentication Stage -->
+    <main class="auth-stage">
+      <div class="auth-box">
+
+        <!-- Segmented Tab Switch -->
+        <div class="patient-subtabs-wrap" id="patient-subtabs-wrap" role="tablist">
+          <div class="subtab-slider" id="subtab-slider"></div>
+          <button type="button" role="tab" class="subtab-btn active" id="subtab-patient-login" onclick="LoginPage.switchPatientMode('login')">
+            Login
+          </button>
+          <button type="button" role="tab" class="subtab-btn" id="subtab-patient-signup" onclick="LoginPage.switchPatientMode('signup')">
+            Sign Up
+          </button>
+        </div>
+
+        <!-- VIEW 1: LOGIN -->
+        <section id="view-patient-login" class="auth-panel is-active">
+          <div class="panel-head">
+            <h2>Sign in to your account</h2>
+            <p>Enter your registered mobile number or staff ID</p>
+          </div>
+
+          <div class="form-group">
+            <label for="mobile-number-input">Mobile Number / User ID</label>
+            <div class="field-wrap">
+              <span class="field-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+              </span>
+              <input
+                type="text"
+                id="mobile-number-input"
+                placeholder="10-digit mobile or ID"
+                autocomplete="username"
+                oninput="LoginPage.handleUnifiedIdInput(this)"
+              >
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="patient-password-input">Password</label>
+            <div class="field-wrap">
+              <span class="field-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </span>
+              <input
+                type="password"
+                id="patient-password-input"
+                placeholder="Enter your password"
+                autocomplete="current-password"
+                onkeydown="if(event.key==='Enter') LoginPage.handleUnifiedLogin()"
+              >
+              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('patient-password-input', this)">Show</button>
+            </div>
+            <div class="error-banner" id="patient-login-error" style="display: none;" role="alert"></div>
+          </div>
+
+          <button type="button" class="primary-btn" id="patient-login-btn" onclick="LoginPage.handleUnifiedLogin()">
+            <span>Continue</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </button>
+
+          <p class="switch-line">
+            New to Selfcare?
+            <button type="button" class="link-btn" onclick="LoginPage.switchPatientMode('signup')">Create an account</button>
+          </p>
+        </section>
+
+        <!-- VIEW 2: SIGN UP -->
+        <section id="view-patient-signup" class="auth-panel" style="display: none;">
+          <div class="panel-head">
+            <h2>Create customer account</h2>
+            <p>One-time setup for lifetime bookings &amp; reports</p>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-name-input">Full Name *</label>
+            <div class="field-wrap">
+              <span class="field-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </span>
+              <input
+                type="text"
+                id="signup-name-input"
+                placeholder="Enter your full name"
+                autocomplete="name"
+              >
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-mobile-input">Mobile Number *</label>
+            <div class="field-wrap phone-wrap">
+              <span class="country-code">+91</span>
+              <input
+                type="tel"
+                id="signup-mobile-input"
+                placeholder="10-digit mobile number"
+                maxlength="10"
+                autocomplete="tel"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                oninput="LoginPage.validateMobileInput(this)"
+              >
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-password-input">Create Password *</label>
+            <div class="field-wrap">
+              <span class="field-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </span>
+              <input
+                type="password"
+                id="signup-password-input"
+                placeholder="Minimum 4 characters"
+                autocomplete="new-password"
+                oninput="LoginPage.checkPasswordMatch()"
+              >
+              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('signup-password-input', this)">Show</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-confirm-input">Confirm Password *</label>
+            <div class="field-wrap">
+              <span class="field-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </span>
+              <input
+                type="password"
+                id="signup-confirm-input"
+                placeholder="Re-enter password"
+                autocomplete="new-password"
+                oninput="LoginPage.checkPasswordMatch()"
+                onkeydown="if(event.key==='Enter') LoginPage.handlePatientSignup()"
+              >
+              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('signup-confirm-input', this)">Show</button>
+            </div>
+            <div id="password-match-badge" class="password-match-badge" style="display: none;"></div>
+            <div class="error-banner" id="patient-signup-error" style="display: none;" role="alert"></div>
+          </div>
+
+          <button type="button" class="primary-btn" id="patient-signup-btn" onclick="LoginPage.handlePatientSignup()">
+            <span>Create Account &amp; Continue</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+          </button>
+
+          <p class="switch-line">
+            Already have an account?
+            <button type="button" class="link-btn" onclick="LoginPage.switchPatientMode('login')">Sign in here</button>
+          </p>
+        </section>
+
+        <!-- Minimal Trust Footer -->
+        <footer class="auth-footer">
+          <span>Encrypted Connection</span>
+          <span class="dot">•</span>
+          <span>Vettuvankeni, Chennai</span>
+        </footer>
+
+      </div>
+    </main>
+
   </div>
-
-  <!-- Clean 3D Floating Glass Header -->
-  <header class="app-header glass-3d-header">
-    <div class="header-center-brand">
-      <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="header-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-      <div class="fallback-logo" style="display:none;">
-        <h1 class="logo-text">SELFCARE <span class="logo-sub">DIAGNOSTICS</span></h1>
-        <p class="tagline">Empowering Wellness</p>
-      </div>
-    </div>
-  </header>
-
-  <!-- Main 3D Perspective Stage -->
-  <main class="login-container">
-
-    <!-- 3D Interactive Tilt Wrapper -->
-    <div id="patient-auth-wrapper" class="tilt-stage-3d">
-
-      <!-- SUB-TABS: LOGIN vs SIGN UP WITH SLIDING 3D PILL -->
-      <div class="patient-subtabs-wrap glass-3d-card anim-3d-rise">
-        <div class="subtab-slider" id="subtab-slider"></div>
-        <button type="button" class="subtab-btn active" id="subtab-patient-login" onclick="LoginPage.switchPatientMode('login')">
-          Patient Login
-        </button>
-        <button type="button" class="subtab-btn" id="subtab-patient-signup" onclick="LoginPage.switchPatientMode('signup')">
-          Customer Sign Up
-        </button>
-      </div>
-
-      <!-- STEP 1: UNIFIED LOGIN VIEW -->
-      <section id="view-patient-login" class="auth-card glass-3d-card tilt-card-3d anim-3d-flip">
-        <div class="card-specular-glare" aria-hidden="true"></div>
-
-        <div class="card-head">
-          <div class="portal-badge-3d">
-            <span class="pulse-dot"></span>
-            <span>SECURE PORTAL</span>
-          </div>
-          <h3>Patient Login</h3>
-          <p>Enter your registered mobile number &amp; password</p>
-        </div>
-
-        <div class="form-group">
-          <label for="mobile-number-input">Mobile Number / User ID</label>
-          <div class="staff-input-wrap input-3d-box">
-            <span class="input-prefix-icon" aria-hidden="true">📱</span>
-            <input 
-              type="text" 
-              id="mobile-number-input" 
-              placeholder="Enter 10-digit mobile number" 
-              autocomplete="username" 
-              oninput="LoginPage.handleUnifiedIdInput(this)"
-            >
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label for="patient-password-input">Password</label>
-          <div class="staff-input-wrap input-3d-box">
-            <span class="input-prefix-icon" aria-hidden="true">🔒</span>
-            <input 
-              type="password" 
-              id="patient-password-input" 
-              placeholder="Enter Password" 
-              autocomplete="current-password"
-              onkeydown="if(event.key==='Enter') LoginPage.handleUnifiedLogin()"
-            >
-            <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('patient-password-input', this)">👁️</button>
-          </div>
-          <span class="input-hint" id="patient-login-error" style="display: none;">Invalid Mobile Number or Password.</span>
-        </div>
-
-        <button type="button" class="login-action-btn btn-3d-glow" id="patient-login-btn" onclick="LoginPage.handleUnifiedLogin()">
-          <span>Login ➔</span>
-        </button>
-
-        <div class="auth-switch-prompt">
-          New customer? 
-          <button type="button" class="switch-link-btn" onclick="LoginPage.switchPatientMode('signup')">Sign Up Now</button>
-        </div>
-
-        <!-- 3D Floating Trust Pills -->
-        <div class="auth-trust-features">
-          <div class="trust-feat">
-            <span>🛡️</span>
-            <small>One-Time Lifetime Login</small>
-          </div>
-          <div class="trust-feat">
-            <span>🛒</span>
-            <small>Permanent Saved Cart</small>
-          </div>
-        </div>
-      </section>
-
-      <!-- STEP 2: CUSTOMER SIGN UP VIEW (PATIENTS ONLY) -->
-      <section id="view-patient-signup" class="auth-card glass-3d-card tilt-card-3d anim-3d-flip" style="display: none;">
-        <div class="card-specular-glare" aria-hidden="true"></div>
-
-        <div class="card-head">
-          <div class="portal-badge-3d">
-            <span class="pulse-dot"></span>
-            <span>NEW ACCOUNT</span>
-          </div>
-          <h3>Customer Sign Up</h3>
-          <p>Create your account once for lifetime access</p>
-        </div>
-
-        <div class="form-group">
-          <label for="signup-name-input">Full Name *</label>
-          <div class="staff-input-wrap input-3d-box">
-            <span class="input-prefix-icon" aria-hidden="true">👤</span>
-            <input 
-              type="text" 
-              id="signup-name-input" 
-              placeholder="Enter your full name" 
-              autocomplete="name"
-            >
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label for="signup-mobile-input">Mobile Number *</label>
-          <div class="phone-input-wrap input-3d-box">
-            <span class="country-code">🇮🇳 +91</span>
-            <input 
-              type="tel" 
-              id="signup-mobile-input" 
-              placeholder="Enter 10-digit mobile" 
-              maxlength="10" 
-              autocomplete="tel" 
-              inputmode="numeric"
-              pattern="[0-9]*"
-              oninput="LoginPage.validateMobileInput(this)"
-            >
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label for="signup-password-input">Create Password *</label>
-          <div class="staff-input-wrap input-3d-box">
-            <span class="input-prefix-icon" aria-hidden="true">🔑</span>
-            <input 
-              type="password" 
-              id="signup-password-input" 
-              placeholder="Create password (min 4 chars)" 
-              autocomplete="new-password"
-              oninput="LoginPage.checkPasswordMatch()"
-            >
-            <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('signup-password-input', this)">👁️</button>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label for="signup-confirm-input">Confirm Password *</label>
-          <div class="staff-input-wrap input-3d-box">
-            <span class="input-prefix-icon" aria-hidden="true">🛡️</span>
-            <input 
-              type="password" 
-              id="signup-confirm-input" 
-              placeholder="Confirm password" 
-              autocomplete="new-password"
-              oninput="LoginPage.checkPasswordMatch()"
-              onkeydown="if(event.key==='Enter') LoginPage.handlePatientSignup()"
-            >
-            <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('signup-confirm-input', this)">👁️</button>
-          </div>
-          <div id="password-match-badge" class="password-match-badge" style="display: none;"></div>
-          <span class="input-hint" id="patient-signup-error" style="display: none;">Please verify your details.</span>
-        </div>
-
-        <button type="button" class="login-action-btn btn-3d-glow" id="patient-signup-btn" onclick="LoginPage.handlePatientSignup()">
-          <span>Create Account &amp; Login ✓</span>
-        </button>
-
-        <div class="auth-switch-prompt">
-          Already registered? 
-          <button type="button" class="switch-link-btn" onclick="LoginPage.switchPatientMode('login')">Login Here</button>
-        </div>
-      </section>
-
-    </div>
-
-    <!-- Bottom Safety Guarantee Glass Pill -->
-    <div class="login-footer-guarantee">
-      <span>🛡️ 100% Secure • NABL Accredited Diagnostic Center • Chennai</span>
-    </div>
-
-  </main>
 
   <!-- Core JavaScript Scripts -->
   <script src="assets/js/config.js?v=6.0.0"></script>
+  <script src="assets/js/festival-theme.js?v=1.2.0"></script>
   <script src="assets/js/utils.js?v=6.0.0"></script>
   <script src="assets/js/api.js?v=6.0.0"></script>
   <script src="assets/js/offline-db.js?v=6.0.0"></script>
   <script src="assets/js/offline-sync.js?v=6.0.0"></script>
   <script src="assets/js/auth.js?v=6.0.0"></script>
-  <script src="assets/js/login.js?v=9.0.0"></script>
+  <script src="assets/js/login.js?v=10.0.0"></script>
 </body>
 </html>

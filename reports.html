@@ -5,23 +5,219 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
   <title>Smart Health Records & Trends - Selfcare Diagnostics</title>
-  
+
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#078866">
+  <meta name="theme-color" content="#045D49">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Versioned Stylesheets -->
-  <link rel="stylesheet" href="assets/css/global.css?v=5.8.0">
-  <link rel="stylesheet" href="assets/css/components.css?v=5.8.0">
-  <link rel="stylesheet" href="assets/css/responsive.css?v=5.8.0">
-  <link rel="stylesheet" href="assets/css/reports.css?v=5.8.0">
+  <link rel="stylesheet" href="assets/css/global.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/components.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/responsive.css?v=8.4.0">
+  <link rel="stylesheet" href="assets/css/reports.css?v=7.0.0">
+  <link rel="stylesheet" href="assets/css/festival.css?v=2.2.0">
+
+  <style>
+    :root {
+      --brand-primary: #078866;
+      --brand-dark: #045D49;
+      --primary-pink: #E4005A;
+      --text-dark: #0B1F1A;
+      --text-muted: #4A665E;
+    }
+
+    html { scroll-behavior: smooth; overflow-x: clip; }
+
+    body {
+      background: radial-gradient(circle at 12% 10%, #E7FBF4 0%, #F4FBF9 42%, #EEF7F5 100%) !important;
+      color: var(--text-dark);
+      padding-bottom: 100px !important;
+      min-height: 100vh;
+      position: relative;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Ambient 3D Mesh Background */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(65px);
+      opacity: 0.48;
+      animation: orbFloat 12s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+
+    .orb-1 {
+      width: 280px;
+      height: 280px;
+      top: -80px;
+      right: -70px;
+      background: radial-gradient(circle, rgba(16, 185, 129, 0.55), transparent 70%);
+    }
+
+    .orb-2 {
+      width: 250px;
+      height: 250px;
+      bottom: 80px;
+      left: -80px;
+      background: radial-gradient(circle, rgba(4, 93, 73, 0.28), transparent 70%);
+      animation-delay: -5s;
+    }
+
+    .orb-3 {
+      width: 190px;
+      height: 190px;
+      top: 42%;
+      right: -60px;
+      background: radial-gradient(circle, rgba(53, 195, 154, 0.34), transparent 70%);
+      animation-delay: -8s;
+    }
+
+    @keyframes orbFloat {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to   { transform: translate3d(20px, 28px, 0) scale(1.1); }
+    }
+
+    /* Full-Width Sticky App Header */
+    .app-header {
+      position: sticky !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100% !important;
+      height: 62px !important;
+      margin: 0 !important;
+      border-radius: 0 !important;
+      z-index: 300 !important;
+      display: flex !important;
+      justify-content: space-between !important;
+      align-items: center !important;
+      padding: 10px 14px !important;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(240, 252, 248, 0.78)) !important;
+      backdrop-filter: blur(26px) saturate(190%) !important;
+      -webkit-backdrop-filter: blur(26px) saturate(190%) !important;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.9) !important;
+      box-shadow: 0 10px 28px -8px rgba(4, 93, 73, 0.14), inset 0 -1px 0 rgba(7, 136, 102, 0.12) !important;
+      isolation: isolate;
+    }
+
+    .header-left { cursor: pointer; display: flex; align-items: center; }
+    .header-logo { height: 38px; max-width: 170px; object-fit: contain; transition: transform 0.2s ease; }
+    .header-left:active .header-logo { transform: scale(0.95); }
+    .fallback-logo { display: flex; flex-direction: column; }
+    .logo-text { font-size: 16px; font-weight: 900; color: var(--brand-dark); letter-spacing: -0.4px; }
+    .logo-sub { color: var(--brand-primary); font-weight: 700; }
+    .tagline { font-size: 10px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.7px; }
+    .header-right { display: flex; gap: 8px; align-items: center; }
+
+    .icon-btn {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.95), rgba(235, 249, 244, 0.85));
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      color: var(--brand-dark);
+      width: 38px;
+      height: 38px;
+      border-radius: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      box-shadow: 0 8px 18px rgba(4, 93, 73, 0.12), inset 0 1.5px 1.5px #FFFFFF;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+    }
+
+    .icon-btn svg { width: 17px; height: 17px; }
+    .icon-btn:active { transform: scale(0.91); }
+
+    .header-right .cart-badge {
+      position: absolute !important;
+      top: -4px !important;
+      right: -4px !important;
+      background: linear-gradient(135deg, #E4005A, #ff2a78) !important;
+      color: #FFFFFF !important;
+      font-size: 9px !important;
+      font-weight: 800 !important;
+      padding: 1px 5px !important;
+      border-radius: 10px !important;
+      min-width: 16px !important;
+      text-align: center !important;
+      border: 1.5px solid #FFFFFF;
+      box-shadow: 0 3px 8px rgba(228, 0, 90, 0.35);
+    }
+
+    /* Docked 5-Tab 3D Glass Footer */
+    .bottom-nav {
+      position: fixed !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      z-index: 900 !important;
+      display: flex !important;
+      justify-content: space-around !important;
+      padding: 9px 6px calc(9px + env(safe-area-inset-bottom)) 6px !important;
+      background: rgba(255, 255, 255, 0.86) !important;
+      backdrop-filter: blur(28px) saturate(190%) !important;
+      -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+      border-top: 1px solid rgba(255, 255, 255, 0.95) !important;
+      border-radius: 0 !important;
+      box-shadow: 0 -12px 32px rgba(4, 93, 73, 0.1), inset 0 1px 0 rgba(255, 255, 255, 1) !important;
+    }
+
+    .nav-item {
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: center !important;
+      gap: 2px !important;
+      text-decoration: none !important;
+      color: #536E66 !important;
+      font-size: 10px !important;
+      font-weight: 700 !important;
+      position: relative !important;
+      flex: 1 !important;
+      text-align: center !important;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
+    }
+
+    .nav-item span:first-child { font-size: 18px !important; }
+    .nav-item.active, .nav-item:hover { color: #E4005A !important; transform: translateY(-2px); }
+
+    .bottom-nav .cart-badge {
+      position: absolute !important;
+      top: -4px !important;
+      right: calc(50% - 16px) !important;
+      background: #E4005A !important;
+      color: #FFFFFF !important;
+      font-size: 9px !important;
+      font-weight: 800 !important;
+      padding: 1px 5px !important;
+      border-radius: 10px !important;
+      min-width: 16px !important;
+      text-align: center !important;
+    }
+  </style>
 </head>
 <body>
 
-  <!-- Floating App Header -->
-  <header class="app-header glass-card">
-    <div class="header-left" onclick="window.location.href='customer.html'" style="cursor: pointer;">
+  <!-- Ambient 3D Mesh Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="orb orb-1"></span>
+    <span class="orb orb-2"></span>
+    <span class="orb orb-3"></span>
+  </div>
+
+  <!-- Full-Width Sticky App Header -->
+  <header class="app-header">
+    <div class="header-left" onclick="window.location.href='customer.html'">
       <img src="assets/images/logo.png" alt="Selfcare Diagnostics" class="header-logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
       <div class="fallback-logo" style="display:none;">
         <h1 class="logo-text">SELFCARE <span class="logo-sub">DIAGNOSTICS</span></h1>
@@ -29,33 +225,58 @@
       </div>
     </div>
     <div class="header-right">
-      <span class="live-records-pill">📊 Smart Health Records</span>
+      <button type="button" id="customer-bell-btn" class="icon-btn bell-btn" aria-label="Notifications">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      </button>
+      <button type="button" class="icon-btn cart-btn" aria-label="Cart" onclick="window.location.href='cart.html'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+        <span class="cart-badge" style="display:none;">0</span>
+      </button>
     </div>
   </header>
 
   <!-- Main Container -->
   <main class="main-container">
 
-    <!-- 1. Real Patient Selector Chips (Customer + Added Family Members Only) -->
-    <section class="patient-selector-section glass-card animate-fade">
+    <!-- 3D Glass Hero Status Strip -->
+    <section class="hero-vault-strip glass-card-3d animate-rise" style="--delay: 0ms;">
+      <div class="hero-vault-left">
+        <span class="vault-badge-live"><span class="pulse-dot"></span> NABL Vault Live</span>
+        <h2>Smart Health Records</h2>
+        <p>Verified branded lab reports synced directly from your bookings</p>
+      </div>
+      <div class="hero-vault-icon">🧬</div>
+    </section>
+
+    <!-- 1. Real Patient Selector Chips -->
+    <section class="patient-selector-section glass-card-3d animate-rise" style="--delay: 70ms;">
       <div class="section-title-wrap">
         <div>
           <h3>👥 Patient Health Profiles</h3>
-          <p>Select a member to view real lab reports and trend analysis</p>
+          <p>Select a member to view branded lab reports & trend analysis</p>
         </div>
         <button type="button" class="add-member-mini-btn" onclick="window.location.href='profile.html'">+ Add Member</button>
       </div>
 
       <div class="patient-chips-scroll" id="patient-chips-list">
-        <!-- Dynamically populated from actual customer profile & family storage -->
+        <!-- Dynamically populated -->
       </div>
     </section>
 
-    <!-- STATE A: PATIENT HAS REAL LAB REPORTS -->
+    <!-- STATE A: PATIENT HAS BRANDED LAB REPORTS -->
     <div id="patient-records-view" style="display: none;">
 
-      <!-- 2. Health Trends & Last 2 Checkups Comparison Engine -->
-      <section class="comparison-card glass-card animate-fade" id="comparison-section">
+      <!-- 2. Certified Branded Reports List (Priority Top Placement for instant Download) -->
+      <section class="reports-history-section animate-rise" style="--delay: 120ms;">
+        <div class="section-subhead">
+          <h4>📋 Ready Branded Reports</h4>
+          <span class="branded-only-pill">✓ Branded Only</span>
+        </div>
+        <div class="reports-list-container" id="reports-list-container"></div>
+      </section>
+
+      <!-- 3. Health Trends & Last 2 Checkups Comparison Engine -->
+      <section class="comparison-card glass-card-3d animate-rise" id="comparison-section" style="--delay: 170ms;">
         <div class="card-head-row">
           <div>
             <h4 id="patient-comparison-title">Health Progress Tracker</h4>
@@ -64,24 +285,20 @@
           <span class="trend-badge-summary" id="overall-trend-badge">-</span>
         </div>
 
-        <!-- Dynamic Highlight Banner (Well Done / Attention Notice) -->
         <div id="trend-highlight-banner" class="trend-alert-banner"></div>
-
-        <!-- Dynamic Parameter Differences Grid -->
         <div class="comparison-grid" id="comparison-parameters-container"></div>
       </section>
 
-      <!-- 3. Smart Diet, Exercise & Specialist Referral (No Medications) -->
-      <section class="advisory-card glass-card animate-fade" id="advisory-section">
+      <!-- 4. Smart Diet, Exercise & Specialist Referral -->
+      <section class="advisory-card glass-card-3d animate-rise" id="advisory-section" style="--delay: 220ms;">
         <div class="advisory-header">
           <span class="advisory-icon">🥗</span>
           <div>
             <h4>Personalized Diet & Lifestyle Guidance</h4>
-            <p>Recommendations formulated strictly from your verified diagnostic test parameters</p>
+            <p>Recommendations formulated from your verified diagnostic test parameters</p>
           </div>
         </div>
 
-        <!-- Foods to Eat & Avoid Split Grid -->
         <div class="diet-split-grid">
           <div class="diet-box eat-box">
             <div class="diet-box-title">
@@ -100,7 +317,6 @@
           </div>
         </div>
 
-        <!-- Recommended Physical Activity -->
         <div class="lifestyle-recommendation-box">
           <div class="rec-title">
             <span>🏃</span>
@@ -109,7 +325,6 @@
           <p id="exercise-plan-text">-</p>
         </div>
 
-        <!-- Specialist Doctor Referral Box -->
         <div class="doctor-referral-box">
           <div class="doc-referral-left">
             <span>🩺</span>
@@ -121,39 +336,27 @@
           <span class="specialist-pill" id="doc-specialist-badge">Specialist</span>
         </div>
 
-        <!-- Safety Guardrail Note -->
         <div class="safety-disclaimer-note">
-          <span>ℹ️ <strong>Medical Safety Note:</strong> Selfcare Diagnostics provides dietary suggestions, lifestyle recommendations, and doctor specialty routing strictly based on observed lab parameters. We do not prescribe medications or clinical diagnosis. Please consult your specialist for prescription medicines.</span>
+          <span>ℹ️ <strong>Medical Safety Note:</strong> Selfcare Diagnostics provides dietary suggestions, lifestyle recommendations, and doctor specialty routing based on observed lab parameters. We do not prescribe medications or clinical diagnosis. Please consult your specialist for prescription medicines.</span>
         </div>
-      </section>
-
-      <!-- 4. Verified Pathology Reports List -->
-      <section class="reports-history-section">
-        <div class="section-subhead">
-          <h4>📋 Verified Lab Reports</h4>
-          <span>Direct NABL Lab Authenticated</span>
-        </div>
-        <div class="reports-list-container" id="reports-list-container"></div>
       </section>
 
     </div>
 
-    <!-- STATE B: EMPTY STATE (NO REAL REPORTS YET FOR THIS MEMBER) -->
-    <section id="patient-empty-state" class="empty-state-card glass-card" style="display: none;">
-      <div class="empty-icon">📑</div>
-      <h3 id="empty-state-title">No Lab Reports Found</h3>
-      <p id="empty-state-desc">There are no completed diagnostic lab tests for this profile yet. Once a sample is tested, your verified reports and health record analysis will appear here automatically.</p>
+    <!-- STATE B: EMPTY STATE -->
+    <section id="patient-empty-state" class="empty-state-card glass-card-3d animate-rise" style="display: none; --delay: 120ms;">
+      <div class="empty-icon-3d">📑</div>
+      <h3 id="empty-state-title">No Branded Reports Ready</h3>
+      <p id="empty-state-desc">Once your booking reaches "Report Ready" and the official branded PDF is saved to your health records, the Download button will appear here automatically.</p>
       <div class="empty-actions">
         <button type="button" class="action-btn primary-btn" onclick="window.location.href='tests.html'">Book Diagnostic Test ➔</button>
-        <button type="button" class="action-btn secondary-btn" onclick="window.location.href='packages.html'">View Packages ➔</button>
+        <button type="button" class="action-btn secondary-btn" onclick="window.location.href='bookings.html'">Track Booking ➔</button>
       </div>
     </section>
 
   </main>
 
-  <!-- =========================================================================
-       MODAL: FULL LAB REPORT BREAKDOWN
-       ========================================================================= -->
+  <!-- MODAL: FULL LAB REPORT BREAKDOWN -->
   <div id="report-view-modal" class="sia-modal-overlay" style="display: none;">
     <div class="sia-modal-content glass-modal-3d animate-3d-pop">
       <div class="sia-modal-header">
@@ -164,14 +367,14 @@
             <p id="modal-report-meta" class="sub-meta">-</p>
           </div>
         </div>
-        <button class="sia-close-btn" onclick="ReportsPage.closeModal('report-view-modal')">✕</button>
+        <button type="button" class="sia-close-btn" onclick="ReportsPage.closeModal('report-view-modal')">✕</button>
       </div>
 
       <div class="sia-modal-body">
         <div class="lab-stamp-box">
           <div class="stamp-left">
             <strong>Selfcare Diagnostics Central Laboratory</strong>
-            <span>100% NABL Quality Certified Protocols • Chennai</span>
+            <span>NABL Quality Certified Protocols • Branded Official Copy</span>
           </div>
           <span class="report-qr-pill">Verified ✓</span>
         </div>
@@ -192,7 +395,7 @@
 
         <div class="modal-report-actions">
           <button type="button" class="pdf-btn" id="modal-download-pdf-btn">
-            <span>📥</span> Download Certified PDF
+            <span>📥</span> Download Report
           </button>
           <button type="button" class="share-btn" id="modal-whatsapp-share-btn">
             <span>💬</span> Share Report
@@ -202,39 +405,40 @@
     </div>
   </div>
 
-  <!-- 5-Tab Fixed Bottom Navigation -->
+  <!-- 5-Tab Footer Navigation -->
   <nav class="bottom-nav">
     <a href="customer.html" class="nav-item">
-      <span class="nav-icon">🏠</span>
-      <span class="nav-label">Home</span>
+      <span>🏠</span>
+      <span>Home</span>
     </a>
     <a href="reports.html" class="nav-item active">
-      <span class="nav-icon">📑</span>
-      <span class="nav-label">Reports</span>
+      <span>📑</span>
+      <span>Reports</span>
     </a>
     <a href="bookings.html" class="nav-item">
-      <span class="nav-icon">📍</span>
-      <span class="nav-label">Track Booking</span>
-    </a>
-    <a href="profile.html" class="nav-item">
-      <span class="nav-icon">👤</span>
-      <span class="nav-label">My Account</span>
+      <span>📍</span>
+      <span>Track Booking</span>
     </a>
     <a href="cart.html" class="nav-item">
-      <span class="nav-icon">🛒</span>
-      <span class="nav-label">Cart</span>
+      <span>🛒</span>
+      <span>Cart</span>
       <span class="cart-badge" style="display:none;">0</span>
+    </a>
+    <a href="profile.html" class="nav-item">
+      <span>👤</span>
+      <span>Profile</span>
     </a>
   </nav>
 
   <!-- Core JavaScript Stack -->
-  <script src="assets/js/config.js?v=5.8.0"></script>
-  <script src="assets/js/utils.js?v=5.8.0"></script>
-  <script src="assets/js/api.js?v=5.8.0"></script>
-  <script src="assets/js/offline-db.js?v=5.8.0"></script>
-  <script src="assets/js/offline-sync.js?v=5.8.0"></script>
-  <script src="assets/js/auth.js?v=5.8.0"></script>
-  <script src="assets/js/app.js?v=5.8.0"></script>
-  <script src="assets/js/reports.js?v=5.8.0"></script>
+  <script src="assets/js/config.js?v=8.4.0"></script>
+  <script src="assets/js/festival-theme.js?v=2.2.0"></script>
+  <script src="assets/js/utils.js?v=8.4.0"></script>
+  <script src="assets/js/api.js?v=8.4.0"></script>
+  <script src="assets/js/offline-db.js?v=8.4.0"></script>
+  <script src="assets/js/offline-sync.js?v=8.4.0"></script>
+  <script src="assets/js/auth.js?v=8.4.0"></script>
+  <script src="assets/js/app.js?v=8.4.0"></script>
+  <script src="assets/js/reports.js?v=7.0.0"></script>
 </body>
 </html>
