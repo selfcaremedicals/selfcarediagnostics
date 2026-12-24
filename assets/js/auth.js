@@ -1,9 +1,9 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.0
+ * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.2
  * Features:
- * - Routes unauthenticated users to index.html (Single Unified Login Portal)
- * - Supports SCDADMIN, SCDTECH, and Lifetime Patient Sessions
+ * - Routes unauthenticated users to login.html (Single Unified Login Portal)
+ * - Supports SCDADMIN, SCDTECH, SCDLAB, SCDHC, and Lifetime Patient Sessions
  */
 
 const Auth = {
@@ -38,7 +38,7 @@ const Auth = {
 
       if (!isLogged) {
         const target = encodeURIComponent(currentUrl);
-        window.location.replace(`index.html?redirect=${target}`);
+        window.location.replace(`login.html?redirect=${target}`);
         return;
       }
 
@@ -190,7 +190,7 @@ const Auth = {
     return this.savePermanentSession({ ...current, ...updatedFields });
   },
 
-  requireAuth(redirectUrl = 'index.html') {
+  requireAuth(redirectUrl = 'login.html') {
     if (!this.isLoggedIn()) {
       const target = encodeURIComponent(window.location.href);
       window.location.replace(`${redirectUrl}?redirect=${target}`);
@@ -207,26 +207,33 @@ const Auth = {
         if (activeCart) localStorage.setItem(`selfcare_cart_${activeMobile}`, activeCart);
       }
 
-      localStorage.removeItem(this.ACTIVE_USER_KEY);
-      localStorage.removeItem(this.PROFILE_KEY);
-      localStorage.removeItem(this.TOKEN_KEY);
-      localStorage.removeItem(this.ROLE_KEY);
-      localStorage.removeItem('selfcare_active_tech');
-      localStorage.removeItem('selfcare_active_technician');
-      localStorage.removeItem('selfcare_captain_session');
-      localStorage.removeItem('selfcare_tech_workspace');
-      localStorage.removeItem('selfcare_is_vip_member');
-      localStorage.removeItem('selfcare_permanent_user');
-      localStorage.removeItem('selfcare_user_session');
-      localStorage.removeItem('selfcare_cart');
-      localStorage.removeItem('cart');
-      localStorage.removeItem('selfcare_family_members');
+      const keysToRemove = [
+        this.ACTIVE_USER_KEY,
+        this.PROFILE_KEY,
+        this.TOKEN_KEY,
+        this.ROLE_KEY,
+        'selfcare_active_tech',
+        'selfcare_active_technician',
+        'selfcare_active_hclab',
+        'selfcare_captain_session',
+        'selfcare_tech_workspace',
+        'selfcare_is_vip_member',
+        'selfcare_permanent_user',
+        'selfcare_user_session',
+        'selfcare_cart',
+        'cart',
+        'selfcare_family_members',
+        'selfcare_active_addon_booking_id',
+        'selfcare_active_addon_booking_data',
+        'scd_pending_share_url'
+      ];
+      keysToRemove.forEach(k => localStorage.removeItem(k));
 
       if (typeof Utils !== 'undefined' && Utils.showToast) {
         Utils.showToast('Logged out successfully', 'info');
       }
       setTimeout(() => {
-        window.location.replace('index.html?logout=true');
+        window.location.replace('login.html?logout=true');
       }, 350);
     } catch (e) {}
   }

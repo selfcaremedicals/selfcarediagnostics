@@ -1,10 +1,11 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v7.2.0
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v7.3.0
  * Features:
  * - Fast-read timeouts & auto cache invalidation for Home Collection & OTP sync
  * - Automatic 4-digit Pickup OTP injection on createBooking
  * - Sample Photo upload support to Google Drive folder
+ * - Cross-device Family Member conflict check helper
  */
 
 const Api = {
@@ -46,7 +47,7 @@ const Api = {
     ];
 
     if (fastReadActions.includes(action)) return 12000;
-    if (action === 'patientLogin' || action === 'patientRegister' || action === 'staffLogin') return 18000;
+    if (action === 'patientLogin' || action === 'patientRegister' || action === 'staffLogin' || action === 'checkFamilyMemberConflict') return 18000;
     if (action === 'validateReferralCode' || action === 'claimReferralReward' || action === 'getReferralData') return 35000;
     if (action === 'processPrescriptionOCR' || action === 'uploadPrescription') return 90000;
     if (action === 'uploadSamplePhoto' || action === 'uploadFileToDrive') return 60000;
@@ -269,6 +270,11 @@ const Api = {
     this.invalidateCache('getFamilyMembers');
     this.invalidateCache('getProfile');
     return this.request('deleteFamilyMember', payload, false);
+  },
+
+  async checkFamilyMember(mobile) {
+    const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
+    return this.request('checkFamilyMemberConflict', { mobile: cleanMobile }, false);
   },
 
   async getTests() {

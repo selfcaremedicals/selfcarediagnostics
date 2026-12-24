@@ -1,6 +1,6 @@
 /* file: assets/js/wallet.js */
 const WalletApp = {
-  SINGLE_VISIT_FEE: 150,
+  SINGLE_VISIT_FEE: 200,
   WITHDRAW_START_HOUR: 19, // 7:00 PM
   WITHDRAW_END_HOUR: 21,   // 9:00 PM
   currentCaptain: null,
@@ -22,7 +22,7 @@ const WalletApp = {
   init() {
     this.currentCaptain = this.getSavedCaptainSession();
     if (!this.currentCaptain) {
-      window.location.replace('index.html');
+      window.location.replace('login.html');
       return;
     }
     this.loadData();
@@ -30,7 +30,6 @@ const WalletApp = {
     this.render();
     this.syncFromServer();
 
-    // Auto-refresh withdrawal window status every 30 seconds
     this.windowTimer = setInterval(() => this.render(), 30000);
   },
 
@@ -116,7 +115,7 @@ const WalletApp = {
 
     this.wallet.codCashHeld = 0;
     this.wallet.codPendingSinceDate = '';
-    this.wallet.cashSettlementStatus = 'SETTLED';
+    this.wallet.cashSettlementStatus = 'CASH_SETTLED';
     this.wallet.lastSettlementRef = refId;
     this.wallet.lastSettledAt = settledAt || new Date().toISOString();
 
@@ -296,10 +295,10 @@ const WalletApp = {
         btn.disabled = true;
         btn.style.opacity = '0.55';
         btn.textContent = '⏰ Open 7:00 PM – 9:00 PM Only';
-      } else if (withdrawable < 150) {
+      } else if (withdrawable < this.SINGLE_VISIT_FEE) {
         btn.disabled = true;
         btn.style.opacity = '0.55';
-        btn.textContent = 'Min ₹150 Balance Required';
+        btn.textContent = `Min ₹${this.SINGLE_VISIT_FEE} Balance Required`;
       } else {
         btn.disabled = false;
         btn.style.opacity = '1';
@@ -351,8 +350,8 @@ const WalletApp = {
       return;
     }
     const withdrawable = Math.max(0, Math.floor(Number(this.wallet.availableBalance || 0)));
-    if (withdrawable < 150) {
-      Utils.showToast('Minimum ₹150 wallet balance required', 'error');
+    if (withdrawable < this.SINGLE_VISIT_FEE) {
+      Utils.showToast(`Minimum ₹${this.SINGLE_VISIT_FEE} wallet balance required`, 'error');
       return;
     }
 
@@ -360,7 +359,7 @@ const WalletApp = {
     document.getElementById('hc-modal-max-lbl').textContent = `₹${withdrawable}`;
     const amtInput = document.getElementById('hc-payout-amt');
     const confirmBtn = document.getElementById('hc-confirm-payout-btn');
-    amtInput.min = 150;
+    amtInput.min = this.SINGLE_VISIT_FEE;
     amtInput.max = withdrawable;
     amtInput.value = withdrawable;
 
@@ -368,7 +367,7 @@ const WalletApp = {
       let val = Math.floor(Number(amtInput.value || 0));
       if (val > withdrawable) { val = withdrawable; amtInput.value = withdrawable; }
       const noCashPending = Number(this.wallet.codCashHeld || 0) === 0;
-      const ok = noCashPending && this.isWithinWithdrawalWindow() && val >= 150 && val <= withdrawable;
+      const ok = noCashPending && this.isWithinWithdrawalWindow() && val >= this.SINGLE_VISIT_FEE && val <= withdrawable;
       if (confirmBtn) { confirmBtn.disabled = !ok; confirmBtn.style.opacity = ok ? '1' : '0.5'; }
       document.getElementById('hc-payout-preview-box').innerHTML = `
         <strong>WhatsApp Payout Slip (To +91 7010174890):</strong><br>
@@ -390,7 +389,7 @@ const WalletApp = {
     const withdrawable = Math.max(0, Math.floor(Number(this.wallet.availableBalance || 0)));
     const amt = Math.floor(Number(document.getElementById('hc-payout-amt').value || 0));
     const targetUpi = String(this.wallet.bank?.upiId || this.currentCaptain?.upiId || '').trim();
-    if (!this.isWithinWithdrawalWindow() || amt < 150 || amt > withdrawable || !targetUpi) return;
+    if (!this.isWithinWithdrawalWindow() || amt < this.SINGLE_VISIT_FEE || amt > withdrawable || !targetUpi) return;
 
     const payoutId = `PAY${Math.floor(100000 + Math.random() * 900000)}`;
     const c = this.currentCaptain;
@@ -514,7 +513,7 @@ const WalletApp = {
               techName: this.currentCaptain.name,
               cashInHand: 0,
               cashSettledTotal: Math.max(lifetimeCash, fullDue),
-              status: 'Cash Settled'
+              status: 'CASH_SETTLED'
             }).catch(() => {});
           }
           Utils.showToast(`₹${fullDue} Cash Settled! Bookings & Wallet unlocked.`, 'success');

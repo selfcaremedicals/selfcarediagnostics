@@ -1,11 +1,11 @@
 /* file: assets/js/config.js */
 /**
- * Selfcare Diagnostics - Frontend Configuration (config.js) v8.3.0 (Direct GAS Edition)
+ * Selfcare Diagnostics - Frontend Configuration (config.js) v8.3.1 (Direct GAS Edition)
  */
 
 const Config = {
-  APP_VERSION: '8.3.0',
-  CACHE_VERSION: 'selfcare-cache-v8.3.0',
+  APP_VERSION: '8.3.1',
+  CACHE_VERSION: 'selfcare-cache-v8.3.1',
 
   // Razorpay Live Key ID
   RAZORPAY_KEY_ID: 'rzp_live_Tq9S3sQhh5B3hW',

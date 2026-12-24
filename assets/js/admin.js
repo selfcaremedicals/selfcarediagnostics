@@ -1,6 +1,6 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.0
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.1
  * Features:
  * 1. Today Collections (Automatic Technician Assign + Live Notifications)
  * 2. Technician Details (Area, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
@@ -127,7 +127,6 @@ const AdminApp = {
     ];
     const mergedMap = new Map();
 
-    // Merge local sources first so recent local bookings are never wiped by delayed cloud reads
     sources.forEach(key => {
       try {
         const arr = JSON.parse(localStorage.getItem(key) || '[]');
@@ -163,6 +162,8 @@ const AdminApp = {
         assignedId = autoTech.id;
       }
 
+      const brandedUrl = b.brandedReportUrl || b.reportUrl || b.reportPdfUrl || '';
+
       return {
         ...b,
         id,
@@ -177,6 +178,9 @@ const AdminApp = {
         paymentStatus: b.paymentStatus || 'CONFIRMED',
         assignedTechId: assignedId,
         assignedTechName: assignedName || 'Auto-Dispatched',
+        brandedReportUrl: brandedUrl,
+        reportUrl: brandedUrl,
+        currentStage: brandedUrl ? 5 : Number(b.currentStage || 1),
         date: b.createdAt || b.collectionDate || b.date || new Date().toISOString()
       };
     });
@@ -645,7 +649,7 @@ const AdminApp = {
     const nowIso = new Date().toISOString();
 
     tech.cashSettledTotal = totalCashCollected;
-    tech.cashSettlementStatus = 'Cash Settled';
+    tech.cashSettlementStatus = 'CASH_SETTLED';
     tech.lastSettledAt = nowIso;
 
     techs[techIdx] = tech;
@@ -654,7 +658,7 @@ const AdminApp = {
     settlementMap[tech.id] = {
       cashInHand: 0,
       cashSettledTotal: totalCashCollected,
-      status: 'Cash Settled',
+      status: 'CASH_SETTLED',
       settledAt: nowIso
     };
     localStorage.setItem('selfcare_tech_cash_settlement_status', JSON.stringify(settlementMap));
@@ -669,7 +673,7 @@ const AdminApp = {
           techName: tech.name,
           cashInHand: 0,
           cashSettledTotal: totalCashCollected,
-          status: 'Cash Settled'
+          status: 'CASH_SETTLED'
         }, false);
 
         if (res && (res.success || res.status === 'success')) {
@@ -1441,6 +1445,63 @@ const AdminApp = {
     });
   },
 
+  syncBookingReportAcrossCaches(bookingId, reportUrl, doctor, clinicalStatus) {
+    const cleanId = String(bookingId || '').trim().toUpperCase();
+    const keys = ['selfcare_bookings_db', 'selfcare_recent_bookings', 'selfcare_all_bookings'];
+    let patientPhone = '';
+
+    keys.forEach(key => {
+      try {
+        const list = JSON.parse(localStorage.getItem(key) || '[]');
+        if (!Array.isArray(list)) return;
+        let changed = false;
+        const updated = list.map(b => {
+          if (!b || String(b.bookingId || '').trim().toUpperCase() !== cleanId) return b;
+          changed = true;
+          patientPhone = String(b.patientPhone || b.mobile || '').replace(/\D/g, '').slice(-10) || patientPhone;
+          return {
+            ...b,
+            brandedReportUrl: reportUrl,
+            reportUrl: reportUrl,
+            reportPdfUrl: reportUrl,
+            reportType: 'Branded Report',
+            reportStatus: 'Report Ready',
+            bookingStatus: 'REPORT_READY',
+            currentStage: 5,
+            reportDoctor: doctor || b.reportDoctor || '',
+            clinicalStatus: clinicalStatus || b.clinicalStatus || '',
+            updatedAt: new Date().toISOString()
+          };
+        });
+        if (changed) localStorage.setItem(key, JSON.stringify(updated));
+      } catch (e) {}
+    });
+
+    if (patientPhone) {
+      const pKey = `selfcare_bookings_${patientPhone}`;
+      try {
+        const pList = JSON.parse(localStorage.getItem(pKey) || '[]');
+        if (Array.isArray(pList)) {
+          const updated = pList.map(b => {
+            if (!b || String(b.bookingId || '').trim().toUpperCase() !== cleanId) return b;
+            return {
+              ...b,
+              brandedReportUrl: reportUrl,
+              reportUrl: reportUrl,
+              reportPdfUrl: reportUrl,
+              reportType: 'Branded Report',
+              reportStatus: 'Report Ready',
+              bookingStatus: 'REPORT_READY',
+              currentStage: 5,
+              updatedAt: new Date().toISOString()
+            };
+          });
+          localStorage.setItem(pKey, JSON.stringify(updated));
+        }
+      } catch (e) {}
+    }
+  },
+
   async handleReportSubmit(e) {
     e.preventDefault();
     const bookingId = document.getElementById('report-booking-select').value;
@@ -1454,20 +1515,26 @@ const AdminApp = {
       const base64Report = await this.readFileAsDataUrl(fileInput.files[0]);
       if (base64Report) reportUrl = base64Report;
     }
-    if (!reportUrl) return;
+    if (!reportUrl || !bookingId) return;
 
-    let bookings = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-    const idx = bookings.findIndex(b => b.bookingId === bookingId);
-    if (idx !== -1) {
-      bookings[idx].reportUrl = reportUrl;
-      bookings[idx].reportStatus = 'Report Ready';
-      localStorage.setItem('selfcare_bookings_db', JSON.stringify(bookings));
-      if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
-        await Api.request('uploadReport', { bookingId, reportUrl, doctor, clinicalStatus }, false).catch(() => {});
-      }
-      this.showToast(`Report for ${bookingId} published ✓`);
-      document.getElementById('report-upload-form').reset();
+    this.syncBookingReportAcrossCaches(bookingId, reportUrl, doctor, clinicalStatus);
+
+    if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
+      await Api.request('uploadReport', {
+        bookingId,
+        reportUrl,
+        brandedReportUrl: reportUrl,
+        reportPdfUrl: reportUrl,
+        reportType: 'Branded Report',
+        reportStatus: 'Report Ready',
+        doctor,
+        clinicalStatus
+      }, false).catch(() => {});
     }
+
+    this.showToast(`Branded report for ${bookingId} published ✓`);
+    document.getElementById('report-upload-form').reset();
+    this.refreshAllViews();
   },
 
   renderCarousel() {
@@ -1598,9 +1665,18 @@ const AdminApp = {
 
   logout() {
     if (confirm('Log out from Admin OS?')) {
-      localStorage.removeItem('selfcare_active_user');
-      localStorage.removeItem('selfcare_user_role');
-      window.location.replace('index.html');
+      [
+        'selfcare_active_user',
+        'selfcare_user_role',
+        'selfcare_auth_token',
+        'selfcare_permanent_user',
+        'selfcare_customer_profile',
+        'selfcare_active_tech',
+        'selfcare_active_technician',
+        'selfcare_captain_session',
+        'selfcare_tech_workspace'
+      ].forEach(k => localStorage.removeItem(k));
+      window.location.replace('login.html?logout=true');
     }
   }
 };

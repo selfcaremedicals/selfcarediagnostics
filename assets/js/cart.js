@@ -1,6 +1,6 @@
 /* file: assets/js/cart.js */
 /**
- * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.0
+ * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.1
  * Features:
  * 1. Persistent Patient Selection: Restores selected patients across tests.html/packages.html round-trips.
  * 2. Instruction-Only When Unassigned: Shows "Select Patient" prompt only when no patient is selected/assigned.
@@ -92,7 +92,7 @@ const CartPage = {
 
   isMemberVIP(patientId, memberObj = null) {
     if (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') {
-      if (Utils.isPatientVIP(patientId)) return true;
+      if (Utils.isPatientVIP(memberObj || patientId)) return true;
     }
     if (memberObj && String(memberObj.membership || '').toLowerCase() === 'membership') return true;
     const pid = String(patientId || '').toUpperCase();
@@ -190,13 +190,6 @@ const CartPage = {
     return hasFBS && hasPPBS;
   },
 
-  /**
-   * Single order-level doorstep charge (never stacked per Non-VIP patient):
-   * - Add-on / Lab => ₹0
-   * - VIP only => ₹0
-   * - VIP + Non-VIP => ₹0 if combined >= ₹400 OR non-VIP >= ₹400; else ₹300 (if Non-VIP has FBS+PPBS) / ₹200
-   * - Non-VIP only => ₹0 if combined >= ₹400; else ₹300 (FBS+PPBS) / ₹200
-   */
   evaluateHomeCollectionRule(subtotalAfterReferral = 0) {
     if (this.isAddonMode || this.collectionType === 'lab' || !this.cart.length) {
       return {
@@ -2010,21 +2003,24 @@ const CartPage = {
 
   persistConfirmedBookingLocally(bookingRecord) {
     try {
-      const stored = localStorage.getItem('selfcare_recent_bookings');
-      let list = stored ? JSON.parse(stored) : [];
-      if (!Array.isArray(list)) list = [];
+      const phone = String(bookingRecord.patientPhone || bookingRecord.primaryMobile || '').replace(/\D/g, '').slice(-10);
+      const keys = ['selfcare_bookings_db', 'selfcare_recent_bookings', 'selfcare_all_bookings'];
+      if (phone) keys.push(`selfcare_bookings_${phone}`);
 
       const targetBId = String(bookingRecord.bookingId).toUpperCase();
-      const existingIdx = list.findIndex(b => b && String(b.bookingId).toUpperCase() === targetBId);
+      keys.forEach(k => {
+        let list = [];
+        try { list = JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { list = []; }
+        if (!Array.isArray(list)) list = [];
 
-      if (existingIdx !== -1) {
-        list[existingIdx] = { ...list[existingIdx], ...bookingRecord };
-      } else {
-        list.unshift(bookingRecord);
-      }
-
-      localStorage.setItem('selfcare_recent_bookings', JSON.stringify(list));
-      localStorage.setItem('selfcare_all_bookings', JSON.stringify(list));
+        const existingIdx = list.findIndex(b => b && String(b.bookingId).toUpperCase() === targetBId);
+        if (existingIdx !== -1) {
+          list[existingIdx] = { ...list[existingIdx], ...bookingRecord };
+        } else {
+          list.unshift(bookingRecord);
+        }
+        localStorage.setItem(k, JSON.stringify(list));
+      });
     } catch (e) {}
   },
 

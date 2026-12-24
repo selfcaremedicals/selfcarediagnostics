@@ -1,6 +1,6 @@
 /* file: assets/js/app.js */
 /**
- * Selfcare Diagnostics - Main Application Controller v4.7.1
+ * Selfcare Diagnostics - Main Application Controller v4.7.3
  */
 
 const App = {
@@ -232,6 +232,21 @@ const App = {
     return 'SELF';
   },
 
+  normalizeCartItems(items) {
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter(item => item && typeof item === 'object')
+      .map((item, idx) => {
+        const patientId = item.patientId || 'SELF';
+        const rawId = item.TestID || item.PackageID || item.id || item.code || `ITEM_${idx}`;
+        return {
+          ...item,
+          patientId,
+          cartItemId: item.cartItemId || `${patientId}_${rawId}_${idx}`
+        };
+      });
+  },
+
   loadCartDirect() {
     try {
       let localCart = null;
@@ -254,7 +269,7 @@ const App = {
         }
       }
 
-      this.cart = Array.isArray(localCart) ? localCart : [];
+      this.cart = this.normalizeCartItems(localCart).filter(i => !i.isExistingLocked && !i.isExistingBookingItem);
       this.updateCartUI();
     } catch (e) {
       this.cart = [];
@@ -267,8 +282,9 @@ const App = {
     if (this.cart.length === 0 && typeof OfflineDB !== 'undefined' && OfflineDB.getCart) {
       try {
         const dbCart = await OfflineDB.getCart();
-        if (Array.isArray(dbCart) && dbCart.length > 0) {
-          this.cart = dbCart;
+        const normalized = this.normalizeCartItems(dbCart).filter(i => !i.isExistingLocked && !i.isExistingBookingItem);
+        if (normalized.length > 0) {
+          this.cart = normalized;
           this.updateCartUI();
         }
       } catch (e) {}
@@ -342,9 +358,8 @@ const App = {
 
   async saveCart(newCart) {
     try {
-      if (Array.isArray(newCart)) {
-        this.cart = newCart;
-      }
+      const source = Array.isArray(newCart) ? newCart : this.cart;
+      this.cart = this.normalizeCartItems(source).filter(i => !i.isExistingLocked && !i.isExistingBookingItem);
       const cartStr = JSON.stringify(this.cart);
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('cart', cartStr);
@@ -365,7 +380,7 @@ const App = {
 
   async addToCart(item) {
     try {
-      if (!item) return;
+      if (!item || item.isExistingLocked || item.isExistingBookingItem) return;
 
       const targetPatientId = item.patientId || this.getTargetPatientId() || 'SELF';
       const itemId = String(item.TestID || item.PackageID || item.id || '');
@@ -410,6 +425,7 @@ const App = {
         mrp: Number(item.MRP || item.mrp || 0),
         type: (item.PackageID || item.PackageCode || String(itemCode).startsWith('PKG')) ? 'package' : 'test',
         patientId: targetPatientId,
+        cartItemId: `${targetPatientId}_${itemId || itemCode}_${this.cart.length}`,
         addedAt: new Date().toISOString()
       };
 
@@ -426,6 +442,7 @@ const App = {
     try {
       const sId = String(itemId).trim().toLowerCase();
       this.cart = this.cart.filter(c => {
+        if (c.isExistingLocked || c.isExistingBookingItem) return true;
         const cId = String(c.id || c.TestID || c.PackageID || c.code || '').trim().toLowerCase();
         const cPatientId = c.patientId || 'SELF';
 
@@ -446,7 +463,7 @@ const App = {
 
   updateCartUI() {
     const badges = document.querySelectorAll('.cart-badge');
-    const count = this.cart.length;
+    const count = this.cart.filter(i => !i.isExistingLocked && !i.isExistingBookingItem).length;
     badges.forEach(badge => {
       if (count > 0) {
         badge.textContent = count;

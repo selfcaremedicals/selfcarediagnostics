@@ -1,6 +1,6 @@
 /* file: assets/js/profile.js */
 /**
- * Selfcare Diagnostics - My Account Controller v16.1.0
+ * Selfcare Diagnostics - My Account Controller v19.1.0
  * Features:
  * - Supports Salutation (Mr., Mrs., Ms., Master, Baby, Dr.) & Date of Birth (DOB)
  * - Strictly Local Timezone DOB parsing & formatting (prevents 1-day UTC shift)
@@ -8,6 +8,8 @@
  * - Unwraps both nested (res.data) and top-level backend responses on initial load
  * - Resolves mobile number across all session/auth storage keys automatically
  * - Syncs Profile, Family Members, Membership & Blood Connect immediately on page open
+ * - Enforces bidirectional Family Member vs. Individual Account conflict checks (local + backend)
+ * - Hides mobile number outside profile modal & reflects VIP crown in account banner
  */
 
 const ProfilePage = {
@@ -16,6 +18,9 @@ const ProfilePage = {
   membershipInfo: null,
   _isSavingMember: false,
   _isSavingProfile: false,
+
+  FAMILY_CONFLICT_MSG: 'Already in family member. Please remove first.',
+  INDIVIDUAL_CONFLICT_MSG: 'Already registered as an individual account.',
 
   getLocalIsoDate(dateObj = new Date()) {
     const d = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
@@ -44,6 +49,112 @@ const ProfilePage = {
       return { ...res, ...res.data };
     }
     return res;
+  },
+
+  /**
+   * Checks if a 10-digit mobile number is already registered as an individual account
+   * (excluding the currently logged-in primary account).
+   */
+  async checkIfIndividualAccount(mobile, excludeSelfMobile = '') {
+    const target = this.normalizeMobile(mobile);
+    const selfMob = this.normalizeMobile(excludeSelfMobile || (this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
+    if (!/^[6-9]\d{9}$/.test(target)) return false;
+    if (selfMob && target === selfMob) return 'SELF';
+
+    try {
+      const creds = JSON.parse(localStorage.getItem('selfcare_patient_credentials') || '{}');
+      if (creds && typeof creds === 'object' && Object.prototype.hasOwnProperty.call(creds, target)) {
+        return true;
+      }
+
+      const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
+      if (Array.isArray(usersDb) && usersDb.some(u => this.normalizeMobile(u && (u.mobile || u.phone)) === target)) {
+        return true;
+      }
+
+      const profileKey = `selfcare_profile_${target}`;
+      if (localStorage.getItem(profileKey)) {
+        return true;
+      }
+    } catch (e) {}
+
+    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
+      try {
+        const res = await Api.request('checkIndividualAccountConflict', { mobile: target }, false);
+        const data = this.unwrapResponse(res);
+        if (data && (data.isIndividualAccount === true || data.exists === true || data.status === 'account_conflict')) {
+          return true;
+        }
+      } catch (e) {}
+    }
+
+    return false;
+  },
+
+  /**
+   * Checks if a 10-digit mobile number already exists as a family member under another account.
+   */
+  async checkIfInOtherFamilyMember(mobile, excludeSelfMobile = '') {
+    const target = this.normalizeMobile(mobile);
+    const selfMob = this.normalizeMobile(excludeSelfMobile || (this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
+    if (!/^[6-9]\d{9}$/.test(target)) return false;
+
+    const listContainsMobile = (membersList) => {
+      if (!Array.isArray(membersList)) return false;
+      return membersList.some((m) => {
+        if (!m || typeof m !== 'object') return false;
+        const mPhone = this.normalizeMobile(m.mobile || m.phone || m.contact || m.phoneNumber);
+        const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
+        if (rel === 'self' || m.isPrimary === true) return false;
+        return mPhone === target;
+      });
+    };
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+
+        if (key.startsWith('selfcare_family_')) {
+          const ownerMob = this.normalizeMobile(key.replace('selfcare_family_', ''));
+          if (selfMob && ownerMob === selfMob) continue;
+          const famList = JSON.parse(localStorage.getItem(key) || '[]');
+          if (listContainsMobile(famList)) return true;
+        } else if (key.startsWith('selfcare_profile_')) {
+          const ownerMob = this.normalizeMobile(key.replace('selfcare_profile_', ''));
+          if (selfMob && ownerMob === selfMob) continue;
+          const profile = JSON.parse(localStorage.getItem(key) || '{}');
+          if (listContainsMobile(profile.familyMembers || profile.family || profile.members)) return true;
+        }
+      }
+
+      const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
+      if (Array.isArray(usersDb)) {
+        const found = usersDb.some((u) => {
+          const ownerMob = this.normalizeMobile(u && (u.mobile || u.phone));
+          if (selfMob && ownerMob === selfMob) return false;
+          return listContainsMobile(u && (u.familyMembers || u.family || u.members));
+        });
+        if (found) return true;
+      }
+    } catch (e) {}
+
+    if (navigator.onLine && typeof Api !== 'undefined') {
+      try {
+        let res = null;
+        if (typeof Api.checkFamilyMember === 'function') {
+          res = await Api.checkFamilyMember(target);
+        } else if (typeof Api.request === 'function') {
+          res = await Api.request('checkFamilyMemberConflict', { mobile: target, excludeMobile: selfMob }, false);
+        }
+        const data = this.unwrapResponse(res);
+        if (data && (data.isFamilyMember === true || data.alreadyInFamily === true || data.inFamily === true || data.status === 'family_conflict')) {
+          return true;
+        }
+      } catch (e) {}
+    }
+
+    return false;
   },
 
   resolveSessionMobile() {
@@ -140,7 +251,6 @@ const ProfilePage = {
     const cleanStr = String(rawDob).trim().replace(/^'/, '');
     if (!cleanStr || cleanStr.toLowerCase() === 'undefined' || cleanStr.toLowerCase() === 'null') return '';
 
-    // Already YYYY-MM-DD (keep exact day without timezone shift)
     const ymdMatch = cleanStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
     if (ymdMatch) {
       const y = ymdMatch[1];
@@ -149,7 +259,6 @@ const ProfilePage = {
       return `${y}-${m}-${d}`;
     }
 
-    // DD/MM/YYYY or DD-MM-YYYY
     const dmyMatch = cleanStr.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
     if (dmyMatch) {
       const d = String(Number(dmyMatch[1])).padStart(2, '0');
@@ -726,8 +835,9 @@ const ProfilePage = {
     const bloodEl = document.getElementById('self-view-blood');
     const addressEl = document.getElementById('self-view-address');
     const locEl = document.getElementById('self-view-location');
+    const bannerTitleEl = document.getElementById('banner-account-title');
+    const bannerCrownEl = document.getElementById('banner-vip-crown');
     const bannerSubEl = document.getElementById('banner-account-sub');
-    const menuProfileSubEl = document.getElementById('menu-profile-sub');
 
     const rawName = (u.name && u.name.trim()) ? u.name.trim() : '';
     const displayName = rawName ? this.formatFullName(u.salutation, rawName) : 'Customer Account';
@@ -736,8 +846,14 @@ const ProfilePage = {
 
     if (nameEl) nameEl.innerHTML = isSelfVip ? `${safeName} 👑` : safeName;
     if (avatarEl) avatarEl.textContent = (rawName || displayName).charAt(0).toUpperCase();
-    if (bannerSubEl) bannerSubEl.textContent = u.mobile ? `${displayName} • +91 ${u.mobile}` : displayName;
-    if (menuProfileSubEl) menuProfileSubEl.textContent = u.mobile ? `${displayName} • +91 ${u.mobile}` : 'View & edit personal details';
+
+    if (bannerTitleEl) bannerTitleEl.textContent = rawName ? displayName : 'My Account';
+    if (bannerCrownEl) bannerCrownEl.style.display = isSelfVip ? 'inline-flex' : 'none';
+    if (bannerSubEl) {
+      bannerSubEl.textContent = isSelfVip
+        ? 'VIP Member • Manage family & membership'
+        : 'Manage family & membership';
+    }
 
     if (relationSubEl) {
       relationSubEl.textContent = isSelfVip
@@ -827,8 +943,18 @@ const ProfilePage = {
         saveBtn.textContent = 'Saving...';
       }
 
+      const previousMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
+      const activeMobile = mobile || previousMobile;
+
+      if (activeMobile && /^[6-9]\d{9}$/.test(activeMobile) && activeMobile !== previousMobile) {
+        const isInOtherFamily = await this.checkIfInOtherFamilyMember(activeMobile, previousMobile);
+        if (isInOtherFamily) {
+          this.safeShowToast(this.FAMILY_CONFLICT_MSG, 'error');
+          return;
+        }
+      }
+
       const calculatedAge = this.calculateAge(dob);
-      const activeMobile = mobile || this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
 
       this.currentUser = {
         ...this.currentUser,
@@ -1088,6 +1214,16 @@ const ProfilePage = {
         return;
       }
 
+      const accountConflict = await this.checkIfIndividualAccount(mobile, activeMobile);
+      if (accountConflict === 'SELF') {
+        this.safeShowToast('Primary account mobile cannot be added as a family member.', 'error');
+        return;
+      }
+      if (accountConflict) {
+        this.safeShowToast(this.INDIVIDUAL_CONFLICT_MSG, 'error');
+        return;
+      }
+
       const activeName = (this.currentUser && this.currentUser.name && this.currentUser.name.trim()) ? this.currentUser.name : 'Customer Account';
       const activeUserId = (this.currentUser && this.currentUser.userId) || ('SCD_' + activeMobile);
 
@@ -1193,8 +1329,18 @@ const ProfilePage = {
       if (typeof Auth !== 'undefined' && Auth.logout) {
         Auth.logout();
       } else {
-        localStorage.clear();
-        window.location.reload();
+        [
+          'selfcare_active_user',
+          'selfcare_customer_profile',
+          'selfcare_auth_token',
+          'selfcare_user_role',
+          'selfcare_permanent_user',
+          'selfcare_user_session',
+          'selfcare_cart',
+          'cart',
+          'selfcare_family_members'
+        ].forEach(k => localStorage.removeItem(k));
+        window.location.replace('login.html?logout=true');
       }
     }
   },
@@ -1240,7 +1386,7 @@ const ProfilePage = {
     let count = 0;
     try {
       const parsed = JSON.parse(raw);
-      count = Array.isArray(parsed) ? parsed.length : 0;
+      count = Array.isArray(parsed) ? parsed.filter(i => i && !i.isExistingLocked).length : 0;
     } catch (e) {}
 
     badges.forEach(b => {

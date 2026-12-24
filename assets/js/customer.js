@@ -1,11 +1,11 @@
 /* file: assets/js/customer.js */
 /**
- * Selfcare Diagnostics - Customer Dashboard JS v9.5.0
+ * Selfcare Diagnostics - Customer Dashboard JS v9.5.1
  * Features:
  * 1. Customer Bell (🔔) Notification Center: Reflects all live Diagnostics process stages
- *    (Booking Confirmed, Phlebotomist Assigned + OTP, Sample Collected, Cold-Chain Transit, NABL Report Ready)
+ *    (Booking Confirmed, Phlebotomist Assigned + OTP, Sample Collected, Cold-Chain Transit, Branded Report Ready)
  *    with unread badge count, live cloud sync, and tap-to-open booking tracker.
- * 2. Smart Auth Deep-Linking: Redirects non-logged-in users to Login first, then auto-restores package modal.
+ * 2. Smart Auth Deep-Linking: Redirects non-logged-in users to login.html first, then auto-restores package modal.
  * 3. Add-on Booking Lock Guard & Multi-Patient Isolated Cart.
  * 4. Mobile Web Share API & Interactive Auto-Slide Carousel.
  */
@@ -24,7 +24,7 @@ const CustomerDashboard = {
 
         if (hasDeepLink) {
           localStorage.setItem('scd_pending_share_url', window.location.href);
-          window.location.replace('index.html?redirect=' + encodeURIComponent(window.location.href));
+          window.location.replace('login.html?redirect=' + encodeURIComponent(window.location.href));
           return;
         }
       }
@@ -91,13 +91,57 @@ const CustomerDashboard = {
     return String(raw).replace(/\D/g, '').slice(-10);
   },
 
+  isNonBrandedMarker(val) {
+    const s = String(val || '').toLowerCase().trim();
+    if (!s) return false;
+    return (
+      s.includes('no branded') ||
+      s.includes('non-branded') ||
+      s.includes('non branded') ||
+      s.includes('nonbranded') ||
+      s.includes('unbranded') ||
+      s.includes('nobrand') ||
+      s.includes('no_brand')
+    );
+  },
+
+  hasBrandedReport(b) {
+    if (!b) return false;
+    const explicit =
+      b.brandedReportUrl ||
+      b.branded_report_url ||
+      b.brandedPdfUrl ||
+      b.brandedUrl ||
+      '';
+    if (explicit && String(explicit).trim() !== '' && !this.isNonBrandedMarker(explicit)) {
+      return true;
+    }
+
+    const nested = b.healthRecords || b.reportsList || b.reportFiles;
+    if (Array.isArray(nested)) {
+      const found = nested.some(it => {
+        if (!it) return false;
+        const t = String(it.reportType || it.brandType || it.type || it.label || it.name || '');
+        const u = String(it.url || it.reportUrl || it.pdfUrl || '');
+        if (!u || this.isNonBrandedMarker(t) || this.isNonBrandedMarker(u)) return false;
+        return t.toLowerCase().includes('branded') || u.toLowerCase().includes('branded');
+      });
+      if (found) return true;
+    }
+
+    const typeFlag = String(b.reportType || b.brandType || b.pdfType || b.reportCategory || b.reportLabel || b.fileName || '');
+    if (this.isNonBrandedMarker(typeFlag)) return false;
+
+    const fallback = String(b.reportUrl || b.reportPdfUrl || b.pdfUrl || '').trim();
+    return Boolean(fallback && !this.isNonBrandedMarker(fallback));
+  },
+
   getBookingStageNumber(b) {
-    if (b.currentStage) return Number(b.currentStage);
+    if (this.hasBrandedReport(b)) return 5;
     const s = String(b.bookingStatus || '').toUpperCase();
-    if (s.includes('REPORT') || s.includes('COMPLETED')) return 5;
-    if (s.includes('TRANSIT') || s.includes('IN_LAB')) return 4;
-    if (s.includes('SAMPLE_COLLECTED') || s.includes('DRAWN')) return 3;
+    if (s.includes('SAMPLE_COLLECTED') || s.includes('DRAWN') || s.includes('TRANSIT') || s.includes('IN_LAB')) return 4;
     if (s.includes('ASSIGNED') || s.includes('IN_PROGRESS')) return 2;
+    if (b.currentStage) return Math.min(4, Number(b.currentStage));
     return 1;
   },
 
@@ -116,14 +160,14 @@ const CustomerDashboard = {
           { stg: 2, icon: '🏥', title: 'Lab Check-In Ready', desc: `Visit diagnostic counter for ${pName} (${b.bookingId})` },
           { stg: 3, icon: '🩸', title: 'Sample Collected at Lab', desc: `${pName}'s sample drawn and barcoded (${b.bookingId})` },
           { stg: 4, icon: '🔬', title: 'Clinical Analyzer Testing', desc: `NABL quality testing in progress for ${pName}` },
-          { stg: 5, icon: '📄', title: 'Certified NABL Report Ready', desc: `Download ${pName}'s official lab report now!` }
+          { stg: 5, icon: '📄', title: 'Certified Branded Report Ready', desc: `Download ${pName}'s official branded report now!` }
         ]
       : [
           { stg: 1, icon: '✅', title: 'Booking Confirmed', desc: `${pName} (${b.bookingId}) • ${slot}${otp ? ` • OTP: ${otp}` : ''}` },
           { stg: 2, icon: '🛵', title: 'Phlebotomist Assigned', desc: `Technician assigned for ${pName}'s home pickup${otp ? ` • Share OTP: ${otp}` : ''}` },
           { stg: 3, icon: '🩸', title: 'Doorstep Sample Collected', desc: `${pName}'s sample collected safely (${b.bookingId})` },
           { stg: 4, icon: '❄️', title: 'Cold-Chain Transit to Lab', desc: `${pName}'s sample transported at 2°C–8°C to lab` },
-          { stg: 5, icon: '📄', title: 'Certified NABL Report Ready', desc: `${pName}'s lab report is ready! Tap to view.` }
+          { stg: 5, icon: '📄', title: 'Certified Branded Report Ready', desc: `${pName}'s branded report is ready! Tap to view.` }
         ];
 
     return catalog
@@ -148,6 +192,7 @@ const CustomerDashboard = {
     const map = new Map();
     const keys = [
       cleanMobile ? `selfcare_bookings_${cleanMobile}` : null,
+      'selfcare_bookings_db',
       'selfcare_recent_bookings',
       'selfcare_all_bookings',
       'selfcare_customer_bookings'
@@ -288,7 +333,7 @@ const CustomerDashboard = {
         <div style="padding:14px 16px; border-bottom:1px solid #E2E8F0; display:flex; justify-content:space-between; align-items:center;">
           <div>
             <strong style="font-size:14.5px; color:#045D49; display:block;">🔔 Live Diagnostics Notifications</strong>
-            <span style="font-size:10.5px; color:#64748B;">Real-time updates from booking to NABL report</span>
+            <span style="font-size:10.5px; color:#64748B;">Real-time updates from booking to branded report</span>
           </div>
           <button type="button" onclick="document.getElementById('scd-bell-modal').style.display='none'" style="width:30px; height:30px; border-radius:50%; border:1px solid #CBD5E1; background:#F8FAFC; font-weight:900; cursor:pointer;">✕</button>
         </div>
@@ -643,7 +688,7 @@ const CustomerDashboard = {
         }
       } catch (e) {}
     }
-    
+
     let cart = this.getCart();
     const isAdded = this.isItemInCart(itemId, itemCode, itemName);
 
@@ -750,7 +795,7 @@ const CustomerDashboard = {
   getFastingDetails(pkg) {
     const prep = String(pkg.Preparation || pkg.Description || '').toLowerCase();
     const isFasting = Boolean(pkg.FastingRequired) || (prep.includes('fasting') && !prep.includes('no fasting') && !prep.includes('non fasting'));
-    
+
     if (isFasting) {
       const match = prep.match(/(\d+\s*[-–to]\s*\d+|\d+)\s*(hrs|hours|hour)/i);
       const duration = match ? match[0] : '10 - 12 Hours';
@@ -774,7 +819,7 @@ const CustomerDashboard = {
     if (typeof window !== 'undefined' && window.location) {
       const host = window.location.hostname;
       const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '' || window.location.protocol === 'file:';
-      
+
       if (isLocal) {
         return 'https://selfcarediagnostics.in';
       }
@@ -905,7 +950,7 @@ const CustomerDashboard = {
       const listItems = paramItems.slice(0, displayLimit).map((item, idx) => `  ${idx + 1}. ${item}`);
       const remaining = paramItems.length - displayLimit;
       const moreText = remaining > 0 ? `\n  ➕ ... matrum innum ${remaining} parameters` : '';
-      
+
       detailsSection = `\n📋 *Included Parameters & Tests:*\n${listItems.join('\n')}${moreText}\n`;
     }
 
@@ -1150,6 +1195,21 @@ const CustomerDashboard = {
     if (totalSlides <= 1) return;
 
     const sliderBox = track.closest('.single-slider-box') || track.parentElement;
+    const dotsContainer = document.getElementById('singleSliderDots');
+
+    if (dotsContainer) {
+      dotsContainer.innerHTML = Array.from({ length: totalSlides }, (_, i) =>
+        `<span class="slider-dot${i === 0 ? ' active' : ''}"></span>`
+      ).join('');
+    }
+
+    const updateDots = (idx) => {
+      if (!dotsContainer) return;
+      dotsContainer.querySelectorAll('.slider-dot').forEach((d, i) => {
+        d.classList.toggle('active', i === idx);
+      });
+    };
+
     track.style.transition = 'transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)';
     track.style.touchAction = 'pan-y';
 
@@ -1157,6 +1217,7 @@ const CustomerDashboard = {
       currentSlide = (index + totalSlides) % totalSlides;
       track.style.transition = 'transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)';
       track.style.transform = `translateX(-${currentSlide * 100}%)`;
+      updateDots(currentSlide);
     };
 
     const startSliding = () => {

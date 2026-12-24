@@ -1,6 +1,6 @@
 /* file: assets/js/utils.js */
 /**
- * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.1
+ * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.2
  * Verified against live database:
  * - VIP Membership Expiry Engine & Independent Per-Person Crown (👑) Validator
  * - Allows family member VIP status even if primary user is regular
@@ -268,9 +268,6 @@ const ConflictValidator = {
     return name.includes('RETICULOCYTE') || code.includes('RETIC') || code === 'T0015' || code === 'SCDT0015';
   },
 
-  // ==========================================================
-  // GTT / OGTT / GCT DETECTOR (Glucose Tolerance Tests)
-  // ==========================================================
   isGlucoseToleranceTest(item) {
     if (!item) return false;
     const name = String(item.TestName || item.PackageName || item.name || '').toUpperCase();
@@ -291,13 +288,9 @@ const ConflictValidator = {
   isUrineItem(item) {
     if (!item) return false;
     if (this.isPackage(item)) return false;
-
-    // GTT / OGTT / GCT is a specialized blood tolerance test, NOT a routine urine analysis
     if (this.isGlucoseToleranceTest(item)) return false;
 
     const name = String(item.TestName || item.PackageName || item.name || '').toUpperCase();
-
-    // Urine Culture, Pregnancy (UPT) routine urine analysis உடன் மோதக்கூடாது
     if (name.includes('CULTURE') || name.includes('PREGNANCY') || name.includes('UPT')) {
       return false;
     }
@@ -372,7 +365,6 @@ const ConflictValidator = {
     if (!paramClean || !targetClean) return false;
     if (paramClean === targetClean) return true;
 
-    // Prevent Total T3/T4 or T3/T4 from falsely blocking Free T3/Free T4 (and vice versa)
     const targetHasFree = /\bfree\b/i.test(targetClean);
     const paramHasFree = /\bfree\b/i.test(paramClean);
     if (targetHasFree !== paramHasFree) {
@@ -634,7 +626,6 @@ const ConflictValidator = {
     }
 
     const isNewGtt = this.isGlucoseToleranceTest(newItem);
-
     const isNewRbs = this.isBloodSugarTest(newItem, 'rbs');
     const isNewFbs = this.isBloodSugarTest(newItem, 'fbs');
     const isNewPpbs = this.isBloodSugarTest(newItem, 'ppbs');
@@ -701,8 +692,6 @@ const ConflictValidator = {
       const isNewUrine = this.isUrineItem(newItem);
       const isCartUrine = this.isUrineItem(cartItem);
 
-      // 🛡️ STRICT CLINICAL EXEMPTION:
-      // GTT / OGTT / GCT and Urine Complete Analysis have ZERO conflict. Allow simultaneous booking.
       if ((isNewGtt && isCartUrine) || (isCartGtt && isNewUrine)) {
         continue;
       }

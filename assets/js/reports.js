@@ -1,13 +1,12 @@
 /* file: assets/js/reports.js */
 /**
- * Selfcare Diagnostics - Real Health Records Engine v5.1.0
+ * Selfcare Diagnostics - Real Health Records Engine v7.0.1
  * Features:
- * 1. STRICT STAGE 5 FILTER: Reports appear in the Reports tab ONLY when 
- *    the booking reaches "Certified NABL Report Ready" (Stage 5 / Completed / Report Ready).
- * 2. ZERO DUMMY/MOCK DATA: Strictly blocks premature/fake medical parameters when sample is not tested.
- * 3. Multi-tenant Family Vault Awareness with VIP Membership & 👑 Crown Engine.
- * 4. Automatic clean empty state when no verified reports exist for the selected patient.
- * 5. Live Google Sheets Backend Sync via Api.getBookingsByPatient.
+ * 1. STRICT STAGE 5 FILTER: Reports show ONLY when status is Report Ready / Completed.
+ * 2. STRICT BRANDED REPORT ONLY: Filters out "no branded" / "non-branded" / "unbranded" reports.
+ *    Only Branded Report URL is shown and downloadable.
+ * 3. Direct pdf.html Redirection: Clicking "Download Report" opens pdf.html with booking & report params.
+ * 4. Booking Page Sync: Reads real bookings & health records for self + family members.
  */
 
 const ReportsPage = {
@@ -34,16 +33,6 @@ const ReportsPage = {
     }[m]));
   },
 
-  safeFormatCurrency(amt) {
-    if (typeof Utils !== 'undefined' && Utils.formatCurrency) {
-      return Utils.formatCurrency(amt);
-    }
-    return '₹' + Math.round(Number(amt) || 0).toLocaleString('en-IN');
-  },
-
-  /**
-   * Helper: Check if specific patient or primary user has active VIP status
-   */
   isVipPatient(patient) {
     if (!patient) return false;
     if (typeof App !== 'undefined' && App.isVipActive) {
@@ -57,7 +46,82 @@ const ReportsPage = {
   },
 
   /**
-   * Helper: Determines if a booking has ACTUALLY reached Certified NABL Report Ready status
+   * Determines if a text value indicates a NON-branded report
+   */
+  isNonBrandedMarker(val) {
+    const s = String(val || '').toLowerCase().trim();
+    if (!s) return false;
+    return (
+      s.includes('no branded') ||
+      s.includes('non-branded') ||
+      s.includes('non branded') ||
+      s.includes('nonbranded') ||
+      s.includes('unbranded') ||
+      s.includes('nobrand') ||
+      s.includes('no_brand')
+    );
+  },
+
+  /**
+   * Extracts ONLY the Branded Report URL from a booking/health record object.
+   * Returns empty string if only a non-branded report exists.
+   */
+  getBrandedReportUrl(record) {
+    if (!record) return '';
+
+    // 1. Direct explicit branded fields (highest priority)
+    const explicitBranded =
+      record.brandedReportUrl ||
+      record.branded_report_url ||
+      record.brandedPdfUrl ||
+      record.brandedUrl ||
+      '';
+
+    if (explicitBranded && String(explicitBranded).trim() !== '' && !this.isNonBrandedMarker(explicitBranded)) {
+      return String(explicitBranded).trim();
+    }
+
+    // 2. Check nested healthRecords / reports array if present
+    const nestedList = record.healthRecords || record.reportsList || record.reportFiles;
+    if (Array.isArray(nestedList)) {
+      const brandedEntry = nestedList.find(item => {
+        if (!item) return false;
+        const typeStr = String(item.reportType || item.brandType || item.type || item.label || item.name || '');
+        const urlStr = String(item.url || item.reportUrl || item.pdfUrl || '');
+        if (!urlStr) return false;
+        if (this.isNonBrandedMarker(typeStr) || this.isNonBrandedMarker(urlStr)) return false;
+        return typeStr.toLowerCase().includes('branded') || urlStr.toLowerCase().includes('branded');
+      });
+      if (brandedEntry) {
+        return String(brandedEntry.url || brandedEntry.reportUrl || brandedEntry.pdfUrl || '').trim();
+      }
+    }
+
+    // 3. Fallback to generic reportUrl ONLY if it is NOT marked as non-branded
+    const typeFlag = String(
+      record.reportType ||
+      record.brandType ||
+      record.pdfType ||
+      record.reportCategory ||
+      record.reportLabel ||
+      record.fileName ||
+      ''
+    );
+
+    if (this.isNonBrandedMarker(typeFlag)) {
+      return '';
+    }
+
+    const fallbackUrl = String(record.reportUrl || record.reportPdfUrl || record.pdfUrl || '').trim();
+    if (!fallbackUrl || this.isNonBrandedMarker(fallbackUrl)) {
+      return '';
+    }
+
+    return fallbackUrl;
+  },
+
+  /**
+   * Determines if a booking has reached Report Ready AND has a valid Branded Report
    */
   isReportCertifiedReady(booking) {
     if (!booking) return false;
@@ -65,21 +129,20 @@ const ReportsPage = {
     const stage = Number(booking.currentStage || 0);
     const bStatus = String(booking.bookingStatus || '').toUpperCase();
     const rStatus = String(booking.reportStatus || '').toUpperCase();
-    const hasReportUrl = Boolean(booking.reportUrl && String(booking.reportUrl).trim() !== '');
+    const brandedUrl = this.getBrandedReportUrl(booking);
 
-    return (
+    const isStageReady = (
       stage === 5 ||
       bStatus === 'COMPLETED' ||
       bStatus.includes('REPORT_READY') ||
       rStatus === 'REPORT READY' ||
       rStatus.includes('READY') ||
-      hasReportUrl
+      Boolean(brandedUrl)
     );
+
+    return isStageReady && Boolean(brandedUrl);
   },
 
-  /**
-   * Reads genuine user profiles and ONLY certified completed lab reports
-   */
   loadRealProfilesAndReports() {
     let selfName = 'Customer (Self)';
     let selfGender = 'Not Specified';
@@ -112,7 +175,6 @@ const ReportsPage = {
       currentMobile = localStorage.getItem('selfcare_active_user') || '';
     }
 
-    // Primary User VIP verification
     let isPrimaryVip = false;
     if (typeof App !== 'undefined' && App.isVipActive) {
       isPrimaryVip = App.isVipActive();
@@ -130,7 +192,6 @@ const ReportsPage = {
       }
     }
 
-    // 1. Initialize primary real customer with VIP status
     const realPatients = [
       {
         id: 'self',
@@ -144,15 +205,9 @@ const ReportsPage = {
       }
     ];
 
-    // 2. Read real family members from storage with VIP status
     try {
-      let famStored = null;
-      if (currentMobile) {
-        famStored = localStorage.getItem(`selfcare_family_${currentMobile}`);
-      }
-      if (!famStored) {
-        famStored = localStorage.getItem('selfcare_family_members');
-      }
+      let famStored = currentMobile ? localStorage.getItem(`selfcare_family_${currentMobile}`) : null;
+      if (!famStored) famStored = localStorage.getItem('selfcare_family_members');
 
       if (famStored) {
         const famList = JSON.parse(famStored);
@@ -176,30 +231,53 @@ const ReportsPage = {
       }
     } catch (e) {}
 
-    // 3. Read true bookings from storage
+    // Collect bookings from booking page storage (including selfcare_bookings_db)
     let allStoredBookings = [];
-    try {
-      const b1 = localStorage.getItem('selfcare_recent_bookings');
-      const b2 = localStorage.getItem('selfcare_all_bookings');
-      if (b1) allStoredBookings = allStoredBookings.concat(JSON.parse(b1));
-      if (b2) allStoredBookings = allStoredBookings.concat(JSON.parse(b2));
-    } catch (e) {}
+    const storageKeys = [
+      currentMobile ? `selfcare_bookings_${currentMobile}` : null,
+      'selfcare_bookings_db',
+      'selfcare_recent_bookings',
+      'selfcare_all_bookings',
+      'selfcare_health_records'
+    ].filter(Boolean);
 
-    // Deduplicate bookings by bookingId
+    storageKeys.forEach(key => {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          allStoredBookings = allStoredBookings.concat(parsed);
+        }
+      } catch (e) {}
+    });
+
+    // Deduplicate by bookingId (preferring records that contain a branded URL)
     const uniqueBookingsMap = new Map();
     allStoredBookings.forEach(item => {
-      if (item && item.bookingId && !uniqueBookingsMap.has(item.bookingId)) {
+      if (!item || !item.bookingId) return;
+      const existing = uniqueBookingsMap.get(item.bookingId);
+      if (!existing) {
         uniqueBookingsMap.set(item.bookingId, item);
+      } else {
+        const existingBranded = this.getBrandedReportUrl(existing);
+        const currentBranded = this.getBrandedReportUrl(item);
+        if (!existingBranded && currentBranded) {
+          uniqueBookingsMap.set(item.bookingId, { ...existing, ...item });
+        } else {
+          uniqueBookingsMap.set(item.bookingId, { ...item, ...existing });
+        }
       }
     });
 
     const uniqueBookings = Array.from(uniqueBookingsMap.values());
 
-    // 4. Attach reports ONLY IF the booking has reached Certified NABL Report Ready
+    // Attach ONLY Branded Reports that are ready
     uniqueBookings.forEach(booking => {
-      if (!this.isReportCertifiedReady(booking)) {
-        return;
-      }
+      if (!this.isReportCertifiedReady(booking)) return;
+
+      const brandedUrl = this.getBrandedReportUrl(booking);
+      if (!brandedUrl) return;
 
       const pName = (booking.patientName || selfName).trim().toLowerCase();
       const pId = String(booking.patientId || '').trim().toLowerCase();
@@ -232,17 +310,19 @@ const ReportsPage = {
 
         const reportTitle = (Array.isArray(itemsList) && itemsList.length > 0)
           ? itemsList.map(i => i.name || i.TestName || i.PackageName).join(' + ')
-          : 'Diagnostic Health Checkup';
+          : (booking.testName || booking.packageName || 'Diagnostic Health Checkup');
 
         const parameters = Array.isArray(booking.parameters) ? booking.parameters : [];
 
         targetPatient.reports.push({
           id: `REP_${booking.bookingId}`,
           bookingId: booking.bookingId,
+          patientName: targetPatient.name,
           title: reportTitle,
           date: booking.collectionDate || booking.date || 'Certified Checkup',
           timestamp: booking.timestamp || new Date(booking.collectionDate || Date.now()).getTime(),
-          reportUrl: booking.reportUrl || '',
+          reportUrl: brandedUrl,
+          reportType: 'Branded Report',
           doctor: booking.doctor || 'Chief Pathologist (NABL)',
           parameters: parameters
         });
@@ -278,10 +358,16 @@ const ReportsPage = {
         } catch (e) {}
 
         const map = new Map();
-        liveBookings.forEach(b => map.set(b.bookingId, b));
-        existing.forEach(b => { if (!map.has(b.bookingId)) map.set(b.bookingId, b); });
+        existing.forEach(b => { if (b && b.bookingId) map.set(b.bookingId, b); });
+        liveBookings.forEach(b => {
+          if (!b || !b.bookingId) return;
+          const prev = map.get(b.bookingId) || {};
+          map.set(b.bookingId, { ...prev, ...b });
+        });
 
-        localStorage.setItem('selfcare_recent_bookings', JSON.stringify(Array.from(map.values())));
+        const merged = Array.from(map.values());
+        localStorage.setItem('selfcare_recent_bookings', JSON.stringify(merged));
+        localStorage.setItem(`selfcare_bookings_${String(mobile).replace(/\D/g, '').slice(-10)}`, JSON.stringify(merged));
         this.loadRealProfilesAndReports();
         this.renderPatientChips();
         this.evaluatePatientRecords();
@@ -298,18 +384,19 @@ const ReportsPage = {
     container.innerHTML = this.patientsList.map((p, idx) => {
       const initial = (p.name || 'P').charAt(0).toUpperCase();
       const hasVipCrown = this.isVipPatient(p);
+      const reportCount = (p.reports || []).length;
 
       return `
         <div class="patient-chip ${idx === this.selectedPatientIndex ? 'active' : ''}" 
              onclick="ReportsPage.selectPatient(${idx})">
           <div class="chip-avatar" style="position: relative;">
             ${initial}
-            ${hasVipCrown ? '<span class="crown-avatar-badge" style="position:absolute; top:-7px; right:-7px; font-size:13px; filter:drop-shadow(0 1px 2px rgba(245,158,11,0.6));" title="VIP Member">👑</span>' : ''}
+            ${hasVipCrown ? '<span style="position:absolute; top:-7px; right:-7px; font-size:12px;">👑</span>' : ''}
           </div>
           <div class="chip-info">
             <span class="chip-name">
               ${this.safeEscape(p.name)}
-              ${hasVipCrown ? '<span class="vip-crown-badge" style="margin-left:4px; font-size:13px;" title="VIP Member">👑</span>' : ''}
+              ${reportCount > 0 ? `<span style="margin-left:4px; font-size:9px; padding:1px 5px; border-radius:99px; background:${idx === this.selectedPatientIndex ? 'rgba(255,255,255,0.25)' : '#D1FAE5'}; color:${idx === this.selectedPatientIndex ? '#FFF' : '#065F46'};">${reportCount}</span>` : ''}
             </span>
             <span class="chip-relation">
               ${hasVipCrown ? '⭐ VIP Member' : this.safeEscape(p.relation)}
@@ -337,9 +424,9 @@ const ReportsPage = {
         emptyState.style.display = 'flex';
         const titleEl = document.getElementById('empty-state-title');
         const descEl = document.getElementById('empty-state-desc');
-        if (titleEl) titleEl.textContent = `No Certified Reports for ${patient ? patient.name : 'Patient'}`;
+        if (titleEl) titleEl.textContent = `No Branded Reports Ready for ${patient ? patient.name : 'Patient'}`;
         if (descEl) {
-          descEl.textContent = `There are no completed lab reports available for ${patient ? patient.name : 'this member'} yet. Once your sample collection and clinical testing reach "Certified NABL Report Ready", your verified medical records will appear here.`;
+          descEl.textContent = `Once your booking for ${patient ? patient.name : 'this member'} reaches "Report Ready" and the official branded PDF is saved to health records, the Download Report button will appear here automatically.`;
         }
       }
       return;
@@ -352,6 +439,8 @@ const ReportsPage = {
     const latestReport = reports[0];
     const previousReport = reports.length > 1 ? reports[1] : null;
 
+    this.renderReportsHistory(patient);
+
     const comparisonSection = document.getElementById('comparison-section');
     const bannerBox = document.getElementById('trend-highlight-banner');
     const overallBadge = document.getElementById('overall-trend-badge');
@@ -362,19 +451,14 @@ const ReportsPage = {
     if (previousReport && comparisonSection && hasRealParams && previousReport.parameters && previousReport.parameters.length > 0) {
       comparisonSection.style.display = 'block';
       document.getElementById('patient-comparison-title').textContent = `${patient.name}'s Health Progress`;
-      document.getElementById('comparison-date-range').textContent = 
-        `Comparing Checkups: ${previousReport.date} vs ${latestReport.date}`;
+      document.getElementById('comparison-date-range').textContent = `Comparing: ${previousReport.date} vs ${latestReport.date}`;
 
       const comparisonResults = this.compareTwoReports(previousReport, latestReport);
       this.renderComparisonUI(patient.name, comparisonResults, bannerBox, overallBadge, paramsContainer);
     } else if (comparisonSection) {
-      document.getElementById('patient-comparison-title').textContent = `${patient.name}'s Verified Report`;
+      document.getElementById('patient-comparison-title').textContent = `${patient.name}'s Latest Checkup`;
       document.getElementById('comparison-date-range').textContent = `Certified on ${latestReport.date}`;
-      if (overallBadge) {
-        overallBadge.textContent = 'NABL Authenticated';
-        overallBadge.style.background = '#ECFDF5';
-        overallBadge.style.color = '#047857';
-      }
+      if (overallBadge) overallBadge.textContent = 'Branded Verified';
 
       if (bannerBox) {
         bannerBox.className = 'trend-alert-banner stable';
@@ -382,8 +466,8 @@ const ReportsPage = {
         bannerBox.innerHTML = `
           <div class="banner-icon">📄</div>
           <div class="banner-content">
-            <strong>Certified Lab Report Ready for ${this.safeEscape(patient.name)}</strong>
-            <p>Your diagnostic evaluation is complete. Tap "Download PDF" below to view the official verified medical test results.</p>
+            <strong>Official Branded Report Ready for ${this.safeEscape(patient.name)}</strong>
+            <p>Tap "Download Report" above to open and download your certified PDF via PDF viewer.</p>
           </div>
         `;
       }
@@ -407,8 +491,8 @@ const ReportsPage = {
           `).join('');
         } else {
           paramsContainer.innerHTML = `
-            <div style="padding:14px; text-align:center; background:#F8FAFC; border:1px dashed #CBD5E1; border-radius:10px; font-size:12px; color:#475569;">
-              Official NABL laboratory verification complete. Full clinical parameter breakdown is available inside your signed PDF report.
+            <div style="padding:12px; text-align:center; background:#F4FAF8; border:1px dashed #A7F3D0; border-radius:12px; font-size:11.5px; color:#4A665E;">
+              Full clinical parameter breakdown is available inside your downloaded Branded PDF report.
             </div>
           `;
         }
@@ -416,13 +500,11 @@ const ReportsPage = {
     }
 
     this.renderLifestyleAdvisory(patient, latestReport);
-    this.renderReportsHistory(patient);
   },
 
   compareTwoReports(prevReport, latestReport) {
     const prevParams = prevReport.parameters || [];
     const latestParams = latestReport.parameters || [];
-
     const comparisons = [];
     let hasImprovement = false;
     let hasElevation = false;
@@ -432,26 +514,19 @@ const ReportsPage = {
       if (matchPrev) {
         const valPrev = parseFloat(matchPrev.value);
         const valLatest = parseFloat(latestP.value);
-
         if (!isNaN(valPrev) && !isNaN(valLatest)) {
           const delta = (valLatest - valPrev).toFixed(1);
           const isReduced = delta < 0;
           const isIncreased = delta > 0;
-
           const isFavorableReduction = isReduced && (
             latestP.name.toLowerCase().includes('hba1c') ||
             latestP.name.toLowerCase().includes('glucose') ||
             latestP.name.toLowerCase().includes('sugar') ||
             latestP.name.toLowerCase().includes('cholesterol')
           );
-
           const isFavorableIncrease = isIncreased && latestP.name.toLowerCase().includes('hemoglobin');
-
-          if (isFavorableReduction || isFavorableIncrease) {
-            hasImprovement = true;
-          } else if (isIncreased && (latestP.name.toLowerCase().includes('hba1c') || latestP.name.toLowerCase().includes('sugar'))) {
-            hasElevation = true;
-          }
+          if (isFavorableReduction || isFavorableIncrease) hasImprovement = true;
+          else if (isIncreased && (latestP.name.toLowerCase().includes('hba1c') || latestP.name.toLowerCase().includes('sugar'))) hasElevation = true;
 
           comparisons.push({
             name: latestP.name,
@@ -460,86 +535,40 @@ const ReportsPage = {
             prevVal: valPrev,
             latestVal: valLatest,
             delta: Math.abs(delta),
-            isReduced: isReduced,
+            isReduced,
             isFavorable: isFavorableReduction || isFavorableIncrease
           });
         }
       }
     });
 
-    return {
-      items: comparisons,
-      hasImprovement: hasImprovement,
-      hasElevation: hasElevation
-    };
+    return { items: comparisons, hasImprovement, hasElevation };
   },
 
   renderComparisonUI(patientName, comparisonResults, bannerBox, overallBadge, paramsContainer) {
     const { items, hasImprovement, hasElevation } = comparisonResults;
-
     if (!paramsContainer) return;
-
     if (items.length === 0) {
       if (bannerBox) bannerBox.style.display = 'none';
-      paramsContainer.innerHTML = `<p style="font-size:11px; color:#536E66; padding:8px;">Different diagnostic panels booked across visits. Full breakdown available in individual PDF reports.</p>`;
+      paramsContainer.innerHTML = `<p style="font-size:11px; color:#4A665E; padding:8px;">Different panels booked across visits. View individual branded PDFs for full details.</p>`;
       return;
     }
 
     if (bannerBox) bannerBox.style.display = 'flex';
     if (hasImprovement) {
-      if (overallBadge) {
-        overallBadge.textContent = '🌟 Significant Health Improvement';
-        overallBadge.style.color = '#047857';
-        overallBadge.style.background = '#ECFDF5';
-      }
-
+      if (overallBadge) overallBadge.textContent = '🌟 Improved';
       const topImproved = items.find(i => i.isFavorable);
-      const paramText = topImproved ? `${topImproved.name} reduced from ${topImproved.prevVal}${topImproved.unit} to ${topImproved.latestVal}${topImproved.unit}` : 'Key diagnostic vitals have improved';
-
-      if (bannerBox) {
-        bannerBox.className = 'trend-alert-banner improved';
-        bannerBox.innerHTML = `
-          <div class="banner-icon">🎉</div>
-          <div class="banner-content">
-            <strong>Well done, ${this.safeEscape(patientName)}! Your ${paramText}!</strong>
-            <p>Your diagnostic parameters show positive control compared to your previous laboratory checkup.</p>
-          </div>
-        `;
-      }
+      const paramText = topImproved ? `${topImproved.name} reduced from ${topImproved.prevVal}${topImproved.unit} to ${topImproved.latestVal}${topImproved.unit}` : 'Key vitals improved';
+      bannerBox.className = 'trend-alert-banner improved';
+      bannerBox.innerHTML = `<div class="banner-icon">🎉</div><div class="banner-content"><strong>Well done, ${this.safeEscape(patientName)}! Your ${paramText}!</strong><p>Positive control compared to your previous checkup.</p></div>`;
     } else if (hasElevation) {
-      if (overallBadge) {
-        overallBadge.textContent = '⚠️ Attention Required';
-        overallBadge.style.color = '#DC2626';
-        overallBadge.style.background = '#FEF2F2';
-      }
-
-      if (bannerBox) {
-        bannerBox.className = 'trend-alert-banner alert';
-        bannerBox.innerHTML = `
-          <div class="banner-icon">⚠️</div>
-          <div class="banner-content">
-            <strong>Health Alert: Parameter values have elevated since previous test.</strong>
-            <p>We advise adjusting dietary habits and consulting a specialist for regular medical guidance.</p>
-          </div>
-        `;
-      }
+      if (overallBadge) overallBadge.textContent = '⚠️ Attention';
+      bannerBox.className = 'trend-alert-banner alert';
+      bannerBox.innerHTML = `<div class="banner-icon">⚠️</div><div class="banner-content"><strong>Parameter values elevated since previous test.</strong><p>Consider consulting a specialist for medical guidance.</p></div>`;
     } else {
-      if (overallBadge) {
-        overallBadge.textContent = '✓ Healthy & Stable';
-        overallBadge.style.color = '#1E40AF';
-        overallBadge.style.background = '#EFF6FF';
-      }
-
-      if (bannerBox) {
-        bannerBox.className = 'trend-alert-banner stable';
-        bannerBox.innerHTML = `
-          <div class="banner-icon">👍</div>
-          <div class="banner-content">
-            <strong>Parameters Stable & Well Maintained.</strong>
-            <p>Observed laboratory markers remain steady and within safe variations.</p>
-          </div>
-        `;
-      }
+      if (overallBadge) overallBadge.textContent = '✓ Stable';
+      bannerBox.className = 'trend-alert-banner stable';
+      bannerBox.innerHTML = `<div class="banner-icon">👍</div><div class="banner-content"><strong>Parameters Stable & Maintained.</strong><p>Observed markers remain steady.</p></div>`;
     }
 
     paramsContainer.innerHTML = items.map(p => `
@@ -549,19 +578,11 @@ const ReportsPage = {
           <span class="ref-val">Ref: ${p.range} ${p.unit}</span>
         </div>
         <div class="values-compare-flex">
-          <div class="val-col">
-            <span>Previous</span>
-            <strong>${p.prevVal} ${p.unit}</strong>
-          </div>
+          <div class="val-col"><span>Previous</span><strong>${p.prevVal} ${p.unit}</strong></div>
           <div class="trend-arrow-box">
-            <span class="trend-delta-pill ${p.isFavorable ? 'reduced-good' : 'increased-bad'}">
-              ${p.isReduced ? '↓ -' : '↑ +'}${p.delta} ${p.unit}
-            </span>
+            <span class="trend-delta-pill ${p.isFavorable ? 'reduced-good' : 'increased-bad'}">${p.isReduced ? '↓ -' : '↑ +'}${p.delta} ${p.unit}</span>
           </div>
-          <div class="val-col" style="text-align: right;">
-            <span>Latest</span>
-            <strong style="color: ${p.isFavorable ? '#047857' : '#DC2626'};">${p.latestVal} ${p.unit}</strong>
-          </div>
+          <div class="val-col" style="text-align: right;"><span>Latest</span><strong style="color: ${p.isFavorable ? '#047857' : '#DC2626'};">${p.latestVal} ${p.unit}</strong></div>
         </div>
       </div>
     `).join('');
@@ -573,84 +594,44 @@ const ReportsPage = {
     const exerciseText = document.getElementById('exercise-plan-text');
     const docText = document.getElementById('doc-referral-text');
     const docBadge = document.getElementById('doc-specialist-badge');
-
     if (!eatList || !avoidList) return;
 
     const params = report.parameters || [];
-    
-    const isDiabeticRisk = params.some(p => 
+    const isDiabeticRisk = params.some(p =>
       (p.name.toLowerCase().includes('hba1c') && parseFloat(p.value) >= 6.0) ||
       (p.name.toLowerCase().includes('sugar') && parseFloat(p.value) > 100) ||
       (p.name.toLowerCase().includes('glucose') && parseFloat(p.value) > 100)
     );
-
-    const isLipidRisk = params.some(p => 
+    const isLipidRisk = params.some(p =>
       (p.name.toLowerCase().includes('cholesterol') && parseFloat(p.value) >= 195) ||
       (p.name.toLowerCase().includes('triglyceride') && parseFloat(p.value) > 150)
     );
-
-    const isThyroidIssue = params.some(p => 
+    const isThyroidIssue = params.some(p =>
       p.name.toLowerCase().includes('tsh') && (parseFloat(p.value) > 4.5 || parseFloat(p.value) < 0.4)
     );
 
     if (isDiabeticRisk) {
-      eatList.innerHTML = `
-        <li>• Whole millets: Foxtail (Thinai), Little Millet (Samai), Ragi</li>
-        <li>• Soluble fiber greens: Fenugreek (Methi) leaves, Bitter gourd (Pavakkai)</li>
-        <li>• High protein legumes: Boiled sundal, sprouted moong dal, paneer</li>
-        <li>• Low GI fruits: Guava, green apples, fresh berries</li>
-      `;
-      avoidList.innerHTML = `
-        <li>• Polished white rice, maida & bakery white bread</li>
-        <li>• Refined sugar, sweets, packaged fruit beverages</li>
-        <li>• Deep fried snacks (Bajjis, samosas, mixtures)</li>
-        <li>• High-glycemic fruits like mangoes, sapota, ripe bananas</li>
-      `;
-      if (exerciseText) exerciseText.textContent = "30 to 45 minutes of daily brisk walking combined with light Surya Namaskar to boost cellular insulin absorption.";
+      eatList.innerHTML = `<li>• Whole millets: Thinai, Samai, Ragi</li><li>• Methi leaves & Bitter gourd</li><li>• Boiled sundal & sprouted moong</li><li>• Guava & green apples</li>`;
+      avoidList.innerHTML = `<li>• White rice, maida & white bread</li><li>• Refined sugar & sweets</li><li>• Deep fried snacks</li><li>• High-GI fruits (mango, sapota)</li>`;
+      if (exerciseText) exerciseText.textContent = "30–45 minutes of daily brisk walking combined with light Surya Namaskar.";
       if (docText) docText.textContent = "Diabetologist / Consultant Physician";
       if (docBadge) docBadge.textContent = "Diabetology";
     } else if (isLipidRisk) {
-      eatList.innerHTML = `
-        <li>• Soluble oat beta-glucan, chia seeds & flax seeds</li>
-        <li>• 4-5 unsalted almonds & walnuts daily</li>
-        <li>• Steamed garlic pods & fresh curry leaf infusions</li>
-        <li>• Cold-pressed oils in measured limited quantities</li>
-      `;
-      avoidList.innerHTML = `
-        <li>• Commercial trans fats, vanaspati (dalda) & palm oil</li>
-        <li>• Deep fried mutton, red meat & full-fat dairy creams</li>
-        <li>• Re-heated commercial cooking oils & butter cookies</li>
-        <li>• Ultra-processed chips & packaged foods</li>
-      `;
-      if (exerciseText) exerciseText.textContent = "Moderate aerobic cardio (cycling, jogging, or stair climbing) 5 days a week for 30 minutes to improve HDL.";
-      if (docText) docText.textContent = "Cardiologist / General Medicine Specialist";
+      eatList.innerHTML = `<li>• Oats, chia & flax seeds</li><li>• Unsalted almonds & walnuts</li><li>• Garlic & curry leaf infusions</li><li>• Cold-pressed oils (limited)</li>`;
+      avoidList.innerHTML = `<li>• Trans fats & palm oil</li><li>• Deep fried & red meat</li><li>• Full-fat dairy creams</li><li>• Processed packaged chips</li>`;
+      if (exerciseText) exerciseText.textContent = "Moderate cardio 5 days a week for 30 minutes to improve HDL.";
+      if (docText) docText.textContent = "Cardiologist / General Medicine";
       if (docBadge) docBadge.textContent = "Cardiology";
     } else if (isThyroidIssue) {
-      eatList.innerHTML = `
-        <li>• Selenium & Zinc foods: Pumpkin seeds, sunflower seeds, eggs</li>
-        <li>• Cooked vegetables, fiber-rich carrots & cucumbers</li>
-        <li>• Consistent meal timing and adequate iodine intake</li>
-      `;
-      avoidList.innerHTML = `
-        <li>• Raw cruciferous vegetables (raw cabbage, raw cauliflower)</li>
-        <li>• Excess soy products & refined packaged sugars</li>
-        <li>• Late night heavy gluten meals</li>
-      `;
-      if (exerciseText) exerciseText.textContent = "Daily 30 minutes of low-impact walking and thyroid-stimulating yoga (Sarvangasana, Matsyasana).";
+      eatList.innerHTML = `<li>• Pumpkin seeds, sunflower seeds, eggs</li><li>• Cooked carrots & cucumbers</li><li>• Regular meal timing</li>`;
+      avoidList.innerHTML = `<li>• Raw cabbage & raw cauliflower</li><li>• Excess soy & refined sugar</li><li>• Late-night heavy meals</li>`;
+      if (exerciseText) exerciseText.textContent = "Daily 30 minutes of low-impact walking and thyroid-friendly yoga.";
       if (docText) docText.textContent = "Endocrinologist / General Physician";
       if (docBadge) docBadge.textContent = "Endocrinology";
     } else {
-      eatList.innerHTML = `
-        <li>• Seasonal mixed salads, boiled lentils & fresh home-cooked vegetables</li>
-        <li>• Adequate hydration: 2.5 - 3 Litres of clean water daily</li>
-        <li>• Whole food grains and light homemade curd</li>
-      `;
-      avoidList.innerHTML = `
-        <li>• Carbonated soft drinks & artificial sweeteners</li>
-        <li>• Ultra-processed instant noodles & evening oily snacks</li>
-        <li>• Excess table salt & irregular midnight meals</li>
-      `;
-      if (exerciseText) exerciseText.textContent = "Maintain regular active physical movements (aim for 8,000 - 10,000 daily steps) with 7-8 hours of restful sleep.";
+      eatList.innerHTML = `<li>• Seasonal salads, lentils & home-cooked veggies</li><li>• 2.5–3L clean water daily</li><li>• Whole grains & homemade curd</li>`;
+      avoidList.innerHTML = `<li>• Carbonated soft drinks</li><li>• Ultra-processed instant snacks</li><li>• Excess salt & midnight meals</li>`;
+      if (exerciseText) exerciseText.textContent = "Aim for 8,000–10,000 daily steps with 7–8 hours of restful sleep.";
       if (docText) docText.textContent = "General Medicine Physician";
       if (docBadge) docBadge.textContent = "General Medicine";
     }
@@ -661,20 +642,20 @@ const ReportsPage = {
     if (!container) return;
 
     container.innerHTML = (patient.reports || []).map(r => `
-      <div class="report-card animate-fade">
+      <div class="report-card">
         <div class="report-card-top">
           <div>
             <h5>${this.safeEscape(r.title)}</h5>
-            <span>Date: ${r.date} • ID: ${r.bookingId}</span>
+            <span class="report-meta-line">👤 ${this.safeEscape(patient.name)} • 📅 ${this.safeEscape(r.date)} • ID: ${this.safeEscape(r.bookingId)}</span>
           </div>
-          <span style="font-size: 10px; font-weight:800; color:#047857; background:#ECFDF5; padding:3px 7px; border-radius:6px;">NABL Certified</span>
+          <span class="nabl-badge-3d">✓ Branded Report</span>
         </div>
         <div class="report-actions-row">
-          <button type="button" class="btn-view" onclick="ReportsPage.openModal('${r.id}')">
-            👁️ View Parameters
+          <button type="button" class="btn-view" onclick="ReportsPage.openModal('${this.safeEscape(r.id)}')">
+            👁️ View Summary
           </button>
-          <button type="button" class="btn-pdf" onclick="ReportsPage.downloadPdf('${this.safeEscape(r.title)}', '${r.bookingId}', '${this.safeEscape(r.reportUrl || '')}')">
-            📥 Download PDF
+          <button type="button" class="btn-pdf" onclick="ReportsPage.downloadPdf('${this.safeEscape(r.title)}', '${this.safeEscape(r.bookingId)}', '${this.safeEscape(r.reportUrl)}', '${this.safeEscape(patient.name)}')">
+            📥 Download Report
           </button>
         </div>
       </div>
@@ -686,23 +667,14 @@ const ReportsPage = {
     const report = (patient.reports || []).find(r => r.id === reportId);
     if (!report) return;
 
-    const titleEl = document.getElementById('modal-report-title');
-    const metaEl = document.getElementById('modal-report-meta');
-    if (titleEl) titleEl.textContent = report.title;
-    if (metaEl) metaEl.textContent = `Checkup Date: ${report.date} • ID: ${report.bookingId} • ${patient.name}`;
+    document.getElementById('modal-report-title').textContent = report.title;
+    document.getElementById('modal-report-meta').textContent = `Date: ${report.date} • ID: ${report.bookingId} • ${patient.name}`;
 
     const tbody = document.getElementById('modal-params-tbody');
     const params = report.parameters || [];
-
     if (tbody) {
       if (params.length === 0) {
-        tbody.innerHTML = `
-          <tr>
-            <td colspan="4" style="text-align:center; padding:18px; color:#536E66; font-size:12px;">
-              Clinical laboratory analysis verified by ${this.safeEscape(report.doctor)}. Full signed diagnostic breakdown is available in the official PDF.
-            </td>
-          </tr>
-        `;
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:18px; color:#4A665E; font-size:12px;">Verified by ${this.safeEscape(report.doctor)}. Tap Download Report below to view your official Branded PDF.</td></tr>`;
       } else {
         tbody.innerHTML = params.map(p => `
           <tr>
@@ -717,13 +689,13 @@ const ReportsPage = {
 
     const pdfBtn = document.getElementById('modal-download-pdf-btn');
     if (pdfBtn) {
-      pdfBtn.onclick = () => this.downloadPdf(report.title, report.bookingId, report.reportUrl);
+      pdfBtn.onclick = () => this.downloadPdf(report.title, report.bookingId, report.reportUrl, patient.name);
     }
 
     const waBtn = document.getElementById('modal-whatsapp-share-btn');
     if (waBtn) {
       waBtn.onclick = () => {
-        const text = `Hello Doctor, sharing my verified diagnostic report for *${report.title}* from Selfcare Diagnostics Chennai (Patient: ${patient.name}, Booking ID: ${report.bookingId}).`;
+        const text = `Hello Doctor, sharing my verified branded diagnostic report for *${report.title}* from Selfcare Diagnostics (Patient: ${patient.name}, Booking ID: ${report.bookingId}).`;
         window.location.href = `https://wa.me/917010174890?text=${encodeURIComponent(text)}`;
       };
     }
@@ -732,20 +704,40 @@ const ReportsPage = {
     if (modal) modal.style.display = 'flex';
   },
 
-  downloadPdf(title, bookingId, reportUrl = '') {
-    if (reportUrl && reportUrl.trim() !== '') {
+  /**
+   * Direct redirect to pdf.html for Branded Report download
+   */
+  downloadPdf(title, bookingId, reportUrl = '', patientName = '') {
+    if (!reportUrl || this.isNonBrandedMarker(reportUrl)) {
       if (typeof Utils !== 'undefined' && Utils.showToast) {
-        Utils.showToast(`Opening certified NABL lab report for ${bookingId}...`, 'success');
+        Utils.showToast('Branded report PDF is still being finalized.', 'warning');
       }
-      window.open(reportUrl, '_blank');
       return;
     }
 
+    try {
+      sessionStorage.setItem('selfcare_selected_pdf', JSON.stringify({
+        bookingId,
+        title,
+        patientName,
+        reportUrl,
+        reportType: 'branded'
+      }));
+    } catch (e) {}
+
+    const params = new URLSearchParams({
+      bookingId: bookingId || '',
+      url: reportUrl,
+      title: title || 'Lab Report',
+      patient: patientName || '',
+      type: 'branded'
+    });
+
     if (typeof Utils !== 'undefined' && Utils.showToast) {
-      Utils.showToast(`Requesting certified PDF report ${bookingId}...`, 'success');
+      Utils.showToast(`Opening Branded Report for ${bookingId}...`, 'success');
     }
-    const msg = `Hello Selfcare Diagnostics, please share the official signed PDF report for Booking ID: *${bookingId}* (${title}).`;
-    window.location.href = `https://wa.me/917010174890?text=${encodeURIComponent(msg)}`;
+
+    window.location.href = `pdf.html?${params.toString()}`;
   },
 
   closeModal(modalId) {
@@ -758,10 +750,5 @@ document.addEventListener('DOMContentLoaded', () => {
   ReportsPage.init();
 });
 
-if (typeof window !== 'undefined') {
-  window.ReportsPage = ReportsPage;
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = ReportsPage;
-}
+if (typeof window !== 'undefined') window.ReportsPage = ReportsPage;
+if (typeof module !== 'undefined' && module.exports) module.exports = ReportsPage;

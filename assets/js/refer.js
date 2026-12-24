@@ -1,6 +1,6 @@
 /* file: assets/js/refer.js */
 /**
- * Selfcare Diagnostics - Refer & Earn Controller v16.1.0
+ * Selfcare Diagnostics - Refer & Earn Controller v16.1.1
  * Features:
  * 1. 0% Live Reset Engine: Once a discount (10% to 100%) is redeemed in Cart, activeDiscountPercent immediately resets to 0%.
  * 2. Active vs Redeemed Reward Filtering: Only un-redeemed, qualified bookings (Min ₹500 spend) calculate the active milestone gauge.
@@ -111,8 +111,7 @@ const ReferPage = {
    */
   calculateDiscountStatus() {
     const allFriends = Array.isArray(this.referralData.referredUsers) ? this.referralData.referredUsers : [];
-    
-    // Only count qualified bookings (₹500+) that have NOT been redeemed yet
+
     const activeQualifiedFriends = allFriends.filter(item => {
       const spent = parseFloat(item.amount || item.bookingAmount || 0);
       const isQualified = spent >= 500;
@@ -127,7 +126,6 @@ const ReferPage = {
         this.referralData.achieved100At = new Date().toISOString();
       }
 
-      // 30 Days Expiry Engine
       const achievedTime = new Date(this.referralData.achieved100At).getTime();
       const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
       const expiryTime = achievedTime + thirtyDaysMs;
@@ -347,7 +345,6 @@ const ReferPage = {
       canvas.height = 1080;
       const ctx = canvas.getContext('2d');
 
-      // 1. Premium Background Gradient
       const bgGrad = ctx.createLinearGradient(0, 0, 1080, 1080);
       bgGrad.addColorStop(0, '#1E0624');
       bgGrad.addColorStop(0.35, '#033B2E');
@@ -355,7 +352,6 @@ const ReferPage = {
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, 1080, 1080);
 
-      // Subtle Decorative Glowing Ambient Rings
       ctx.fillStyle = 'rgba(217, 119, 6, 0.16)';
       ctx.beginPath();
       ctx.arc(950, 120, 260, 0, Math.PI * 2);
@@ -366,12 +362,10 @@ const ReferPage = {
       ctx.arc(120, 960, 320, 0, Math.PI * 2);
       ctx.fill();
 
-      // Outer Border Frame
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
       ctx.lineWidth = 12;
       ctx.strokeRect(28, 28, 1024, 1024);
 
-      // 2. Official Logo Integration (assets/images/logo.png)
       const logoImg = await this.loadCanvasImage('assets/images/logo.png');
       if (logoImg) {
         const logoHeight = 65;
@@ -391,7 +385,6 @@ const ReferPage = {
       ctx.textAlign = 'center';
       ctx.fillText('NABL ACCREDITED CLINICAL PATHOLOGY NETWORK • CHENNAI', 540, 150);
 
-      // 3. Primary Offer Badge
       ctx.fillStyle = '#FEF3C7';
       ctx.beginPath();
       ctx.roundRect(280, 180, 520, 44, 22);
@@ -401,7 +394,6 @@ const ReferPage = {
       ctx.font = '900 21px system-ui, sans-serif';
       ctx.fillText('⚡ SPECIAL REFERRAL INVITATION OFFER ⚡', 540, 210);
 
-      // 4. Primary Headline
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '900 58px system-ui, sans-serif';
       ctx.fillText('USE THIS CODE & GET', 540, 290);
@@ -410,7 +402,6 @@ const ReferPage = {
       ctx.font = '900 68px system-ui, sans-serif';
       ctx.fillText('FLAT 10% DISCOUNT!', 540, 362);
 
-      // 5. Giant Referral Code Showcase Box
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.roundRect(140, 400, 800, 205, 26);
@@ -434,7 +425,6 @@ const ReferPage = {
       ctx.font = '800 19px system-ui, sans-serif';
       ctx.fillText('• VALID ON MINIMUM BLOOD TEST BOOKING OF ₹500 •', 540, 572);
 
-      // 6. Secondary Highlight: 100% Free Health Checkup Box
       const freeBoxGrad = ctx.createLinearGradient(140, 630, 940, 755);
       freeBoxGrad.addColorStop(0, 'rgba(74, 21, 75, 0.7)');
       freeBoxGrad.addColorStop(1, 'rgba(4, 93, 73, 0.7)');
@@ -455,7 +445,6 @@ const ReferPage = {
       ctx.font = '600 20px system-ui, sans-serif';
       ctx.fillText('Refer Your Friends & Family • Earn Free Test Package up to ₹2,499', 540, 720);
 
-      // 7. Clinical Trust Features Row
       ctx.textAlign = 'left';
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '700 22px system-ui, sans-serif';
@@ -463,7 +452,6 @@ const ReferPage = {
       ctx.fillText('🧪 Automated Barcode & Cold-Chain Safety', 180, 845);
       ctx.fillText('⚡ Fast Digital Reports on WhatsApp in 24 Hrs', 180, 885);
 
-      // 8. Footer Call-to-Action
       ctx.textAlign = 'center';
       ctx.fillStyle = '#10B981';
       ctx.font = '900 30px system-ui, sans-serif';
@@ -536,12 +524,9 @@ const ReferPage = {
   },
 
   /**
-   * REDEEM DISCOUNT & IMMEDIATE RESET TO 0%:
-   * 1. Applies current active discount to cart payload.
-   * 2. Marks qualified friend entries as 'REDEEMED' so they cannot be reused.
-   * 3. Resets activeDiscountPercent to 0% and saves state locally.
-   * 4. Asynchronously invokes backend 'claimReferralReward' to lock in 0% on Google Sheets.
-   * 5. Redirects user to Cart.
+   * REDEEM DISCOUNT & SYNC RESET TO 0%:
+   * Applies coupon payload to cart, attempts backend claimReferralReward sync,
+   * and updates local cycle state once confirmed (or cleanly falls back if offline).
    */
   async redeemDiscount() {
     this.triggerHaptic();
@@ -554,7 +539,7 @@ const ReferPage = {
 
     const expiryInfo = this.getExpiryInfo();
     const expiryText = expiryInfo ? `\n(⚠️ Notice: This 100% discount expires in ${expiryInfo.daysLeft} days).` : '';
-    const capNotice = (discount === 100) 
+    const capNotice = (discount === 100)
       ? `\n\n🛡️ Maximum Discount Cap: Up to ₹${this.MAX_DISCOUNT_CAP} FREE!\n(Cart value up to ₹2,499 is completely free. Any amount exceeding this can be paid at checkout).`
       : '';
 
@@ -572,29 +557,37 @@ const ReferPage = {
       };
       localStorage.setItem('selfcare_applied_referral_coupon', JSON.stringify(discountPayload));
 
-      // Local Reset to 0%
-      this.referralData.cycle = (this.referralData.cycle || 1) + 1;
-      this.referralData.totalRewardsUsedCount = (this.referralData.totalRewardsUsedCount || 0) + 1;
-      this.referralData.activeDiscountPercent = 0;
-      this.referralData.achieved100At = null;
-      this.referralData.expiredLastCycle = false;
-
-      // Mark locally recorded qualified items as REDEEMED
-      if (Array.isArray(this.referralData.referredUsers)) {
-        this.referralData.referredUsers.forEach(u => {
-          if (parseFloat(u.amount || u.bookingAmount || 0) >= 500) {
-            u.rewardStatus = 'REDEEMED';
-          }
-        });
-      }
-      this.saveDataLocally();
-
-      // Trigger Cloud Claim to permanently persist the 0% reset on the Google Sheets database
+      let cloudClaimed = false;
       if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function' && this.currentMobile) {
-        Api.request('claimReferralReward', { mobile: this.currentMobile }, false).catch(() => {});
+        try {
+          const claimRes = await Api.request('claimReferralReward', { mobile: this.currentMobile }, false);
+          cloudClaimed = Boolean(claimRes && (claimRes.status === 'success' || claimRes.success === true));
+        } catch (err) {
+          console.warn('[ReferPage] Claim sync notice:', err);
+        }
       }
 
-      this.safeShowToast(`${discount}% discount applied (Max ₹2,499)! Redirecting to Cart...`, 'success');
+      if (cloudClaimed || !navigator.onLine) {
+        this.referralData.cycle = (this.referralData.cycle || 1) + 1;
+        this.referralData.totalRewardsUsedCount = (this.referralData.totalRewardsUsedCount || 0) + 1;
+        this.referralData.activeDiscountPercent = 0;
+        this.referralData.achieved100At = null;
+        this.referralData.expiredLastCycle = false;
+
+        if (Array.isArray(this.referralData.referredUsers)) {
+          this.referralData.referredUsers.forEach(u => {
+            if (parseFloat(u.amount || u.bookingAmount || 0) >= 500) {
+              u.rewardStatus = 'REDEEMED';
+            }
+          });
+        }
+        this.saveDataLocally();
+        this.renderUI();
+      } else {
+        await this.syncWithCloud();
+      }
+
+      this.safeShowToast(`${discount}% discount applied (Max ₹${this.MAX_DISCOUNT_CAP})! Redirecting to Cart...`, 'success');
       setTimeout(() => {
         window.location.href = 'cart.html';
       }, 700);

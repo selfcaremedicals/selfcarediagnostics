@@ -1,6 +1,6 @@
 /* file: assets/js/offline-db.js */
 /**
- * Selfcare Diagnostics - Offline Database (IndexedDB) v5.0.0
+ * Selfcare Diagnostics - Offline Database (IndexedDB) v5.1.0
  * Hardened against mobile backgrounding deadlocks, multiple-tab lockouts,
  * with 800ms auto-timeout safeguard, LocalStorage instant fallback,
  * and Multi-tenant Multi-Patient Cart Vault synchronization.
@@ -10,13 +10,12 @@ const OfflineDB = {
   db: null,
 
   async init() {
-    // Check if existing database connection is active and valid
     if (this.db) {
       try {
         this.db.transaction('tests', 'readonly');
         return this.db;
       } catch (e) {
-        this.db = null; // Connection expired or closed by OS
+        this.db = null;
       }
     }
 
@@ -24,7 +23,6 @@ const OfflineDB = {
       const dbName = (typeof Config !== 'undefined' && Config.DB_NAME) ? Config.DB_NAME : 'selfcare_db';
       const dbVersion = (typeof Config !== 'undefined' && Config.DB_VERSION) ? Config.DB_VERSION : 1;
 
-      // 1.2s Timeout Safeguard: Database open aagalaati hang aaga vidaama resolve pannidum
       const timer = setTimeout(() => {
         console.warn('IndexedDB open timeout - falling back to memory/local');
         resolve(null);
@@ -33,7 +31,6 @@ const OfflineDB = {
       try {
         const request = indexedDB.open(dbName, dbVersion);
 
-        // When another page/tab is locking the DB
         request.onblocked = () => {
           clearTimeout(timer);
           console.warn('IndexedDB blocked by active connection');
@@ -87,9 +84,6 @@ const OfflineDB = {
     });
   },
 
-  /**
-   * Safe getAll with 800ms race-timeout and LocalStorage backup
-   */
   async getAll(storeName) {
     return new Promise(async (resolve) => {
       const timeout = setTimeout(() => {
@@ -139,7 +133,6 @@ const OfflineDB = {
   },
 
   async putAll(storeName, items, clearFirst = true) {
-    // Instant localStorage backup reflection
     if (Array.isArray(items) && items.length > 0) {
       try {
         localStorage.setItem(`cache_${storeName}`, JSON.stringify(items));
@@ -148,7 +141,7 @@ const OfflineDB = {
 
     return new Promise(async (resolve) => {
       const timeout = setTimeout(() => {
-        resolve(true); // Don't hang UI even if transaction takes time
+        resolve(true);
       }, 1500);
 
       try {
@@ -176,9 +169,15 @@ const OfflineDB = {
         }
 
         if (Array.isArray(items)) {
-          items.forEach(item => {
+          items.forEach((item, idx) => {
             try {
-              store.put(item);
+              const record = { ...item };
+              if (storeName === 'tests') {
+                record.TestID = String(record.TestID || record.TestCode || record.id || ('T' + String(idx + 1).padStart(4, '0'))).trim();
+              } else if (storeName === 'packages') {
+                record.PackageID = String(record.PackageID || record.PackageCode || record.id || ('PKG' + String(idx + 1).padStart(3, '0'))).trim();
+              }
+              store.put(record);
             } catch (putErr) {
               console.warn(`Error writing item to ${storeName}:`, putErr);
             }
@@ -189,6 +188,10 @@ const OfflineDB = {
         resolve(true);
       }
     });
+  },
+
+  async save(storeName, items, clearFirst = true) {
+    return this.putAll(storeName, items, clearFirst);
   },
 
   async getById(storeName, key) {
@@ -256,18 +259,15 @@ const OfflineDB = {
     }
   },
 
-  /**
-   * Universal Vault-Aware Cart Saver with Multi-Patient Composite Key Protection
-   */
   async saveCart(cartItems) {
     try {
-      const itemsList = Array.isArray(cartItems) ? cartItems : [];
+      const itemsList = (Array.isArray(cartItems) ? cartItems : [])
+        .filter(item => item && !item.isExistingLocked && !item.isExistingBookingItem);
       const cartStr = JSON.stringify(itemsList);
-      
+
       localStorage.setItem('cart', cartStr);
       localStorage.setItem('selfcare_cart', cartStr);
 
-      // Multi-tenant isolation: Guaranteed update into active user's dedicated vault
       const activeUser = localStorage.getItem('selfcare_active_user');
       if (activeUser) {
         localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
@@ -282,7 +282,6 @@ const OfflineDB = {
         store.clear();
 
         itemsList.forEach((item, idx) => {
-          // Composite ID Safeguard: Prevents overwrite when multiple patients order the exact same test
           const rawItemId = item.id || item.TestID || item.PackageID || item.TestCode || item.PackageCode || idx;
           const patientScope = item.patientId || 'SELF';
           const compositeId = item.cartItemId || `${patientScope}_${rawItemId}_${idx}`;
@@ -308,9 +307,6 @@ const OfflineDB = {
     }
   },
 
-  /**
-   * Universal Vault-Aware Cart Reader with LocalStorage + IndexedDB True Fallback
-   */
   async getCart() {
     try {
       const activeUser = localStorage.getItem('selfcare_active_user');
@@ -327,11 +323,10 @@ const OfflineDB = {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          return parsed.filter(item => item && !item.isExistingLocked && !item.isExistingBookingItem);
         }
       }
 
-      // True IndexedDB Fallback: Reads directly from store if localStorage is empty
       const db = await this.init();
       if (!db) return [];
 
@@ -342,9 +337,9 @@ const OfflineDB = {
           const request = store.getAll();
 
           request.onsuccess = () => {
-            const dbCart = request.result || [];
-            if (Array.isArray(dbCart) && dbCart.length > 0) {
-              // Restore back to active user's LocalStorage vault
+            const dbCart = (request.result || [])
+              .filter(item => item && !item.isExistingLocked && !item.isExistingBookingItem);
+            if (dbCart.length > 0) {
               const cartStr = JSON.stringify(dbCart);
               localStorage.setItem('selfcare_cart', cartStr);
               if (activeUser) {
@@ -367,7 +362,6 @@ const OfflineDB = {
   }
 };
 
-// Global Window Exposure for seamless cross-module access
 if (typeof window !== 'undefined') {
   window.OfflineDB = OfflineDB;
 }

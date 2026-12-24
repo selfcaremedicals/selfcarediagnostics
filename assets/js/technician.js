@@ -1,12 +1,13 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v7.3.0
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.1
  * Features:
  * 1. Pure Lab Desk Billing ONLY (Isolated from Customer & Home Collection navigation).
  * 2. Multi-Patient Collapsible Dropdown Queue + Per-Patient Select Checkbox + Select-to-Print.
  * 3. Separate Bills & Separate PDFs generated per patient.
- * 4. B2B + 20% Required Wallet Calculation & Full Deduction + Recharge.
- * 5. Strictly Local DOB & Date parsing (prevents 1-day UTC timezone shift).
+ * 4. Post-Bill Print Report Popup ("Print with Logo" / "Print without Logo") synced with Health Records.
+ * 5. B2B + 20% Required Wallet Calculation & Full Deduction + Recharge.
+ * 6. Strictly Local DOB & Date parsing (prevents 1-day UTC timezone shift).
  */
 
 const TechnicianApp = {
@@ -33,6 +34,7 @@ const TechnicianApp = {
   activeChangeReturned: 0,
   lastGeneratedBooking: null,
   lastGeneratedBatchIds: [],
+  activePrintReportTarget: null,
 
   // Family Picker Single-Trigger State
   lookupMembersList: [],
@@ -122,7 +124,197 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     0B. MULTI-PATIENT QUEUE, DROPDOWN & SELECT-TO-PRINT
+     0B. HEALTH RECORDS SYNC FOR WITH-LOGO & WITHOUT-LOGO REPORTS
+     ========================================================= */
+  resolveHealthRecordReportUrls(billRecord) {
+    let withLogoUrl =
+      billRecord?.brandedReportUrl ||
+      billRecord?.reportWithLogoUrl ||
+      billRecord?.withLogoUrl ||
+      '';
+    let withoutLogoUrl =
+      billRecord?.unbrandedReportUrl ||
+      billRecord?.noBrandedReportUrl ||
+      billRecord?.reportWithoutLogoUrl ||
+      billRecord?.withoutLogoUrl ||
+      '';
+
+    const sources = [];
+    try {
+      const hr = JSON.parse(localStorage.getItem('selfcare_health_records') || '[]');
+      if (Array.isArray(hr)) sources.push(...hr);
+    } catch (e) {}
+
+    try {
+      const rb = JSON.parse(localStorage.getItem('selfcare_recent_bookings') || '[]');
+      if (Array.isArray(rb)) sources.push(...rb);
+    } catch (e) {}
+
+    try {
+      const ab = JSON.parse(localStorage.getItem('selfcare_all_bookings') || '[]');
+      if (Array.isArray(ab)) sources.push(...ab);
+    } catch (e) {}
+
+    const targetId = String(billRecord?.bookingId || '').trim().toUpperCase();
+    const targetPhone = String(billRecord?.patientPhone || '').replace(/\D/g, '').slice(-10);
+    const targetName = String(billRecord?.patientName || '').trim().toLowerCase();
+
+    const matched = sources.find(rec => {
+      if (!rec) return false;
+      const rId = String(rec.bookingId || '').trim().toUpperCase();
+      if (targetId && rId === targetId) return true;
+      const rPhone = String(rec.patientPhone || rec.mobile || '').replace(/\D/g, '').slice(-10);
+      const rName = String(rec.patientName || '').trim().toLowerCase();
+      return Boolean(targetPhone && rPhone === targetPhone && targetName && rName.includes(targetName));
+    });
+
+    if (matched) {
+      withLogoUrl =
+        withLogoUrl ||
+        matched.brandedReportUrl ||
+        matched.reportWithLogoUrl ||
+        matched.withLogoUrl ||
+        matched.reportUrl ||
+        '';
+      withoutLogoUrl =
+        withoutLogoUrl ||
+        matched.unbrandedReportUrl ||
+        matched.noBrandedReportUrl ||
+        matched.reportWithoutLogoUrl ||
+        matched.withoutLogoUrl ||
+        '';
+
+      if (Array.isArray(matched.healthRecords)) {
+        matched.healthRecords.forEach(entry => {
+          const t = String(entry?.reportType || entry?.brandType || entry?.type || entry?.label || '').toLowerCase();
+          const u = String(entry?.url || entry?.reportUrl || entry?.pdfUrl || '');
+          if (!u) return;
+          if (t.includes('no') || t.includes('unbranded') || t.includes('without')) {
+            withoutLogoUrl = withoutLogoUrl || u;
+          } else if (t.includes('branded') || t.includes('logo') || t.includes('with')) {
+            withLogoUrl = withLogoUrl || u;
+          }
+        });
+      }
+    }
+
+    return {
+      withLogoUrl: String(withLogoUrl || '').trim(),
+      withoutLogoUrl: String(withoutLogoUrl || '').trim()
+    };
+  },
+
+  async syncHealthRecordsForBill(billRecord) {
+    if (!billRecord) return { withLogoUrl: '', withoutLogoUrl: '' };
+    const urls = this.resolveHealthRecordReportUrls(billRecord);
+
+    if ((!urls.withLogoUrl || !urls.withoutLogoUrl) && navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
+      try {
+        const res = await Api.request('getHealthRecords', {
+          bookingId: billRecord.bookingId,
+          patientPhone: billRecord.patientPhone,
+          patientName: billRecord.patientName
+        }, false);
+        const data = res?.data || res;
+        const list = Array.isArray(data) ? data : (Array.isArray(data?.records) ? data.records : []);
+        if (list.length > 0) {
+          const rec = list[0];
+          urls.withLogoUrl = urls.withLogoUrl || rec.brandedReportUrl || rec.withLogoUrl || rec.reportUrl || '';
+          urls.withoutLogoUrl = urls.withoutLogoUrl || rec.unbrandedReportUrl || rec.noBrandedReportUrl || rec.withoutLogoUrl || '';
+
+          try {
+            const existing = JSON.parse(localStorage.getItem('selfcare_health_records') || '[]');
+            const map = new Map();
+            existing.forEach(x => { if (x && x.bookingId) map.set(x.bookingId, x); });
+            map.set(billRecord.bookingId, {
+              ...(map.get(billRecord.bookingId) || {}),
+              bookingId: billRecord.bookingId,
+              patientName: billRecord.patientName,
+              patientPhone: billRecord.patientPhone,
+              brandedReportUrl: urls.withLogoUrl,
+              unbrandedReportUrl: urls.withoutLogoUrl
+            });
+            localStorage.setItem('selfcare_health_records', JSON.stringify(Array.from(map.values())));
+          } catch (e) {}
+        }
+      } catch (e) {}
+    }
+
+    return urls;
+  },
+
+  async openPrintReportPopup(billRecord = null) {
+    const target = billRecord || this.lastGeneratedBooking;
+    if (!target) {
+      Utils.showToast('No billed patient selected for report printing.', 'info');
+      return;
+    }
+
+    const urls = await this.syncHealthRecordsForBill(target);
+    this.activePrintReportTarget = {
+      ...target,
+      withLogoUrl: urls.withLogoUrl,
+      withoutLogoUrl: urls.withoutLogoUrl
+    };
+
+    const metaEl = document.getElementById('print-choice-meta');
+    const logoStatusEl = document.getElementById('status-with-logo-url');
+    const noLogoStatusEl = document.getElementById('status-without-logo-url');
+
+    if (metaEl) metaEl.textContent = `${target.patientName} • ${target.bookingId}`;
+    if (logoStatusEl) {
+      logoStatusEl.textContent = urls.withLogoUrl ? 'Ready in Health Records ✓' : 'Waiting for upload in Health Records';
+    }
+    if (noLogoStatusEl) {
+      noLogoStatusEl.textContent = urls.withoutLogoUrl ? 'Ready in Health Records ✓' : 'Waiting for upload in Health Records';
+    }
+
+    this.openModal('print-report-choice-modal');
+  },
+
+  handlePrintReportChoice(mode) {
+    const target = this.activePrintReportTarget;
+    if (!target) return;
+
+    const isWithLogo = mode === 'with_logo';
+    const chosenUrl = isWithLogo ? target.withLogoUrl : target.withoutLogoUrl;
+
+    this.closeModal('print-report-choice-modal');
+
+    try {
+      sessionStorage.setItem('selfcare_selected_pdf', JSON.stringify({
+        bookingId: target.bookingId,
+        title: (target.items || []).map(i => i.name).join(' + ') || 'Lab Report',
+        patientName: target.patientName,
+        reportUrl: chosenUrl || '',
+        reportType: isWithLogo ? 'with_logo' : 'without_logo',
+        autoPrint: true
+      }));
+    } catch (e) {}
+
+    if (chosenUrl) {
+      const q = new URLSearchParams({
+        bookingId: target.bookingId || '',
+        url: chosenUrl,
+        type: isWithLogo ? 'with_logo' : 'without_logo',
+        print: '1'
+      });
+      window.open(`pdf.html?${q.toString()}`, '_blank');
+      return;
+    }
+
+    Utils.showToast(
+      isWithLogo
+        ? 'With-logo report not in Health Records yet. Printing invoice copy.'
+        : 'Without-logo report not in Health Records yet. Printing invoice copy.',
+      'info'
+    );
+    this.renderReceiptModal(target);
+    requestAnimationFrame(() => window.print());
+  },
+
+  /* =========================================================
+     0C. MULTI-PATIENT QUEUE, DROPDOWN & SELECT-TO-PRINT
      ========================================================= */
   captureCurrentPatientDraft() {
     const mobile = String(document.getElementById('cust-mobile-input')?.value || '').trim();
@@ -328,8 +520,8 @@ const TechnicianApp = {
     const slotNum = this.queuedPatients.length + 1;
     const badge = document.getElementById('active-patient-slot-badge');
     const cartTag = document.getElementById('cart-patient-tag');
-    if (badge) badge.textContent = `Patient #${slotNum}`;
-    if (cartTag) cartTag.textContent = `(Patient #${slotNum})`;
+    if (badge) badge.textContent = `#${slotNum}`;
+    if (cartTag) cartTag.textContent = `#${slotNum}`;
   },
 
   renderQueuedPatientsList() {
@@ -359,7 +551,7 @@ const TechnicianApp = {
                    onchange="TechnicianApp.toggleQueuedPatientSelection(${idx}, this.checked, event)">
             <div class="queued-patient-title-wrap">
               <span class="queued-patient-title">
-                ${isOpen ? '▾' : '▸'} Patient #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(p.age)}Y / ${Utils.escapeHtml(p.gender)})
+                ${isOpen ? '▾' : '▸'} #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(p.age)}Y / ${Utils.escapeHtml(p.gender)})
               </span>
               <span class="queued-patient-sub">
                 +91 ${Utils.escapeHtml(p.mobile)} • ${testNames.length} Tests • ${Utils.formatCurrency(p.finalAmount)}
@@ -445,7 +637,6 @@ const TechnicianApp = {
 
     if (generatedRecords.length === 0) return;
 
-    // Remove billed patients from queue & clear form
     const billedNames = new Set(selectedPatients.map(sp => `${sp.mobile}_${sp.rawName.toLowerCase()}`));
     this.queuedPatients = this.queuedPatients.filter(qp => !billedNames.has(`${qp.mobile}_${String(qp.rawName || '').toLowerCase()}`));
     this.expandedQueuedIndex = null;
@@ -459,11 +650,8 @@ const TechnicianApp = {
       localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(this.lastGeneratedBooking));
     } catch (e) {}
 
-    Utils.showToast(`${generatedRecords.length} separate bills generated! Opening print view...`, 'success');
-    this.renderReceiptModal(this.lastGeneratedBooking);
-    requestAnimationFrame(() => {
-      window.print();
-    });
+    Utils.showToast(`${generatedRecords.length} separate bills generated! Choose report copy to print.`, 'success');
+    await this.openPrintReportPopup(this.lastGeneratedBooking);
   },
 
   /* =========================================================
@@ -701,7 +889,7 @@ const TechnicianApp = {
       localStorage.getItem('selfcare_captain_session');
 
     if (!rawTech) {
-      window.location.replace('index.html');
+      window.location.replace('login.html');
       return false;
     }
 
@@ -710,7 +898,7 @@ const TechnicianApp = {
 
     const staffIdCandidate = parsed?.staffId || parsed?.id || parsed?.captainId || parsed?.UserID || '';
     if (!staffIdCandidate) {
-      window.location.replace('index.html');
+      window.location.replace('login.html');
       return false;
     }
 
@@ -815,15 +1003,18 @@ const TechnicianApp = {
 
   logout() {
     if (confirm('Are you sure you want to log out from Lab Desk?')) {
-      localStorage.removeItem('selfcare_active_tech');
-      localStorage.removeItem('selfcare_active_technician');
-      localStorage.removeItem('selfcare_captain_session');
-      localStorage.removeItem('selfcare_tech_workspace');
-      localStorage.removeItem('selfcare_active_user');
-      localStorage.removeItem('selfcare_user_role');
-      localStorage.removeItem('selfcare_auth_token');
-      localStorage.removeItem('selfcare_customer_profile');
-      window.location.replace('index.html?logout=true');
+      [
+        'selfcare_active_tech',
+        'selfcare_active_technician',
+        'selfcare_captain_session',
+        'selfcare_tech_workspace',
+        'selfcare_active_user',
+        'selfcare_user_role',
+        'selfcare_auth_token',
+        'selfcare_customer_profile',
+        'selfcare_permanent_user'
+      ].forEach(k => localStorage.removeItem(k));
+      window.location.replace('login.html?logout=true');
     }
   },
 
@@ -1080,8 +1271,8 @@ const TechnicianApp = {
         ];
 
         if (typeof OfflineDB !== 'undefined') {
-          if (freshTests.length > 0 && typeof OfflineDB.save === 'function') await OfflineDB.save('tests', freshTests);
-          if (freshPkgs.length > 0 && typeof OfflineDB.save === 'function') await OfflineDB.save('packages', freshPkgs);
+          if (freshTests.length > 0 && typeof OfflineDB.putAll === 'function') await OfflineDB.putAll('tests', freshTests, true);
+          if (freshPkgs.length > 0 && typeof OfflineDB.putAll === 'function') await OfflineDB.putAll('packages', freshPkgs, true);
         }
 
         if (freshTests.length > 0) {
@@ -1217,7 +1408,7 @@ const TechnicianApp = {
     }
 
     let discountPercent = 10;
-    let isReferral = code.startsWith('REF') || code.startsWith('SCD') || code.includes('REFER');
+    const isReferral = code.startsWith('REF') || code.startsWith('SCD') || code.includes('REFER');
     let labelText = isReferral ? `Referral Code (${code})` : `Coupon (${code})`;
 
     if (navigator.onLine && typeof Api !== 'undefined') {
@@ -1226,8 +1417,7 @@ const TechnicianApp = {
         const cData = res?.data || res;
         if (cData && cData.valid) {
           discountPercent = Number(cData.percent || cData.discountPercent || 10);
-          isReferral = Boolean(cData.isReferral || isReferral);
-          labelText = isReferral ? `Referral Code (${code})` : `Coupon (${code})`;
+          labelText = (cData.isReferral || isReferral) ? `Referral Code (${code})` : `Coupon (${code})`;
         }
       } catch (e) {}
     }
@@ -1804,9 +1994,9 @@ const TechnicianApp = {
     const totalGrand = patientsToBill.reduce((sum, p) => sum + Number(p.finalAmount || 0), 0);
     const primaryPatient = patientsToBill[patientsToBill.length - 1];
 
-    this.pendingBatchList = patientsToBill.map((p, idx) => ({
+    this.pendingBatchList = patientsToBill.map((p) => ({
       ...p,
-      bookingId: `SCDLAB${Math.floor(100000 + Math.random() * 900000)}_${idx + 1}`.replace(/_(\d+)$/, (_, n) => String(Number(n) - 1 === 0 ? '' : '')),
+      bookingId: `SCDLAB${Math.floor(100000 + Math.random() * 900000)}`,
       referringDoctor: p.doctor,
       doctorName: p.doctor,
       billedByTechId: this.currentTech?.staffId || 'SCDTECH001',
@@ -1819,11 +2009,6 @@ const TechnicianApp = {
       branchPhone: this.currentTech?.branchPhone,
       branchGstin: this.currentTech?.branchGstin
     }));
-
-    // Ensure unique SCDLAB 6-digit IDs for each bill
-    this.pendingBatchList.forEach(item => {
-      item.bookingId = `SCDLAB${Math.floor(100000 + Math.random() * 900000)}`;
-    });
 
     this.pendingBookingData = {
       ...this.pendingBatchList[this.pendingBatchList.length - 1],
@@ -1875,7 +2060,7 @@ const TechnicianApp = {
         changeReturned: isLast ? (extraFields.changeReturned ?? this.activeChangeReturned) : 0,
         paymentMode,
         paymentStatus
-      }, { skipRedirect: !isLast, skipReset: !isLast });
+      }, { skipRedirect: true, skipReset: !isLast });
       if (rec) created.push(rec);
     }
 
@@ -1884,6 +2069,12 @@ const TechnicianApp = {
     this.pendingBatchList = null;
     this.renderQueuedPatientsList();
     this.updatePatientSlotIndicators();
+
+    if (created.length > 0) {
+      this.lastGeneratedBatchIds = created.map(c => c.bookingId);
+      this.lastGeneratedBooking = created[created.length - 1];
+      await this.openPrintReportPopup(this.lastGeneratedBooking);
+    }
     return created;
   },
 
@@ -2975,6 +3166,9 @@ const TechnicianApp = {
           <button type="button" class="btn-view-receipt-mini btn-mini-dark" onclick="TechnicianApp.openPastBillReceipt('${b.bookingId}')">
             View PDF
           </button>
+          <button type="button" class="btn-view-receipt-mini btn-mini-print" onclick="TechnicianApp.openPastBillPrintReport('${b.bookingId}')">
+            Print Report
+          </button>
           <button type="button" class="btn-view-receipt-mini" onclick="TechnicianApp.sharePastBillWhatsApp('${b.bookingId}')">
             Share PDF
           </button>
@@ -2992,6 +3186,15 @@ const TechnicianApp = {
         localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(b));
       } catch (e) {}
       this.openPdfPage(bookingId);
+    }
+  },
+
+  async openPastBillPrintReport(bookingId) {
+    const all = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
+    const b = all.find(item => item.bookingId === bookingId);
+    if (b) {
+      this.lastGeneratedBooking = b;
+      await this.openPrintReportPopup(b);
     }
   },
 
