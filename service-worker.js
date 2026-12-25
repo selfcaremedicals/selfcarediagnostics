@@ -1,8 +1,9 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.5.0
+ * Selfcare Diagnostics - Service Worker v26.6.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
+ * - Same-house household grouping in background order polling (Primary ₹200/₹300 + Extra Patient ₹50)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
  * - Works reliably for both already-logged-in and newly-logged-in sessions
  * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
@@ -27,7 +28,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.5.0';
+const CACHE_VERSION = '26.6.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -215,6 +216,14 @@ function formatDayLabel(rawDate) {
   return `Today (Innaikku) • ${ymd || todayYmd}`;
 }
 
+function getHouseholdGroupKey(b) {
+  const clean = String(b.collectionDate || b.date || b.appointmentDate || '').trim();
+  const ymd = /^\d{4}-\d{2}-\d{2}/.test(clean) ? clean.slice(0, 10) : getLocalYmd(new Date());
+  const phone = String(b.patientPhone || b.PatientPhone || '').replace(/\D/g, '').slice(-10);
+  const addr = String(b.address || b.CollectionAddress || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 28);
+  return `${ymd}|${phone || 'nophone'}|${addr || 'noaddr'}`;
+}
+
 function extractCustomerCoords(b) {
   const directLat = Number(b.latitude || b.lat || b.customerLat || b.destCoords?.lat || 0);
   const directLng = Number(b.longitude || b.lng || b.customerLng || b.destCoords?.lng || 0);
@@ -260,6 +269,7 @@ function buildBookingNotificationDetails(bOrData) {
   const b = bOrData || {};
   const bookingId = String(b.bookingId || 'LIVE_ORDER').trim();
   const patientName = String(b.patientName || 'Customer').trim();
+  const patientCount = Math.max(1, Number(b.patientCount || 1));
   const dateRaw = b.collectionDate || b.date || b.appointmentDate || getLocalYmd(new Date());
   const slotRaw = String(b.timeSlot || b.slot || 'Scheduled Slot').trim();
   const dayAndSlot = `${formatDayLabel(dateRaw)} • ${slotRaw}`;
@@ -274,8 +284,9 @@ function buildBookingNotificationDetails(bOrData) {
   const payStatus = String(b.paymentStatus || '').toUpperCase();
   const isCash = (mode.includes('CASH') || mode.includes('COD') || mode.includes('DOORSTEP')) && payStatus !== 'PAID';
   const payText = isCash ? `Cash ₹${b.finalAmount || b.totalAmount || 0}` : 'Paid Online';
+  const groupSuffix = patientCount > 1 ? ` (+${patientCount - 1} Same House • Earn ₹${b.groupEarning || (200 + (patientCount - 1) * 50)})` : '';
 
-  const title = b.title || `🛵 NEW PICKUP (${distText}) • ${patientName}`;
+  const title = b.title || `🛵 NEW PICKUP (${distText}) • ${patientName}${groupSuffix}`;
   const body = b.body || `${dayAndSlot}\n${payText} • Tap to open & ring until Accept/Decline`;
 
   return { bookingId, title, body };
@@ -365,7 +376,7 @@ swMessaging.onBackgroundMessage((payload) => {
 });
 
 /* =========================================================
-   FALLBACK BACKGROUND ORDER CHECKER (ALL TECHNICIANS)
+   FALLBACK BACKGROUND ORDER CHECKER (SAME-HOUSE GROUPED)
    ========================================================= */
 async function checkNearbyOrdersInBackground() {
   if (captainState.isOnline === false || captainState.notificationsEnabled === false) return;
@@ -410,6 +421,7 @@ async function checkNearbyOrdersInBackground() {
       Number(captainState.lat) !== 0 &&
       Number(captainState.lng) !== 0;
 
+    const householdGroups = new Map();
     let pendingCount = 0;
 
     for (const b of list) {
@@ -435,19 +447,37 @@ async function checkNearbyOrdersInBackground() {
         }
       }
 
-      pendingCount += Math.max(1, Number(b.patientCount || 1));
-      const details = buildBookingNotificationDetails(b);
+      const pts = Math.max(1, Number(b.patientCount || 1));
+      pendingCount += pts;
+
+      const hKey = getHouseholdGroupKey(b);
+      if (!householdGroups.has(hKey)) {
+        householdGroups.set(hKey, {
+          ...b,
+          patientCount: pts,
+          finalAmount: Number(b.finalAmount || b.totalAmount || 0)
+        });
+      } else {
+        const existing = householdGroups.get(hKey);
+        existing.patientCount += pts;
+        existing.finalAmount += Number(b.finalAmount || b.totalAmount || 0);
+      }
+    }
+
+    for (const grp of householdGroups.values()) {
+      grp.groupEarning = 200 + (Math.max(0, grp.patientCount - 1) * 50);
+      const details = buildBookingNotificationDetails(grp);
 
       await self.registration.showNotification(details.title, {
         body: details.body,
         icon: './assets/images/logo.png',
         badge: './assets/images/logo.png',
-        tag: `hc-pickup-${b.bookingId}`,
+        tag: `hc-pickup-${grp.bookingId}`,
         renotify: true,
         requireInteraction: true,
         silent: false,
         vibrate: [800, 200, 800, 200, 900],
-        data: { bookingId: b.bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(b.bookingId)}` },
+        data: { bookingId: grp.bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(grp.bookingId)}` },
         actions: [
           { action: 'accept', title: '✓ Accept Pickup' },
           { action: 'decline', title: '✕ Decline' }
