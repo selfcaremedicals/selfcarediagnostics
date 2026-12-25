@@ -1,7 +1,8 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.1.0
+ * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.2.0
  * Strict Rule: A single 10-digit mobile number cannot be both a Main User and a Family Member at the same time.
+ * Online Source-of-Truth: Backend checkMobileConflict overrides stale localStorage family-member cache.
  * Shows exact conflict owner name: "This number already exists in [Name]. Please add another number."
  * Direct Routing Rules:
  * 1. `admin@selfcare` (or `SCDADMIN...`) -> `admin.html` (or safe ?redirect=)
@@ -118,13 +119,82 @@ const LoginPage = {
     return String(value || '').replace(/\D/g, '').slice(-10);
   },
 
+  clearStaleLocalFamilyCacheForMobile(target) {
+    try {
+      const stripTarget = (arr) => {
+        if (!Array.isArray(arr)) return arr;
+        return arr.filter((m) => {
+          if (!m || typeof m !== 'object') return true;
+          const mPhone = this.normalizeMobile(m.mobile || m.phone || m.contact || m.phoneNumber);
+          return mPhone !== target;
+        });
+      };
+
+      const globalRaw = localStorage.getItem('selfcare_family_members');
+      if (globalRaw) {
+        const cleaned = stripTarget(JSON.parse(globalRaw));
+        localStorage.setItem('selfcare_family_members', JSON.stringify(cleaned));
+      }
+
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+
+        if (key.startsWith('selfcare_family_') && key !== 'selfcare_family_members') {
+          const fam = JSON.parse(localStorage.getItem(key) || '[]');
+          const cleanedFam = stripTarget(fam);
+          localStorage.setItem(key, JSON.stringify(cleanedFam));
+        }
+
+        if (key.startsWith('selfcare_profile_')) {
+          const prof = JSON.parse(localStorage.getItem(key) || '{}');
+          if (prof && Array.isArray(prof.familyMembers)) {
+            prof.familyMembers = stripTarget(prof.familyMembers);
+            localStorage.setItem(key, JSON.stringify(prof));
+          }
+        }
+      }
+    } catch (e) {}
+  },
+
   /**
-   * Strict check: Returns { conflict: true, name } if this mobile exists as a family member anywhere.
-   * Returns null if safe to login/signup as a Main User.
+   * Checks if this mobile exists as a family member anywhere.
+   * When online, backend checkMobileConflict is the source of truth and clears stale local cache if clean.
    */
-  async checkIfInFamilyMember(mobile) {
+  async checkIfInFamilyMember(mobile, context = 'login') {
     const target = this.normalizeMobile(mobile);
     if (!/^[6-9]\d{9}$/.test(target)) return null;
+
+    if (navigator.onLine && typeof Api !== 'undefined') {
+      try {
+        let res = null;
+        if (typeof Api.request === 'function') {
+          res = await Api.request('checkMobileConflict', { mobile: target, checkFor: context }, false);
+        }
+        const data = (res && res.data && typeof res.data === 'object') ? { ...res, ...res.data } : res;
+
+        if (data && (data.conflict === true || data.isFamilyMember === true || data.alreadyInFamily === true || data.inFamily === true || data.status === 'family_conflict')) {
+          const conflictType = String(data.conflictType || '').toLowerCase();
+          if (
+            conflictType === 'family_member' ||
+            data.isFamilyMember === true ||
+            data.alreadyInFamily === true ||
+            data.inFamily === true ||
+            data.status === 'family_conflict'
+          ) {
+            return {
+              conflict: true,
+              name: data.existingName || data.ownerName || data.name || 'Family Member'
+            };
+          }
+        }
+
+        if (data && data.conflict === false) {
+          this.clearStaleLocalFamilyCacheForMobile(target);
+          return null;
+        }
+      } catch (e) {}
+    }
 
     const findInList = (membersList) => {
       if (!Array.isArray(membersList)) return null;
@@ -175,32 +245,6 @@ const LoginPage = {
         }
       }
     } catch (e) {}
-
-    if (navigator.onLine && typeof Api !== 'undefined') {
-      try {
-        let res = null;
-        if (typeof Api.request === 'function') {
-          res = await Api.request('checkMobileConflict', { mobile: target, checkFor: 'login' }, false);
-        }
-        if (res && (res.conflict === true || res.isFamilyMember === true || res.alreadyInFamily === true || res.inFamily === true || res.status === 'family_conflict')) {
-          const conflictType = String(res.conflictType || '').toLowerCase();
-          if (conflictType === 'family_member' || res.isFamilyMember === true || res.alreadyInFamily === true || res.inFamily === true || res.status === 'family_conflict') {
-            return {
-              conflict: true,
-              name: res.existingName || res.ownerName || res.name || 'Family Member'
-            };
-          }
-        } else if (typeof Api.checkFamilyMember === 'function') {
-          const fb = await Api.checkFamilyMember(target);
-          if (fb && (fb.isFamilyMember === true || fb.alreadyInFamily === true || fb.inFamily === true || fb.status === 'family_conflict')) {
-            return {
-              conflict: true,
-              name: fb.existingName || fb.ownerName || fb.name || 'Family Member'
-            };
-          }
-        }
-      } catch (e) {}
-    }
 
     return null;
   },
@@ -599,7 +643,27 @@ const LoginPage = {
     }
 
     try {
-      const famConflict = await this.checkIfInFamilyMember(mobile);
+      const credentialsMap = this.getStoredPatientCredentials();
+      const localRecord = credentialsMap[mobile];
+      const isKnownMainUser = Boolean(localRecord && localRecord.password === password);
+
+      let famConflict = null;
+      if (!isKnownMainUser) {
+        famConflict = await this.checkIfInFamilyMember(mobile, 'login');
+      } else if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
+        try {
+          const rawCheck = await Api.request('checkMobileConflict', { mobile, checkFor: 'login' }, false);
+          const chk = (rawCheck && rawCheck.data && typeof rawCheck.data === 'object')
+            ? { ...rawCheck, ...rawCheck.data }
+            : rawCheck;
+          if (chk && chk.conflict === true && String(chk.conflictType || '').toLowerCase() === 'family_member') {
+            famConflict = { conflict: true, name: chk.existingName || chk.ownerName || chk.name || 'Family Member' };
+          } else if (chk && chk.conflict === false) {
+            this.clearStaleLocalFamilyCacheForMobile(mobile);
+          }
+        } catch (e) {}
+      }
+
       if (famConflict && famConflict.conflict) {
         const msg = this.formatConflictMessage(famConflict.name);
         if (loginBtn) {
@@ -611,14 +675,8 @@ const LoginPage = {
         return;
       }
 
-      const credentialsMap = this.getStoredPatientCredentials();
-      const localRecord = credentialsMap[mobile];
-      let isAuthenticated = false;
+      let isAuthenticated = isKnownMainUser;
       let serverUser = null;
-
-      if (localRecord && localRecord.password === password) {
-        isAuthenticated = true;
-      }
 
       if (!isAuthenticated && navigator.onLine && typeof Api !== 'undefined') {
         try {
@@ -716,7 +774,7 @@ const LoginPage = {
     }
 
     try {
-      const famConflict = await this.checkIfInFamilyMember(mobile);
+      const famConflict = await this.checkIfInFamilyMember(mobile, 'signup');
       if (famConflict && famConflict.conflict) {
         const msg = this.formatConflictMessage(famConflict.name);
         if (signupBtn) {
