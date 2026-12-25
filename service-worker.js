@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.2.0
+ * Selfcare Diagnostics - Service Worker v26.3.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
@@ -27,11 +27,12 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.2.0';
+const CACHE_VERSION = '26.3.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
 const BG_RING_INTERVAL_MS = 2500;
+const BG_POLL_TIMEOUT_MS = 8000;
 
 const ASSETS_TO_CACHE = [
   './',
@@ -341,6 +342,9 @@ async function checkNearbyOrdersInBackground() {
   if (captainState.isOnline === false || captainState.notificationsEnabled === false) return;
   if (!captainState.apiUrl) return;
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), BG_POLL_TIMEOUT_MS) : null;
+
   try {
     const todayYmd = getLocalYmd(new Date());
     const tmrw = new Date();
@@ -353,6 +357,7 @@ async function checkNearbyOrdersInBackground() {
     const res = await fetch(url.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      signal: controller ? controller.signal : undefined,
       body: JSON.stringify({
         action: 'getPendingHomeCollections',
         todayDate: todayYmd,
@@ -425,7 +430,9 @@ async function checkNearbyOrdersInBackground() {
       if (pendingCount > 0) self.navigator.setAppBadge(pendingCount).catch(() => {});
       else if (self.navigator.clearAppBadge) self.navigator.clearAppBadge().catch(() => {});
     }
-  } catch (e) {}
+  } catch (e) {} finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 /* =========================================================
@@ -522,7 +529,10 @@ self.addEventListener('sync', (event) => {
    ========================================================= */
 self.addEventListener('notificationclose', (event) => {
   const bookingId = event.notification?.data?.bookingId;
-  if (bookingId) stopBgNotificationLoop(bookingId);
+  if (bookingId) {
+    stopBgNotificationLoop(bookingId);
+    closeBookingNotifications(bookingId);
+  }
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -629,6 +639,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/festival-theme.js') ||
     url.pathname.endsWith('/login.css') ||
     url.pathname.endsWith('/login.js') ||
+    url.pathname.endsWith('/profile.js') ||
     url.pathname.endsWith('/technician.js') ||
     url.pathname.endsWith('/technician.css') ||
     url.pathname.endsWith('/home-collection.js') ||
@@ -644,7 +655,6 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/bookings.js') ||
     url.pathname.endsWith('/customer.js') ||
     url.pathname.endsWith('/cart.js') ||
-    url.pathname.endsWith('/profile.js') ||
     url.pathname.endsWith('/blood.js') ||
     url.pathname.endsWith('/app.js') ||
     url.pathname.endsWith('/api.js') ||
