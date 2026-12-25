@@ -1,7 +1,8 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.0.1
- * Includes Family Member Conflict Prevention on Login & Sign Up.
+ * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.1.0
+ * Strict Rule: A single 10-digit mobile number cannot be both a Main User and a Family Member at the same time.
+ * Shows exact conflict owner name: "This number already exists in [Name]. Please add another number."
  * Direct Routing Rules:
  * 1. `admin@selfcare` (or `SCDADMIN...`) -> `admin.html` (or safe ?redirect=)
  * 2. `SCDTECH...`                       -> `home-collection.html` (or safe ?redirect=)
@@ -11,8 +12,6 @@
  */
 
 const LoginPage = {
-  FAMILY_CONFLICT_MSG: 'Already in family member. Please remove first.',
-
   init() {
     this.checkIfAlreadyLoggedIn();
 
@@ -34,6 +33,11 @@ const LoginPage = {
     if (!el) return;
     el.textContent = message;
     el.style.display = 'block';
+  },
+
+  formatConflictMessage(name) {
+    const cleanName = String(name || 'Family Member').trim();
+    return `This number already exists in ${cleanName}. Please add another number.`;
   },
 
   resolveSafeRedirect(defaultTarget) {
@@ -114,65 +118,91 @@ const LoginPage = {
     return String(value || '').replace(/\D/g, '').slice(-10);
   },
 
+  /**
+   * Strict check: Returns { conflict: true, name } if this mobile exists as a family member anywhere.
+   * Returns null if safe to login/signup as a Main User.
+   */
   async checkIfInFamilyMember(mobile) {
     const target = this.normalizeMobile(mobile);
-    if (!/^[6-9]\d{9}$/.test(target)) return false;
+    if (!/^[6-9]\d{9}$/.test(target)) return null;
 
-    const listContainsMobile = (membersList) => {
-      if (!Array.isArray(membersList)) return false;
-      return membersList.some((m) => {
+    const findInList = (membersList) => {
+      if (!Array.isArray(membersList)) return null;
+      return membersList.find((m) => {
         if (!m || typeof m !== 'object') return false;
-        const mPhone = this.normalizeMobile(m.mobile || m.phone || m.contact || m.phoneNumber);
         const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
         if (rel === 'self' || m.isPrimary === true) return false;
+        const mPhone = this.normalizeMobile(m.mobile || m.phone || m.contact || m.phoneNumber);
         return mPhone === target;
-      });
+      }) || null;
     };
 
     try {
       const globalFamily = JSON.parse(localStorage.getItem('selfcare_family_members') || '[]');
-      if (listContainsMobile(globalFamily)) return true;
+      const hitGlobal = findInList(globalFamily);
+      if (hitGlobal) {
+        return { conflict: true, name: hitGlobal.name || hitGlobal.fullName || 'Family Member' };
+      }
 
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key) continue;
 
+        if (key.startsWith('selfcare_family_') && key !== 'selfcare_family_members') {
+          const famList = JSON.parse(localStorage.getItem(key) || '[]');
+          const hitFam = findInList(famList);
+          if (hitFam) {
+            return { conflict: true, name: hitFam.name || hitFam.fullName || 'Family Member' };
+          }
+        }
+
         if (key.startsWith('selfcare_profile_')) {
-          const ownerMobile = this.normalizeMobile(key.replace('selfcare_profile_', ''));
-          if (ownerMobile === target) continue;
           const profile = JSON.parse(localStorage.getItem(key) || '{}');
-          if (listContainsMobile(profile.familyMembers || profile.family || profile.members)) {
-            return true;
+          const hitProf = findInList(profile.familyMembers || profile.family || profile.members);
+          if (hitProf) {
+            return { conflict: true, name: hitProf.name || hitProf.fullName || 'Family Member' };
           }
         }
       }
 
       const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
       if (Array.isArray(usersDb)) {
-        const foundInOtherUser = usersDb.some((u) => {
-          const ownerMobile = this.normalizeMobile(u.mobile || u.phone);
-          if (ownerMobile === target) return false;
-          return listContainsMobile(u.familyMembers || u.family || u.members);
-        });
-        if (foundInOtherUser) return true;
+        for (const u of usersDb) {
+          const hitUser = findInList(u && (u.familyMembers || u.family || u.members));
+          if (hitUser) {
+            return { conflict: true, name: hitUser.name || hitUser.fullName || 'Family Member' };
+          }
+        }
       }
     } catch (e) {}
 
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
         let res = null;
-        if (typeof Api.checkFamilyMember === 'function') {
-          res = await Api.checkFamilyMember(target);
-        } else if (typeof Api.request === 'function') {
-          res = await Api.request('checkFamilyMemberConflict', { mobile: target }, false);
+        if (typeof Api.request === 'function') {
+          res = await Api.request('checkMobileConflict', { mobile: target, checkFor: 'login' }, false);
         }
-        if (res && (res.isFamilyMember === true || res.alreadyInFamily === true || res.inFamily === true || res.status === 'family_conflict')) {
-          return true;
+        if (res && (res.conflict === true || res.isFamilyMember === true || res.alreadyInFamily === true || res.inFamily === true || res.status === 'family_conflict')) {
+          const conflictType = String(res.conflictType || '').toLowerCase();
+          if (conflictType === 'family_member' || res.isFamilyMember === true || res.alreadyInFamily === true || res.inFamily === true || res.status === 'family_conflict') {
+            return {
+              conflict: true,
+              name: res.existingName || res.ownerName || res.name || 'Family Member'
+            };
+          }
+        } else if (typeof Api.checkFamilyMember === 'function') {
+          const fb = await Api.checkFamilyMember(target);
+          if (fb && (fb.isFamilyMember === true || fb.alreadyInFamily === true || fb.inFamily === true || fb.status === 'family_conflict')) {
+            return {
+              conflict: true,
+              name: fb.existingName || fb.ownerName || fb.name || 'Family Member'
+            };
+          }
         }
       } catch (e) {}
     }
 
-    return false;
+    return null;
   },
 
   checkIfAlreadyLoggedIn() {
@@ -569,14 +599,15 @@ const LoginPage = {
     }
 
     try {
-      const isFamilyMember = await this.checkIfInFamilyMember(mobile);
-      if (isFamilyMember) {
+      const famConflict = await this.checkIfInFamilyMember(mobile);
+      if (famConflict && famConflict.conflict) {
+        const msg = this.formatConflictMessage(famConflict.name);
         if (loginBtn) {
           loginBtn.disabled = false;
           loginBtn.innerHTML = '<span>Continue</span>';
         }
-        this.showInlineError(errHint, this.FAMILY_CONFLICT_MSG);
-        this.safeShowToast(this.FAMILY_CONFLICT_MSG, 'error');
+        this.showInlineError(errHint, msg);
+        this.safeShowToast(msg, 'error');
         return;
       }
 
@@ -599,12 +630,13 @@ const LoginPage = {
           }
 
           if (serverRes && (serverRes.isFamilyMember === true || serverRes.alreadyInFamily === true || serverRes.status === 'family_conflict')) {
+            const msg = this.formatConflictMessage(serverRes.existingName || serverRes.ownerName || serverRes.name);
             if (loginBtn) {
               loginBtn.disabled = false;
               loginBtn.innerHTML = '<span>Continue</span>';
             }
-            this.showInlineError(errHint, this.FAMILY_CONFLICT_MSG);
-            this.safeShowToast(this.FAMILY_CONFLICT_MSG, 'error');
+            this.showInlineError(errHint, msg);
+            this.safeShowToast(msg, 'error');
             return;
           }
 
@@ -684,14 +716,15 @@ const LoginPage = {
     }
 
     try {
-      const isFamilyMember = await this.checkIfInFamilyMember(mobile);
-      if (isFamilyMember) {
+      const famConflict = await this.checkIfInFamilyMember(mobile);
+      if (famConflict && famConflict.conflict) {
+        const msg = this.formatConflictMessage(famConflict.name);
         if (signupBtn) {
           signupBtn.disabled = false;
           signupBtn.innerHTML = '<span>Create Account &amp; Continue</span>';
         }
-        this.showInlineError(errHint, this.FAMILY_CONFLICT_MSG);
-        this.safeShowToast(this.FAMILY_CONFLICT_MSG, 'error');
+        this.showInlineError(errHint, msg);
+        this.safeShowToast(msg, 'error');
         return;
       }
 
@@ -715,12 +748,13 @@ const LoginPage = {
           }
 
           if (serverUser && (serverUser.isFamilyMember === true || serverUser.alreadyInFamily === true || serverUser.status === 'family_conflict')) {
+            const msg = this.formatConflictMessage(serverUser.existingName || serverUser.ownerName || serverUser.name);
             if (signupBtn) {
               signupBtn.disabled = false;
               signupBtn.innerHTML = '<span>Create Account &amp; Continue</span>';
             }
-            this.showInlineError(errHint, this.FAMILY_CONFLICT_MSG);
-            this.safeShowToast(this.FAMILY_CONFLICT_MSG, 'error');
+            this.showInlineError(errHint, msg);
+            this.safeShowToast(msg, 'error');
             return;
           }
         } catch (netErr) {}

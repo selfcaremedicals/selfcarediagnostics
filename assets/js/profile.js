@@ -1,15 +1,13 @@
 /* file: assets/js/profile.js */
 /**
- * Selfcare Diagnostics - My Account Controller v19.1.0
+ * Selfcare Diagnostics - My Account Controller v19.2.0
  * Features:
- * - Supports Salutation (Mr., Mrs., Ms., Master, Baby, Dr.) & Date of Birth (DOB)
- * - Strictly Local Timezone DOB parsing & formatting (prevents 1-day UTC shift)
- * - Instantly calculates exact Age from DOB on input & dynamically updates age every year on page load
- * - Unwraps both nested (res.data) and top-level backend responses on initial load
- * - Resolves mobile number across all session/auth storage keys automatically
+ * - Strict 1-Mobile = 1-Role Rule: Same mobile number cannot be both Main User and Family Member
+ * - Exact conflict message: "This number already exists in [Name]. Please add another number."
+ * - Supports Salutation & Local Timezone DOB parsing/formatting
+ * - Instantly calculates exact Age from DOB on input & dynamically updates age
+ * - Unwraps both nested (res.data) and top-level backend responses
  * - Syncs Profile, Family Members, Membership & Blood Connect immediately on page open
- * - Enforces bidirectional Family Member vs. Individual Account conflict checks (local + backend)
- * - Hides mobile number outside profile modal & reflects VIP crown in account banner
  */
 
 const ProfilePage = {
@@ -19,8 +17,10 @@ const ProfilePage = {
   _isSavingMember: false,
   _isSavingProfile: false,
 
-  FAMILY_CONFLICT_MSG: 'Already in family member. Please remove first.',
-  INDIVIDUAL_CONFLICT_MSG: 'Already registered as an individual account.',
+  formatConflictMessage(name) {
+    const cleanName = String(name || 'Existing User').trim();
+    return `This number already exists in ${cleanName}. Please add another number.`;
+  },
 
   getLocalIsoDate(dateObj = new Date()) {
     const d = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
@@ -52,109 +52,114 @@ const ProfilePage = {
   },
 
   /**
-   * Checks if a 10-digit mobile number is already registered as an individual account
-   * (excluding the currently logged-in primary account).
+   * Strict bidirectional mobile conflict check across Self, Family Members, Individual Accounts & Backend.
+   * Returns { type, name } if a conflict exists, or null if safe.
    */
-  async checkIfIndividualAccount(mobile, excludeSelfMobile = '') {
+  async findMobileConflict(mobile, options = {}) {
     const target = this.normalizeMobile(mobile);
-    const selfMob = this.normalizeMobile(excludeSelfMobile || (this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
-    if (!/^[6-9]\d{9}$/.test(target)) return false;
-    if (selfMob && target === selfMob) return 'SELF';
+    const excludeSelfMobile = this.normalizeMobile(
+      options.excludeSelfMobile || (this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile()
+    );
+    const excludeMemberId = String(options.excludeMemberId || '').trim();
+    const allowOwnSelf = options.allowOwnSelf === true;
 
+    if (!/^[6-9]\d{9}$/.test(target)) return null;
+
+    // 1. Check current user's own primary mobile (blocked when adding a family member)
+    if (!allowOwnSelf && excludeSelfMobile && target === excludeSelfMobile) {
+      const selfName = (this.currentUser && this.currentUser.name) || 'Main User';
+      return { type: 'self', name: selfName };
+    }
+
+    // 2. Check current user's saved family members
+    if (Array.isArray(this.familyMembers)) {
+      const dupMember = this.familyMembers.find((m) => {
+        if (!m) return false;
+        if (excludeMemberId && String(m.id || m.memberId || '') === excludeMemberId) return false;
+        return this.normalizeMobile(m.mobile || m.phone) === target;
+      });
+      if (dupMember) {
+        return {
+          type: 'family_member',
+          name: this.formatFullName(dupMember.salutation, dupMember.name) || dupMember.name || 'Family Member'
+        };
+      }
+    }
+
+    // 3. Scan localStorage for individual accounts & other family member lists
     try {
       const creds = JSON.parse(localStorage.getItem('selfcare_patient_credentials') || '{}');
       if (creds && typeof creds === 'object' && Object.prototype.hasOwnProperty.call(creds, target)) {
-        return true;
-      }
-
-      const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
-      if (Array.isArray(usersDb) && usersDb.some(u => this.normalizeMobile(u && (u.mobile || u.phone)) === target)) {
-        return true;
-      }
-
-      const profileKey = `selfcare_profile_${target}`;
-      if (localStorage.getItem(profileKey)) {
-        return true;
-      }
-    } catch (e) {}
-
-    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
-      try {
-        const res = await Api.request('checkIndividualAccountConflict', { mobile: target }, false);
-        const data = this.unwrapResponse(res);
-        if (data && (data.isIndividualAccount === true || data.exists === true || data.status === 'account_conflict')) {
-          return true;
-        }
-      } catch (e) {}
-    }
-
-    return false;
-  },
-
-  /**
-   * Checks if a 10-digit mobile number already exists as a family member under another account.
-   */
-  async checkIfInOtherFamilyMember(mobile, excludeSelfMobile = '') {
-    const target = this.normalizeMobile(mobile);
-    const selfMob = this.normalizeMobile(excludeSelfMobile || (this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
-    if (!/^[6-9]\d{9}$/.test(target)) return false;
-
-    const listContainsMobile = (membersList) => {
-      if (!Array.isArray(membersList)) return false;
-      return membersList.some((m) => {
-        if (!m || typeof m !== 'object') return false;
-        const mPhone = this.normalizeMobile(m.mobile || m.phone || m.contact || m.phoneNumber);
-        const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
-        if (rel === 'self' || m.isPrimary === true) return false;
-        return mPhone === target;
-      });
-    };
-
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-
-        if (key.startsWith('selfcare_family_')) {
-          const ownerMob = this.normalizeMobile(key.replace('selfcare_family_', ''));
-          if (selfMob && ownerMob === selfMob) continue;
-          const famList = JSON.parse(localStorage.getItem(key) || '[]');
-          if (listContainsMobile(famList)) return true;
-        } else if (key.startsWith('selfcare_profile_')) {
-          const ownerMob = this.normalizeMobile(key.replace('selfcare_profile_', ''));
-          if (selfMob && ownerMob === selfMob) continue;
-          const profile = JSON.parse(localStorage.getItem(key) || '{}');
-          if (listContainsMobile(profile.familyMembers || profile.family || profile.members)) return true;
+        if (!(allowOwnSelf && target === excludeSelfMobile)) {
+          return { type: 'individual', name: creds[target].name || 'Main User' };
         }
       }
 
       const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
       if (Array.isArray(usersDb)) {
-        const found = usersDb.some((u) => {
-          const ownerMob = this.normalizeMobile(u && (u.mobile || u.phone));
-          if (selfMob && ownerMob === selfMob) return false;
-          return listContainsMobile(u && (u.familyMembers || u.family || u.members));
-        });
-        if (found) return true;
+        const u = usersDb.find((row) => this.normalizeMobile(row && (row.mobile || row.phone)) === target);
+        if (u && !(allowOwnSelf && target === excludeSelfMobile)) {
+          return { type: 'individual', name: u.name || 'Main User' };
+        }
+      }
+
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+
+        if (key.startsWith('selfcare_profile_')) {
+          const p = JSON.parse(localStorage.getItem(key) || '{}');
+          if (this.normalizeMobile(p.mobile || p.phone) === target && !(allowOwnSelf && target === excludeSelfMobile)) {
+            return { type: 'individual', name: p.name || 'Main User' };
+          }
+          const fam = p.familyMembers || p.family || p.members || [];
+          const hit = Array.isArray(fam) && fam.find((m) => {
+            if (!m || typeof m !== 'object') return false;
+            const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
+            if (rel === 'self' || m.isPrimary === true) return false;
+            if (excludeMemberId && String(m.id || m.memberId || '') === excludeMemberId) return false;
+            return this.normalizeMobile(m.mobile || m.phone) === target;
+          });
+          if (hit) {
+            return { type: 'family_member', name: hit.name || hit.fullName || 'Family Member' };
+          }
+        }
+
+        if (key.startsWith('selfcare_family_')) {
+          const fam = JSON.parse(localStorage.getItem(key) || '[]');
+          const hit = Array.isArray(fam) && fam.find((m) => {
+            if (!m || typeof m !== 'object') return false;
+            const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
+            if (rel === 'self' || m.isPrimary === true) return false;
+            if (excludeMemberId && String(m.id || m.memberId || '') === excludeMemberId) return false;
+            return this.normalizeMobile(m.mobile || m.phone) === target;
+          });
+          if (hit) {
+            return { type: 'family_member', name: hit.name || hit.fullName || 'Family Member' };
+          }
+        }
       }
     } catch (e) {}
 
-    if (navigator.onLine && typeof Api !== 'undefined') {
+    // 4. Backend conflict check
+    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
       try {
-        let res = null;
-        if (typeof Api.checkFamilyMember === 'function') {
-          res = await Api.checkFamilyMember(target);
-        } else if (typeof Api.request === 'function') {
-          res = await Api.request('checkFamilyMemberConflict', { mobile: target, excludeMobile: selfMob }, false);
-        }
-        const data = this.unwrapResponse(res);
-        if (data && (data.isFamilyMember === true || data.alreadyInFamily === true || data.inFamily === true || data.status === 'family_conflict')) {
-          return true;
+        const rawRes = await Api.request('checkMobileConflict', {
+          mobile: target,
+          excludeMobile: excludeSelfMobile,
+          excludeMemberId
+        }, false);
+        const res = this.unwrapResponse(rawRes);
+        if (res && res.conflict === true) {
+          return {
+            type: res.conflictType || 'existing',
+            name: res.existingName || res.ownerName || res.name || 'Existing User'
+          };
         }
       } catch (e) {}
     }
 
-    return false;
+    return null;
   },
 
   resolveSessionMobile() {
@@ -947,9 +952,12 @@ const ProfilePage = {
       const activeMobile = mobile || previousMobile;
 
       if (activeMobile && /^[6-9]\d{9}$/.test(activeMobile) && activeMobile !== previousMobile) {
-        const isInOtherFamily = await this.checkIfInOtherFamilyMember(activeMobile, previousMobile);
-        if (isInOtherFamily) {
-          this.safeShowToast(this.FAMILY_CONFLICT_MSG, 'error');
+        const conflict = await this.findMobileConflict(activeMobile, {
+          excludeSelfMobile: previousMobile,
+          allowOwnSelf: false
+        });
+        if (conflict) {
+          this.safeShowToast(this.formatConflictMessage(conflict.name), 'error');
           return;
         }
       }
@@ -1205,7 +1213,7 @@ const ProfilePage = {
       this._isSavingMember = true;
       if (saveBtn) {
         saveBtn.disabled = true;
-        saveBtn.textContent = 'Saving...';
+        saveBtn.textContent = 'Checking...';
       }
 
       const activeMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
@@ -1214,14 +1222,19 @@ const ProfilePage = {
         return;
       }
 
-      const accountConflict = await this.checkIfIndividualAccount(mobile, activeMobile);
-      if (accountConflict === 'SELF') {
-        this.safeShowToast('Primary account mobile cannot be added as a family member.', 'error');
+      const conflict = await this.findMobileConflict(mobile, {
+        excludeSelfMobile: activeMobile,
+        excludeMemberId: editId,
+        allowOwnSelf: false
+      });
+
+      if (conflict) {
+        this.safeShowToast(this.formatConflictMessage(conflict.name), 'error');
         return;
       }
-      if (accountConflict) {
-        this.safeShowToast(this.INDIVIDUAL_CONFLICT_MSG, 'error');
-        return;
+
+      if (saveBtn) {
+        saveBtn.textContent = 'Saving...';
       }
 
       const activeName = (this.currentUser && this.currentUser.name && this.currentUser.name.trim()) ? this.currentUser.name : 'Customer Account';
@@ -1266,10 +1279,7 @@ const ProfilePage = {
       if (editId) {
         this.familyMembers = this.familyMembers.map(m => (m.id === editId ? memberPayload : m));
       } else {
-        const alreadyExists = this.familyMembers.some(m => m.name.toLowerCase() === name.toLowerCase() && m.mobile === mobile);
-        if (!alreadyExists) {
-          this.familyMembers.push(memberPayload);
-        }
+        this.familyMembers.push(memberPayload);
       }
 
       const serialized = JSON.stringify(this.familyMembers);
