@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.3.0
+ * Selfcare Diagnostics - Service Worker v26.5.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
@@ -9,7 +9,7 @@
  * - 10 km radius guard on background order polling when coordinates are available
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
- * - Dedicated STOP_BG_RING / MARK_BOOKING_HANDLED client sync & stale timer cleanup
+ * - Dedicated STOP_BG_RING / CLEAR_ALL_BG_RINGS / CLEAR_STALE_FAMILY_CACHE / MARK_BOOKING_HANDLED client sync
  * - Network-First fresh fetch for all core JS/CSS modules & Festival Theme assets
  */
 
@@ -27,10 +27,11 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.3.0';
+const CACHE_VERSION = '26.5.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
+const MAX_BG_RING_TIMERS = 25;
 const BG_RING_INTERVAL_MS = 2500;
 const BG_POLL_TIMEOUT_MS = 8000;
 
@@ -131,6 +132,33 @@ function stopBgNotificationLoop(bookingId) {
   if (bgRingTimers.has(id)) {
     clearInterval(bgRingTimers.get(id));
     bgRingTimers.delete(id);
+  }
+}
+
+function stopAllBgNotificationLoops() {
+  Array.from(bgRingTimers.keys()).forEach((id) => {
+    stopBgNotificationLoop(id);
+    closeBookingNotifications(id);
+  });
+}
+
+function clearStaleFamilyNotifications() {
+  stopAllBgNotificationLoops();
+  return self.registration.getNotifications().then((list) => {
+    list.forEach((n) => {
+      const tag = String(n.tag || '');
+      if (tag.startsWith('hc-pickup-') || tag.startsWith('hc-missed-')) {
+        n.close();
+      }
+    });
+  }).catch(() => {});
+}
+
+function enforceBgTimerCap() {
+  while (bgRingTimers.size >= MAX_BG_RING_TIMERS) {
+    const oldestKey = bgRingTimers.keys().next().value;
+    if (!oldestKey) break;
+    stopBgNotificationLoop(oldestKey);
   }
 }
 
@@ -321,6 +349,7 @@ swMessaging.onBackgroundMessage((payload) => {
   };
 
   stopBgNotificationLoop(bookingId);
+  enforceBgTimerCap();
   let ringCount = 0;
   const timer = setInterval(() => {
     ringCount++;
@@ -489,11 +518,14 @@ self.addEventListener('message', (event) => {
     captainState.acceptedIds = Array.from(new Set([...prevAccepted, ...(event.data.acceptedIds || [])]));
 
     if (captainState.isOnline === false || captainState.notificationsEnabled === false) {
-      Array.from(bgRingTimers.keys()).forEach((id) => {
-        stopBgNotificationLoop(id);
-        closeBookingNotifications(id);
-      });
+      stopAllBgNotificationLoops();
     }
+  }
+  if (type === 'CLEAR_ALL_BG_RINGS') {
+    stopAllBgNotificationLoops();
+  }
+  if (type === 'CLEAR_STALE_FAMILY_CACHE') {
+    event.waitUntil(clearStaleFamilyNotifications());
   }
   if (type === 'STOP_BG_RING' || type === 'CLEAR_BOOKING_ALERT') {
     stopBgNotificationLoop(bookingId);
