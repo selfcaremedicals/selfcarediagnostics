@@ -1,13 +1,13 @@
 /* file: assets/js/profile.js */
 /**
- * Selfcare Diagnostics - My Account Controller v19.2.0
+ * Selfcare Diagnostics - My Account Controller v19.3.0
  * Features:
  * - Strict 1-Mobile = 1-Role Rule: Same mobile number cannot be both Main User and Family Member
+ * - Online Backend Source-of-Truth for conflict checks & FamilyMembers sync (clears stale local Jazeerah cache)
  * - Exact conflict message: "This number already exists in [Name]. Please add another number."
  * - Supports Salutation & Local Timezone DOB parsing/formatting
  * - Instantly calculates exact Age from DOB on input & dynamically updates age
  * - Unwraps both nested (res.data) and top-level backend responses
- * - Syncs Profile, Family Members, Membership & Blood Connect immediately on page open
  */
 
 const ProfilePage = {
@@ -51,9 +51,49 @@ const ProfilePage = {
     return res;
   },
 
+  clearStaleLocalCacheForMobile(target) {
+    try {
+      const creds = JSON.parse(localStorage.getItem('selfcare_patient_credentials') || '{}');
+      if (creds && Object.prototype.hasOwnProperty.call(creds, target)) {
+        delete creds[target];
+        localStorage.setItem('selfcare_patient_credentials', JSON.stringify(creds));
+      }
+
+      const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
+      if (Array.isArray(usersDb)) {
+        const filtered = usersDb.filter(u => this.normalizeMobile(u && (u.mobile || u.phone)) !== target);
+        localStorage.setItem('selfcare_users_db', JSON.stringify(filtered));
+      }
+
+      const stripTarget = (arr) => {
+        if (!Array.isArray(arr)) return arr;
+        return arr.filter(m => this.normalizeMobile(m && (m.mobile || m.phone)) !== target);
+      };
+
+      const globalFam = JSON.parse(localStorage.getItem('selfcare_family_members') || '[]');
+      localStorage.setItem('selfcare_family_members', JSON.stringify(stripTarget(globalFam)));
+
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        if (key.startsWith('selfcare_family_') && key !== 'selfcare_family_members') {
+          const fam = JSON.parse(localStorage.getItem(key) || '[]');
+          localStorage.setItem(key, JSON.stringify(stripTarget(fam)));
+        }
+        if (key.startsWith('selfcare_profile_')) {
+          const prof = JSON.parse(localStorage.getItem(key) || '{}');
+          if (prof && Array.isArray(prof.familyMembers)) {
+            prof.familyMembers = stripTarget(prof.familyMembers);
+            localStorage.setItem(key, JSON.stringify(prof));
+          }
+        }
+      }
+    } catch (e) {}
+  },
+
   /**
-   * Strict bidirectional mobile conflict check across Self, Family Members, Individual Accounts & Backend.
-   * Returns { type, name } if a conflict exists, or null if safe.
+   * Strict bidirectional mobile conflict check.
+   * When online, backend checkMobileConflict is the source of truth.
    */
   async findMobileConflict(mobile, options = {}) {
     const target = this.normalizeMobile(mobile);
@@ -65,13 +105,33 @@ const ProfilePage = {
 
     if (!/^[6-9]\d{9}$/.test(target)) return null;
 
-    // 1. Check current user's own primary mobile (blocked when adding a family member)
     if (!allowOwnSelf && excludeSelfMobile && target === excludeSelfMobile) {
       const selfName = (this.currentUser && this.currentUser.name) || 'Main User';
       return { type: 'self', name: selfName };
     }
 
-    // 2. Check current user's saved family members
+    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
+      try {
+        const rawRes = await Api.request('checkMobileConflict', {
+          mobile: target,
+          excludeMobile: excludeSelfMobile,
+          excludeMemberId
+        }, false);
+        const res = this.unwrapResponse(rawRes);
+        if (res && res.conflict === true) {
+          return {
+            type: res.conflictType || 'existing',
+            name: res.existingName || res.ownerName || res.name || 'Existing User'
+          };
+        }
+        if (res && res.conflict === false) {
+          this.clearStaleLocalCacheForMobile(target);
+          return null;
+        }
+      } catch (e) {}
+    }
+
+    // Offline fallback only
     if (Array.isArray(this.familyMembers)) {
       const dupMember = this.familyMembers.find((m) => {
         if (!m) return false;
@@ -86,7 +146,6 @@ const ProfilePage = {
       }
     }
 
-    // 3. Scan localStorage for individual accounts & other family member lists
     try {
       const creds = JSON.parse(localStorage.getItem('selfcare_patient_credentials') || '{}');
       if (creds && typeof creds === 'object' && Object.prototype.hasOwnProperty.call(creds, target)) {
@@ -102,62 +161,7 @@ const ProfilePage = {
           return { type: 'individual', name: u.name || 'Main User' };
         }
       }
-
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-
-        if (key.startsWith('selfcare_profile_')) {
-          const p = JSON.parse(localStorage.getItem(key) || '{}');
-          if (this.normalizeMobile(p.mobile || p.phone) === target && !(allowOwnSelf && target === excludeSelfMobile)) {
-            return { type: 'individual', name: p.name || 'Main User' };
-          }
-          const fam = p.familyMembers || p.family || p.members || [];
-          const hit = Array.isArray(fam) && fam.find((m) => {
-            if (!m || typeof m !== 'object') return false;
-            const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
-            if (rel === 'self' || m.isPrimary === true) return false;
-            if (excludeMemberId && String(m.id || m.memberId || '') === excludeMemberId) return false;
-            return this.normalizeMobile(m.mobile || m.phone) === target;
-          });
-          if (hit) {
-            return { type: 'family_member', name: hit.name || hit.fullName || 'Family Member' };
-          }
-        }
-
-        if (key.startsWith('selfcare_family_')) {
-          const fam = JSON.parse(localStorage.getItem(key) || '[]');
-          const hit = Array.isArray(fam) && fam.find((m) => {
-            if (!m || typeof m !== 'object') return false;
-            const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
-            if (rel === 'self' || m.isPrimary === true) return false;
-            if (excludeMemberId && String(m.id || m.memberId || '') === excludeMemberId) return false;
-            return this.normalizeMobile(m.mobile || m.phone) === target;
-          });
-          if (hit) {
-            return { type: 'family_member', name: hit.name || hit.fullName || 'Family Member' };
-          }
-        }
-      }
     } catch (e) {}
-
-    // 4. Backend conflict check
-    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
-      try {
-        const rawRes = await Api.request('checkMobileConflict', {
-          mobile: target,
-          excludeMobile: excludeSelfMobile,
-          excludeMemberId
-        }, false);
-        const res = this.unwrapResponse(rawRes);
-        if (res && res.conflict === true) {
-          return {
-            type: res.conflictType || 'existing',
-            name: res.existingName || res.ownerName || res.name || 'Existing User'
-          };
-        }
-      } catch (e) {}
-    }
 
     return null;
   },
@@ -536,7 +540,7 @@ const ProfilePage = {
       }
 
       const incomingFam = res.familyMembers || res.members || res.family;
-      if (Array.isArray(incomingFam) && incomingFam.length > 0) {
+      if (Array.isArray(incomingFam)) {
         this.hydrateFamilyMembers(incomingFam, activeMobile, true);
       }
     } catch (err) {
@@ -650,9 +654,7 @@ const ProfilePage = {
       }
 
       if (Array.isArray(incomingList)) {
-        if (incomingList.length > 0 || (res && res.status === 'success')) {
-          this.hydrateFamilyMembers(incomingList, activeMobile, true);
-        }
+        this.hydrateFamilyMembers(incomingList, activeMobile, true);
       }
     } catch (err) {
       console.warn('[Profile] Background family sync notice:', err);

@@ -1,8 +1,8 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.2.0
+ * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.3.0
  * Strict Rule: A single 10-digit mobile number cannot be both a Main User and a Family Member at the same time.
- * Online Source-of-Truth: Backend checkMobileConflict overrides stale localStorage family-member cache.
+ * Online Source-of-Truth: Backend patientLogin & checkMobileConflict override stale localStorage caches.
  * Shows exact conflict owner name: "This number already exists in [Name]. Please add another number."
  * Direct Routing Rules:
  * 1. `admin@selfcare` (or `SCDADMIN...`) -> `admin.html` (or safe ?redirect=)
@@ -153,6 +153,28 @@ const LoginPage = {
             localStorage.setItem(key, JSON.stringify(prof));
           }
         }
+      }
+    } catch (e) {}
+  },
+
+  removeLocalCredential(mobile) {
+    try {
+      const creds = this.getStoredPatientCredentials();
+      if (creds && Object.prototype.hasOwnProperty.call(creds, mobile)) {
+        delete creds[mobile];
+        localStorage.setItem('selfcare_patient_credentials', JSON.stringify(creds));
+      }
+      const usersList = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
+      if (Array.isArray(usersList)) {
+        const filtered = usersList.filter(u => this.normalizeMobile(u && (u.phone || u.mobile)) !== mobile);
+        localStorage.setItem('selfcare_users_db', JSON.stringify(filtered));
+      }
+      localStorage.removeItem(`selfcare_profile_${mobile}`);
+      if (this.normalizeMobile(localStorage.getItem('selfcare_active_user') || '') === mobile) {
+        localStorage.removeItem('selfcare_active_user');
+        localStorage.removeItem('selfcare_auth_token');
+        localStorage.removeItem('selfcare_customer_profile');
+        localStorage.removeItem('selfcare_permanent_user');
       }
     } catch (e) {}
   },
@@ -643,27 +665,7 @@ const LoginPage = {
     }
 
     try {
-      const credentialsMap = this.getStoredPatientCredentials();
-      const localRecord = credentialsMap[mobile];
-      const isKnownMainUser = Boolean(localRecord && localRecord.password === password);
-
-      let famConflict = null;
-      if (!isKnownMainUser) {
-        famConflict = await this.checkIfInFamilyMember(mobile, 'login');
-      } else if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
-        try {
-          const rawCheck = await Api.request('checkMobileConflict', { mobile, checkFor: 'login' }, false);
-          const chk = (rawCheck && rawCheck.data && typeof rawCheck.data === 'object')
-            ? { ...rawCheck, ...rawCheck.data }
-            : rawCheck;
-          if (chk && chk.conflict === true && String(chk.conflictType || '').toLowerCase() === 'family_member') {
-            famConflict = { conflict: true, name: chk.existingName || chk.ownerName || chk.name || 'Family Member' };
-          } else if (chk && chk.conflict === false) {
-            this.clearStaleLocalFamilyCacheForMobile(mobile);
-          }
-        } catch (e) {}
-      }
-
+      const famConflict = await this.checkIfInFamilyMember(mobile, 'login');
       if (famConflict && famConflict.conflict) {
         const msg = this.formatConflictMessage(famConflict.name);
         if (loginBtn) {
@@ -675,10 +677,14 @@ const LoginPage = {
         return;
       }
 
-      let isAuthenticated = isKnownMainUser;
+      const credentialsMap = this.getStoredPatientCredentials();
+      const localRecord = credentialsMap[mobile];
+      let isAuthenticated = false;
       let serverUser = null;
+      let backendReached = false;
+      let backendErrorMsg = '';
 
-      if (!isAuthenticated && navigator.onLine && typeof Api !== 'undefined') {
+      if (navigator.onLine && typeof Api !== 'undefined') {
         try {
           let serverRes = null;
           if (typeof Api.patientLogin === 'function') {
@@ -686,9 +692,14 @@ const LoginPage = {
           } else if (typeof Api.request === 'function') {
             serverRes = await Api.request('patientLogin', { mobile, password }, false);
           }
+          backendReached = true;
 
-          if (serverRes && (serverRes.isFamilyMember === true || serverRes.alreadyInFamily === true || serverRes.status === 'family_conflict')) {
-            const msg = this.formatConflictMessage(serverRes.existingName || serverRes.ownerName || serverRes.name);
+          const data = (serverRes && serverRes.data && typeof serverRes.data === 'object')
+            ? { ...serverRes, ...serverRes.data }
+            : serverRes;
+
+          if (data && (data.isFamilyMember === true || data.alreadyInFamily === true || data.status === 'family_conflict')) {
+            const msg = this.formatConflictMessage(data.existingName || data.ownerName || data.name);
             if (loginBtn) {
               loginBtn.disabled = false;
               loginBtn.innerHTML = '<span>Continue</span>';
@@ -698,12 +709,37 @@ const LoginPage = {
             return;
           }
 
-          if (serverRes && (serverRes.status === 'success' || serverRes.success || serverRes.userId)) {
+          if (data && (data.status === 'success' || data.success || data.userId)) {
             isAuthenticated = true;
-            serverUser = serverRes.user || serverRes.profile || serverRes;
+            serverUser = data.user || data.profile || data;
             this.savePatientCredential(mobile, password, serverUser.name, serverUser);
+          } else if (data && data.message) {
+            backendErrorMsg = String(data.message);
           }
-        } catch (netErr) {}
+        } catch (netErr) {
+          if (netErr && netErr.message && !/fetch|network|failed to load/i.test(netErr.message)) {
+            backendReached = true;
+            backendErrorMsg = netErr.message;
+          }
+        }
+      }
+
+      // If backend explicitly rejected (e.g., deleted from Customers sheet), purge stale local credential
+      if (backendReached && !isAuthenticated) {
+        this.removeLocalCredential(mobile);
+        if (loginBtn) {
+          loginBtn.disabled = false;
+          loginBtn.innerHTML = '<span>Continue</span>';
+        }
+        const msg = backendErrorMsg || 'Mobile number not registered. Please sign up to create an account.';
+        this.showInlineError(errHint, msg);
+        this.safeShowToast(msg, 'error');
+        return;
+      }
+
+      // Offline-only fallback
+      if (!backendReached && localRecord && localRecord.password === password) {
+        isAuthenticated = true;
       }
 
       if (!isAuthenticated) {
