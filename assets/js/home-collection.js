@@ -1,13 +1,13 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v6.4.0
+ * Selfcare Diagnostics - Home Collection Captain Portal v6.5.0
  * Full Build (Zero lines omitted):
  * - From Lab: SELFCARE DIAGNOSTICS | Delivery Lab: Dr. Remedies Lab (Maps Link)
  * - 100m Geofence lock removed
  * - Mandatory live GPS check on every open / foreground resume
  * - Bold & highlighted Distance, Payment, Address, Single/Multiple Visit, Patient Count, Tests & Detailed Tube Types
  * - Same-house multiple booking grouping into ONE box before accept (with total patients & combined earning)
- * - Splits into individual active trips after accept
+ * - Splits into individual active trips after accept with Primary (₹200/₹300) + Extra Patient (₹50) allocation
  * - 2-Cycle FBS + PPBS flow:
  *     1) Reached Customer Doorstep (Fasting)
  *     2) OTP Verify & Collect Fasting Sample
@@ -2156,14 +2156,20 @@ const HomeCollectionApp = {
     const group = this.groupedIncomingOrders.find(g => g.groupId === groupId);
     if (!group) return;
 
+    const householdKey = this.getHouseholdKey(group.orders[0] || group);
+    const alreadyHasHouseholdPrimary = this.activeTrips.some(t => this.getHouseholdKey(t) === householdKey);
+
     const newTrips = [];
     for (let idx = 0; idx < group.orders.length; idx++) {
       const o = group.orders[idx];
       if (this.acceptedIds.has(o.bookingId) || this.activeTrips.some(t => t.bookingId === o.bookingId)) continue;
 
+      const isClubbedSecond = idx > 0 || alreadyHasHouseholdPrimary;
       const share = o.isPpbsOnly
         ? this.PPBS_ONLY_FEE
-        : (idx === 0 ? (o.requiresDualVisit ? this.FBS_PP_BASE_FEE : this.FASTING_BASE_FEE) : this.EXTRA_PATIENT_FEE);
+        : (isClubbedSecond
+            ? this.EXTRA_PATIENT_FEE
+            : (o.requiresDualVisit ? this.FBS_PP_BASE_FEE : this.FASTING_BASE_FEE));
 
       this.acceptedIds.add(o.bookingId);
       this.removeRedispatchQueueLocally(o.bookingId);
@@ -2191,6 +2197,7 @@ const HomeCollectionApp = {
         ...o,
         techEarning: share,
         referenceTotalEarning: group.techEarning,
+        clubbedSameHouse: isClubbedSecond && !ppbsOnly,
         stage: 1,
         visitCycle: ppbsOnly ? 'PP_ARRIVE' : (dualVisit ? 'FASTING_ARRIVE' : 'SINGLE_ARRIVE'),
         isPpbsOnly: ppbsOnly,
@@ -2244,6 +2251,12 @@ const HomeCollectionApp = {
     }
     if (!order) return;
 
+    const householdKey = this.getHouseholdKey(order);
+    const isClubbedSecond = !this.isPpbsOnlyOrder(order) && this.activeTrips.some(t => this.getHouseholdKey(t) === householdKey);
+    const effectiveShare = this.isPpbsOnlyOrder(order)
+      ? this.PPBS_ONLY_FEE
+      : (isClubbedSecond ? this.EXTRA_PATIENT_FEE : Number(order.techEarning || this.SINGLE_VISIT_FEE));
+
     this.acceptedIds.add(bookingId);
     this.removeRedispatchQueueLocally(bookingId);
 
@@ -2255,7 +2268,7 @@ const HomeCollectionApp = {
           captainName: this.currentCaptain.name,
           techId: this.currentCaptain.id,
           techName: this.currentCaptain.name,
-          techEarning: order.techEarning
+          techEarning: effectiveShare
         });
         if (claimRes && claimRes.alreadyAssigned && String(claimRes.assignedTechId) !== String(this.currentCaptain.id)) {
           this.handleOrderMissedByOtherTech(bookingId);
@@ -2268,6 +2281,8 @@ const HomeCollectionApp = {
     const dualVisit = !ppbsOnly && this.hasFastingAndPpbs(order);
     this.activeTrips.unshift({
       ...order,
+      techEarning: effectiveShare,
+      clubbedSameHouse: isClubbedSecond,
       stage: 1,
       visitCycle: ppbsOnly ? 'PP_ARRIVE' : (dualVisit ? 'FASTING_ARRIVE' : 'SINGLE_ARRIVE'),
       isPpbsOnly: ppbsOnly,
@@ -2349,6 +2364,9 @@ const HomeCollectionApp = {
       const cycle = t.visitCycle || (ppbsOnly ? 'PP_ARRIVE' : (dualVisit ? 'FASTING_ARRIVE' : 'SINGLE_ARRIVE'));
       const visitClass = ppbsOnly ? 'hc-hl-visit-single' : (dualVisit ? 'hc-hl-visit-multi' : 'hc-hl-visit-single');
       const visitBadgeText = ppbsOnly ? '🧪 PPBS ONLY (NO OTP)' : (dualVisit ? '🔁 FBS + PPBS (2-VISIT)' : '1️⃣ FASTING ONLY');
+      const feeTagText = t.clubbedSameHouse
+        ? `Clubbed +₹${t.techEarning} (Ref ₹${t.referenceTotalEarning || (this.FASTING_BASE_FEE + this.EXTRA_PATIENT_FEE)})`
+        : `Fee: ₹${t.techEarning}${t.referenceTotalEarning && t.referenceTotalEarning !== t.techEarning ? ` (Ref ₹${t.referenceTotalEarning})` : ''}`;
 
       let stepBtn = '';
       if (cycle === 'SINGLE_ARRIVE') {
@@ -2385,7 +2403,7 @@ const HomeCollectionApp = {
         <div class="hc-active-card">
           <div class="hc-order-top">
             <span class="hc-hl-distance">${distBadge}</span>
-            <span class="hc-fee-tag">Fee: ₹${t.techEarning}${t.referenceTotalEarning && t.referenceTotalEarning !== t.techEarning ? ` (Ref ₹${t.referenceTotalEarning})` : ''}</span>
+            <span class="hc-fee-tag">${feeTagText}</span>
           </div>
           ${sameHouseHtml}
           <div class="hc-hl-lab-strip">
