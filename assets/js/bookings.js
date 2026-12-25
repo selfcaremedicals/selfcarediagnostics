@@ -1,8 +1,8 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.0.1
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.1.0
  * Features:
- * 1. Random 4-Digit Pickup OTP Generation & Automatic Backend Cloud Sync (stored per booking).
+ * 1. Random 4-Digit Pickup OTP Generation & Automatic Backend Cloud Sync (stored per booking; skipped for Lab & SCDHC).
  * 2. Exact Cart Time Slot Preservation & Latest-Booking-First Sorting (Created Timestamp + Date/Slot).
  * 3. STRICT ACCEPTED PHLEBOTOMIST ONLY (Last Accepted Technician Wins on Cancel/Reassign).
  *    Shows Name + Click-to-Call Mobile Number.
@@ -10,7 +10,7 @@
  * 5. AUTOMATIC COLD-CHAIN completion immediately after Doorstep Sample Collection completes.
  * 6. STRICT BRANDED REPORT UPLOAD ONLY for Report Ready (Stage 5).
  * 7. Background & Live Push Notifications (via Service Worker) + Header Bell (🔔) Badge & History Sync.
- * 8. Strict User & Mobile Isolation + Automatic Parent/Sibling Deduplication.
+ * 8. Strict User & Mobile Isolation + Cloud Source-of-Truth Sync (prevents stale Fiora/Jazeerah/old SCDHC items).
  */
 
 const BookingsPage = {
@@ -236,11 +236,22 @@ const BookingsPage = {
     return String(Math.floor(1000 + Math.random() * 9000));
   },
 
+  isDirectCaptainBooking(booking) {
+    if (!booking) return false;
+    const bId = String(booking.bookingId || '').toUpperCase();
+    const src = String(booking.bookingSource || '').toUpperCase();
+    return Boolean(booking.isCaptainDirectBooking || src === 'CAPTAIN_HOME_BOOKING' || bId.startsWith('SCDHC'));
+  },
+
   ensureBookingPickupOtp(booking) {
     if (!booking || !booking.bookingId) return '';
 
     const isLab = booking.collectionType === 'lab' || String(booking.address || '').toLowerCase().includes('direct lab');
-    if (isLab) return '';
+    if (isLab || this.isDirectCaptainBooking(booking)) {
+      booking.pickupOtp = '';
+      booking.otp = '';
+      return '';
+    }
 
     const existingOtp = String(
       booking.pickupOtp || booking.otp || booking.verificationOtp || booking.bookingOtp || ''
@@ -711,8 +722,7 @@ const BookingsPage = {
 
     let familyMembers = [];
     try {
-      let famStored = cleanMobile ? localStorage.getItem(`selfcare_family_${cleanMobile}`) : null;
-      if (!famStored) famStored = localStorage.getItem('selfcare_family_members');
+      const famStored = cleanMobile ? localStorage.getItem(`selfcare_family_${cleanMobile}`) : null;
       if (famStored) {
         const parsedFam = JSON.parse(famStored);
         if (Array.isArray(parsedFam) && parsedFam.length > 0) familyMembers = parsedFam;
@@ -722,10 +732,7 @@ const BookingsPage = {
     const mergedMap = new Map();
     const storageKeys = [
       cleanMobile ? `selfcare_bookings_${cleanMobile}` : null,
-      'selfcare_bookings_db',
-      'selfcare_recent_bookings',
-      'selfcare_all_bookings',
-      'selfcare_customer_bookings'
+      'selfcare_recent_bookings'
     ].filter(Boolean);
 
     storageKeys.forEach(key => {
@@ -858,6 +865,19 @@ const BookingsPage = {
     if (!cleanMobile) return;
 
     try {
+      // Refresh family roster from backend so deleted family chips do not linger
+      if (typeof Api.request === 'function') {
+        try {
+          const famRes = await Api.request('getFamilyMembers', { mobile: cleanMobile, primaryMobile: cleanMobile }, false);
+          const famPayload = (famRes && famRes.data && typeof famRes.data === 'object') ? { ...famRes, ...famRes.data } : famRes;
+          const famList = famPayload?.familyMembers || famPayload?.members || (Array.isArray(famPayload) ? famPayload : null);
+          if (Array.isArray(famList)) {
+            localStorage.setItem(`selfcare_family_${cleanMobile}`, JSON.stringify(famList));
+            localStorage.setItem('selfcare_family_members', JSON.stringify(famList));
+          }
+        } catch (famErr) {}
+      }
+
       let liveBookings = null;
       if (typeof Api.getBookingsByPatient === 'function') {
         liveBookings = await Api.getBookingsByPatient(cleanMobile);
@@ -865,31 +885,23 @@ const BookingsPage = {
         liveBookings = await Api.request('getBookingsByPatient', { patientPhone: cleanMobile }, false);
       }
 
-      if (Array.isArray(liveBookings)) {
+      const rawList = Array.isArray(liveBookings)
+        ? liveBookings
+        : (liveBookings?.bookings || liveBookings?.data?.bookings || liveBookings?.data || null);
+
+      if (Array.isArray(rawList)) {
         const isMock = (id) => ['SCDBOOK000214', 'SCDBOOK000198', 'SCDBOOK000185'].includes(id);
 
-        const existing = this.allBookings.filter(b => {
-          if (isMock(b.bookingId)) return false;
-          const bPhone = String(b.patientPhone || b.customerPhone || b.mobile || b.phone || '').replace(/\D/g, '').slice(-10);
-          return !bPhone || bPhone === cleanMobile;
-        });
-
         const bookingMap = new Map();
-        existing.forEach(b => {
-          if (b && b.bookingId) bookingMap.set(b.bookingId, b);
-        });
-
-        liveBookings.forEach(b => {
-          if (!b || !b.bookingId) return;
-          const prev = bookingMap.get(b.bookingId) || {};
-          const mergedBooking = {
-            ...prev,
+        rawList.forEach(b => {
+          if (!b || !b.bookingId || isMock(b.bookingId)) return;
+          const normalized = {
             ...b,
-            timeSlot: this.resolveCartTimeSlot(b.timeSlot ? b : prev),
-            pickupOtp: b.pickupOtp || b.otp || prev.pickupOtp || prev.otp || ''
+            timeSlot: this.resolveCartTimeSlot(b),
+            pickupOtp: b.pickupOtp || b.otp || ''
           };
-          this.ensureBookingPickupOtp(mergedBooking);
-          bookingMap.set(b.bookingId, mergedBooking);
+          this.ensureBookingPickupOtp(normalized);
+          bookingMap.set(normalized.bookingId, normalized);
         });
 
         let merged = Array.from(bookingMap.values());
@@ -914,6 +926,7 @@ const BookingsPage = {
 
         localStorage.setItem(`selfcare_bookings_${cleanMobile}`, JSON.stringify(this.allBookings));
         localStorage.setItem('selfcare_recent_bookings', JSON.stringify(this.allBookings));
+        ['selfcare_bookings_db', 'selfcare_all_bookings', 'selfcare_customer_bookings'].forEach(k => localStorage.removeItem(k));
 
         await this.checkAndDispatchStageNotifications(this.allBookings);
 
@@ -1202,6 +1215,7 @@ const BookingsPage = {
     const otpValEl = document.getElementById('disp-pickup-otp-val');
 
     const isLab = booking.collectionType === 'lab' || String(booking.address || '').includes('Direct Lab');
+    const isCaptainDirect = this.isDirectCaptainBooking(booking);
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
     const isVip = this.isMembershipActive(activePatient);
 
@@ -1212,7 +1226,7 @@ const BookingsPage = {
     }
 
     if (otpBoxEl && otpValEl) {
-      if (!isLab && pickupOtp) {
+      if (!isLab && !isCaptainDirect && pickupOtp) {
         otpBoxEl.style.display = 'flex';
         otpValEl.textContent = pickupOtp;
       } else {
