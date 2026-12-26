@@ -1,8 +1,9 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.4
+ * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.5
  * Features:
  * - Lifetime sessions for Customer, SCDTECH, SCDLAB, SCDHC & SCDADMIN until manual logout
+ * - Strict role-lock so SCDTECH cannot enter/back-swipe into Lab Desk (technician.html) or HC Lab
  * - Isolates Staff & Customer sessions so VIP badges don't leak without wiping stored logins
  */
 
@@ -28,8 +29,50 @@ const Auth = {
     }
   },
 
+  getStaffId() {
+    try {
+      const raw = this.getStaffSessionRaw();
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          const id = String(parsed?.id || parsed?.staffId || '').trim().toUpperCase();
+          if (id) return id;
+        } catch (e) {
+          const plain = String(raw).trim().toUpperCase();
+          if (plain.startsWith('SCD')) return plain;
+        }
+      }
+      const activeUser = String(localStorage.getItem(this.ACTIVE_USER_KEY) || '').trim().toUpperCase();
+      if (activeUser.startsWith('SCD') || activeUser === 'ADMIN@SELFCARE') return activeUser;
+      return '';
+    } catch (e) {
+      return '';
+    }
+  },
+
+  getStaffRoleKey() {
+    const staffId = this.getStaffId();
+    const role = String(localStorage.getItem(this.ROLE_KEY) || '').trim().toLowerCase();
+    const workspace = String(localStorage.getItem('selfcare_tech_workspace') || '').trim().toLowerCase();
+
+    if (staffId === 'ADMIN@SELFCARE' || staffId.startsWith('SCDADMIN') || role === 'admin') {
+      return 'admin';
+    }
+    if (staffId.startsWith('SCDTECH') || workspace.includes('home-collection') || localStorage.getItem('selfcare_captain_session')) {
+      return 'home_collection';
+    }
+    if (staffId.startsWith('SCDHC') || workspace.includes('hclab') || localStorage.getItem('selfcare_active_hclab')) {
+      return 'hclab';
+    }
+    if (staffId.startsWith('SCDLAB') || role === 'lab' || role === 'tech' || role === 'technician') {
+      return 'lab_desk';
+    }
+    return '';
+  },
+
   isStaffSession() {
     try {
+      if (this.getStaffRoleKey()) return true;
       if (this.getStaffSessionRaw()) return true;
       const role = String(localStorage.getItem(this.ROLE_KEY) || '').toLowerCase();
       return ['admin', 'tech', 'technician', 'captain', 'lab', 'hclab'].includes(role);
@@ -40,23 +83,60 @@ const Auth = {
 
   getStaffHomePage() {
     try {
+      const roleKey = this.getStaffRoleKey();
+      if (roleKey === 'admin') return 'admin.html';
+      if (roleKey === 'home_collection') return 'home-collection.html';
+      if (roleKey === 'hclab') return 'hclab.html';
+      if (roleKey === 'lab_desk') return 'technician.html';
+
       const workspace = String(localStorage.getItem('selfcare_tech_workspace') || '').toLowerCase();
-      if (workspace.includes('home-collection') || localStorage.getItem('selfcare_captain_session')) {
-        return 'home-collection.html';
-      }
-      if (workspace.includes('hclab') || localStorage.getItem('selfcare_active_hclab')) {
-        return 'hclab.html';
-      }
-      if (workspace.includes('technician')) {
-        return 'technician.html';
-      }
-      const activeUser = String(localStorage.getItem(this.ACTIVE_USER_KEY) || '').toUpperCase();
-      if (activeUser.startsWith('SCDTECH')) return 'home-collection.html';
-      if (activeUser.startsWith('SCDHC')) return 'hclab.html';
+      if (workspace.includes('home-collection')) return 'home-collection.html';
+      if (workspace.includes('hclab')) return 'hclab.html';
       return 'technician.html';
     } catch (e) {
-      return 'technician.html';
+      return 'home-collection.html';
     }
+  },
+
+  enforceStaffPageLock(currentPath) {
+    const roleKey = this.getStaffRoleKey();
+    if (!roleKey) return false;
+
+    const homePage = this.getStaffHomePage();
+    const isAdminPage = currentPath.endsWith('admin.html');
+    const isHomeCollectionPage = currentPath.endsWith('home-collection.html');
+    const isLabDeskPage = currentPath.endsWith('technician.html');
+    const isHcLabPage = currentPath.endsWith('hclab.html');
+    const isCustomerPage =
+      currentPath.endsWith('bookings.html') ||
+      currentPath.endsWith('profile.html') ||
+      currentPath.endsWith('reports.html') ||
+      currentPath.endsWith('customer.html');
+
+    const params = new URLSearchParams(window.location.search);
+    const allowCustomerOverride = params.get('customer') === '1';
+
+    if (roleKey === 'home_collection' && !isHomeCollectionPage) {
+      window.location.replace('home-collection.html');
+      return true;
+    }
+    if (roleKey === 'lab_desk' && !isLabDeskPage) {
+      window.location.replace('technician.html');
+      return true;
+    }
+    if (roleKey === 'hclab' && !isHcLabPage) {
+      window.location.replace('hclab.html');
+      return true;
+    }
+    if (roleKey === 'admin' && !isAdminPage && (isCustomerPage || isHomeCollectionPage || isLabDeskPage || isHcLabPage)) {
+      window.location.replace('admin.html');
+      return true;
+    }
+    if (isCustomerPage && !allowCustomerOverride && homePage) {
+      window.location.replace(homePage);
+      return true;
+    }
+    return false;
   },
 
   checkRouteGuard() {
@@ -81,26 +161,26 @@ const Auth = {
         return;
       }
 
-      const isCustomerPage =
-        currentPath.endsWith('bookings.html') ||
-        currentPath.endsWith('profile.html') ||
-        currentPath.endsWith('reports.html');
-
-      const params = new URLSearchParams(window.location.search);
-      const allowCustomerOverride = params.get('customer') === '1';
-
-      if (this.isStaffSession() && isCustomerPage && !allowCustomerOverride) {
-        window.location.replace(this.getStaffHomePage());
+      if (this.enforceStaffPageLock(currentPath)) {
         return;
       }
 
+      const roleKey = this.getStaffRoleKey();
       const activeTech = this.getStaffSessionRaw();
-      if (currentPath.includes('technician.html') && !activeTech) {
-        const activeUser = localStorage.getItem(this.ACTIVE_USER_KEY) || 'Mohamed Adamkani';
-        const defaultTech = { id: 'SCDTECH001', staffId: 'SCDTECH001', name: activeUser, zone: 'Vettuvankeni Branch' };
-        const serialized = JSON.stringify(defaultTech);
+      if (roleKey === 'lab_desk' && currentPath.endsWith('technician.html') && !activeTech) {
+        const staffId = this.getStaffId() || 'SCDLAB001';
+        const defaultLab = {
+          id: staffId,
+          staffId,
+          role: 'lab',
+          workspace: 'technician.html',
+          name: 'Lab Desk Staff',
+          zone: 'Vettuvankeni Branch'
+        };
+        const serialized = JSON.stringify(defaultLab);
         localStorage.setItem(this.STAFF_SESSION_KEY, serialized);
         localStorage.setItem('selfcare_active_tech', serialized);
+        localStorage.setItem('selfcare_active_technician', serialized);
       }
     } catch (e) {
       console.warn('[Auth] Route guard check notice:', e);
@@ -308,5 +388,12 @@ const Auth = {
 
 Auth.checkRouteGuard();
 
-if (typeof window !== 'undefined') window.Auth = Auth;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      Auth.checkRouteGuard();
+    }
+  });
+  window.Auth = Auth;
+}
 if (typeof module !== 'undefined' && module.exports) module.exports = Auth;
