@@ -1,6 +1,6 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.1.0
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.2.0
  * Features:
  * 1. Random 4-Digit Pickup OTP Generation & Automatic Backend Cloud Sync (stored per booking; skipped for Lab & SCDHC).
  * 2. Exact Cart Time Slot Preservation & Latest-Booking-First Sorting (Created Timestamp + Date/Slot).
@@ -10,7 +10,8 @@
  * 5. AUTOMATIC COLD-CHAIN completion immediately after Doorstep Sample Collection completes.
  * 6. STRICT BRANDED REPORT UPLOAD ONLY for Report Ready (Stage 5).
  * 7. Background & Live Push Notifications (via Service Worker) + Header Bell (🔔) Badge & History Sync.
- * 8. Strict User & Mobile Isolation + Cloud Source-of-Truth Sync (prevents stale Fiora/Jazeerah/old SCDHC items).
+ * 8. Strict User & Mobile Isolation + Cloud Source-of-Truth Sync (prevents stale Fiora/Ilara/Jazeerah/old SCDHC items)
+ *    + Multi-patient cart expansion (Mohamed Adamkani A + Jazeerah).
  */
 
 const BookingsPage = {
@@ -20,6 +21,8 @@ const BookingsPage = {
   selectedPatientIndex: 0,
   currentActiveBooking: null,
   livePollTimer: null,
+  backendFamilySynced: false,
+  backendFamilyRoster: [],
 
   ADD_TESTS_WINDOW_HOURS: 3,
 
@@ -73,6 +76,19 @@ const BookingsPage = {
     } else {
       alert(msg);
     }
+  },
+
+  parseItemsArray(rawItems) {
+    if (Array.isArray(rawItems)) return rawItems;
+    if (typeof rawItems === 'string' && rawItems.trim()) {
+      try {
+        const parsed = JSON.parse(rawItems);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+    return [];
   },
 
   /* =========================================================
@@ -186,11 +202,7 @@ const BookingsPage = {
 
   bookingHasPPTest(booking) {
     if (!booking) return false;
-    let items = booking.items;
-    if (typeof items === 'string') {
-      try { items = JSON.parse(items); } catch (e) { items = []; }
-    }
-    if (!Array.isArray(items)) return false;
+    const items = this.parseItemsArray(booking.items);
     return items.some(it => {
       const n = String(it.name || it.TestName || it.PackageName || it.code || '').toUpperCase();
       return n.includes('PPBS') || /\bPP\b/.test(n) || n.includes('POST PRANDIAL') || n.includes('POST-PRANDIAL');
@@ -243,6 +255,10 @@ const BookingsPage = {
     return Boolean(booking.isCaptainDirectBooking || src === 'CAPTAIN_HOME_BOOKING' || bId.startsWith('SCDHC'));
   },
 
+  getBaseBookingId(bookingId) {
+    return String(bookingId || '').split('__')[0].trim();
+  },
+
   ensureBookingPickupOtp(booking) {
     if (!booking || !booking.bookingId) return '';
 
@@ -253,6 +269,7 @@ const BookingsPage = {
       return '';
     }
 
+    const otpKeyId = this.getBaseBookingId(booking.bookingId);
     const existingOtp = String(
       booking.pickupOtp || booking.otp || booking.verificationOtp || booking.bookingOtp || ''
     ).trim();
@@ -263,8 +280,8 @@ const BookingsPage = {
     } catch (e) {}
 
     if (existingOtp && /^\d{4,6}$/.test(existingOtp)) {
-      if (otpMap[booking.bookingId] !== existingOtp) {
-        otpMap[booking.bookingId] = existingOtp;
+      if (otpMap[otpKeyId] !== existingOtp) {
+        otpMap[otpKeyId] = existingOtp;
         localStorage.setItem('selfcare_booking_otps', JSON.stringify(otpMap));
       }
       booking.pickupOtp = existingOtp;
@@ -272,16 +289,16 @@ const BookingsPage = {
       return existingOtp;
     }
 
-    if (otpMap[booking.bookingId] && /^\d{4,6}$/.test(otpMap[booking.bookingId])) {
-      booking.pickupOtp = otpMap[booking.bookingId];
-      booking.otp = otpMap[booking.bookingId];
-      return otpMap[booking.bookingId];
+    if (otpMap[otpKeyId] && /^\d{4,6}$/.test(otpMap[otpKeyId])) {
+      booking.pickupOtp = otpMap[otpKeyId];
+      booking.otp = otpMap[otpKeyId];
+      return otpMap[otpKeyId];
     }
 
     const newOtp = this.generateRandomOtp();
     booking.pickupOtp = newOtp;
     booking.otp = newOtp;
-    otpMap[booking.bookingId] = newOtp;
+    otpMap[otpKeyId] = newOtp;
     localStorage.setItem('selfcare_booking_otps', JSON.stringify(otpMap));
 
     this.syncOtpToBackend(booking, newOtp);
@@ -289,11 +306,12 @@ const BookingsPage = {
   },
 
   async syncOtpToBackend(booking, otp) {
-    if (!booking || !booking.bookingId || !otp) return;
+    const baseId = this.getBaseBookingId(booking?.bookingId);
+    if (!baseId || !otp) return;
     if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
       try {
         await Api.request('saveBookingPickupOtp', {
-          bookingId: booking.bookingId,
+          bookingId: baseId,
           pickupOtp: otp,
           otp: otp,
           patientName: booking.patientName || '',
@@ -302,7 +320,7 @@ const BookingsPage = {
       } catch (e) {
         try {
           await Api.request('updateBookingOtp', {
-            bookingId: booking.bookingId,
+            bookingId: baseId,
             pickupOtp: otp
           }, false);
         } catch (err) {}
@@ -334,7 +352,7 @@ const BookingsPage = {
         id: `N_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         title,
         body,
-        bookingId,
+        bookingId: this.getBaseBookingId(bookingId),
         time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
         read: false
       });
@@ -388,7 +406,7 @@ const BookingsPage = {
   },
 
   getStageNotificationMeta(booking, stage) {
-    const bId = booking.bookingId || '';
+    const bId = this.getBaseBookingId(booking.bookingId || '');
     const pName = booking.patientName || 'Patient';
     const isLab = booking.collectionType === 'lab' || String(booking.address || '').toLowerCase().includes('direct lab');
     const otpTxt = booking.pickupOtp ? ` • Pickup OTP: ${booking.pickupOtp}` : '';
@@ -466,15 +484,16 @@ const BookingsPage = {
 
     for (const b of bookingsList) {
       if (!b || !b.bookingId) continue;
+      const key = b.bookingId;
       const currentStage = this.getBookingStage(b);
-      const lastNotifiedStage = Number(notifiedStages[b.bookingId] || 0);
+      const lastNotifiedStage = Number(notifiedStages[key] || 0);
 
       if (currentStage > lastNotifiedStage) {
-        notifiedStages[b.bookingId] = currentStage;
+        notifiedStages[key] = currentStage;
         changed = true;
         const meta = this.getStageNotificationMeta(b, currentStage);
         if (meta) {
-          this.saveBellNotification(meta.title, meta.body, b.bookingId);
+          this.saveBellNotification(meta.title, meta.body, key);
           await this.firePhoneStageNotification(b, meta, currentStage);
         }
       }
@@ -492,8 +511,9 @@ const BookingsPage = {
     }
     if (Notification.permission !== 'granted') return;
 
+    const baseId = this.getBaseBookingId(booking.bookingId);
     const tag = `selfcare-stage-${booking.bookingId}-s${stage}`;
-    const targetUrl = stage === 5 ? 'reports.html' : `bookings.html?id=${encodeURIComponent(booking.bookingId)}`;
+    const targetUrl = stage === 5 ? 'reports.html' : `bookings.html?id=${encodeURIComponent(baseId)}`;
 
     try {
       const reg = await navigator.serviceWorker?.ready;
@@ -505,7 +525,7 @@ const BookingsPage = {
           tag,
           renotify: false,
           vibrate: [200, 100, 200],
-          data: { bookingId: booking.bookingId, stage, url: targetUrl }
+          data: { bookingId: baseId, stage, url: targetUrl }
         });
       } else {
         const n = new Notification(meta.title, {
@@ -686,10 +706,140 @@ const BookingsPage = {
   },
 
   /* =========================================================
-     5. LOAD PATIENTS & BOOKINGS (LATEST BOOKING FIRST)
+     5. NORMALIZE & EXPAND MULTI-PATIENT BOOKINGS
      ========================================================= */
-  loadPatientsAndBookings() {
-    let savedBookings = [];
+  normalizeAndExpandBookings(rawBookings, selfName, cleanMobile) {
+    const isMock = (id) => ['SCDBOOK000214', 'SCDBOOK000198', 'SCDBOOK000185'].includes(String(id || '').toUpperCase());
+    const normSelf = this.normalizeName(selfName);
+
+    const bookingMap = new Map();
+    rawBookings.forEach(b => {
+      if (!b || !b.bookingId || isMock(b.bookingId)) return;
+      if (cleanMobile) {
+        const bPhone = String(b.patientPhone || b.customerPhone || b.mobile || b.phone || b.userPhone || '').replace(/\D/g, '').slice(-10);
+        if (bPhone && bPhone !== cleanMobile) return;
+      }
+
+      const baseId = this.getBaseBookingId(b.bookingId);
+      const normalized = {
+        ...b,
+        bookingId: baseId,
+        timeSlot: this.resolveCartTimeSlot(b),
+        pickupOtp: b.pickupOtp || b.otp || ''
+      };
+      this.ensureBookingPickupOtp(normalized);
+
+      const existing = bookingMap.get(baseId) || {};
+      bookingMap.set(baseId, { ...existing, ...normalized });
+    });
+
+    const allIdsUpper = new Set(Array.from(bookingMap.keys()).map(k => String(k).toUpperCase()));
+    const subParentBIds = new Set();
+    allIdsUpper.forEach(bId => {
+      if (/-\d+$/.test(bId)) subParentBIds.add(bId.replace(/-\d+$/, ''));
+    });
+
+    let baseList = Array.from(bookingMap.values());
+
+    // Only drop a parent booking if we actually have child split rows (e.g., -1, -2)
+    // AND the parent itself doesn't hold distinct family members missing from children.
+    if (subParentBIds.size > 0) {
+      baseList = baseList.filter(b => {
+        const bIdUpper = String(b.bookingId || '').toUpperCase();
+        if (!subParentBIds.has(bIdUpper)) return true;
+
+        const childRows = baseList.filter(c => String(c.bookingId || '').toUpperCase().startsWith(bIdUpper + '-'));
+        const childNames = new Set(childRows.map(c => this.normalizeName(c.patientName)).filter(Boolean));
+        const items = this.parseItemsArray(b.items);
+        const itemNames = new Set(items.map(it => this.normalizeName(it.patientName)).filter(Boolean));
+
+        const hasUncoveredMember = Array.from(itemNames).some(n => n && n !== normSelf && !childNames.has(n));
+        return hasUncoveredMember;
+      });
+    }
+
+    // Expand multi-patient bookings so Jazeerah (and any other family member in items[])
+    // gets a visible booking entry even if backend stored 1 combined row under Self.
+    const expanded = [];
+    const seenKeys = new Set();
+
+    baseList.forEach(b => {
+      const bIdUpper = String(b.bookingId || '').toUpperCase();
+      const hasSplitChildren = baseList.some(c =>
+        c.bookingId !== b.bookingId && String(c.bookingId || '').toUpperCase().startsWith(bIdUpper + '-')
+      );
+
+      const items = this.parseItemsArray(b.items);
+      const memberGroups = new Map();
+
+      items.forEach(it => {
+        const rawName = String(it.patientName || '').trim();
+        const norm = this.normalizeName(rawName);
+        const idLower = String(it.patientId || '').trim().toLowerCase();
+        const isItemSelf = !norm || idLower === 'self' || idLower === 'patient_self' || norm === normSelf;
+        const groupKey = isItemSelf ? '__self__' : (norm || idLower);
+
+        if (!memberGroups.has(groupKey)) {
+          memberGroups.set(groupKey, {
+            patientId: isItemSelf ? 'self' : (it.patientId || `fam_${norm.replace(/\s+/g, '_')}`),
+            patientName: isItemSelf ? (b.patientName || selfName) : rawName,
+            relation: isItemSelf ? (b.relation || 'Self') : (it.relation || 'Family'),
+            items: []
+          });
+        }
+        memberGroups.get(groupKey).items.push(it);
+      });
+
+      const primaryKey = `${b.bookingId}__primary`;
+      if (!seenKeys.has(primaryKey)) {
+        seenKeys.add(primaryKey);
+        expanded.push(b);
+      }
+
+      if (!hasSplitChildren && memberGroups.size > 1) {
+        memberGroups.forEach((grp, gKey) => {
+          if (gKey === '__self__') return;
+          if (this.normalizeName(grp.patientName) === this.normalizeName(b.patientName)) return;
+
+          const virtualId = `${b.bookingId}__${encodeURIComponent(gKey)}`;
+          if (seenKeys.has(virtualId)) return;
+          seenKeys.add(virtualId);
+
+          const memberGross = grp.items.reduce((sum, it) =>
+            sum + Number(it.originalPrice || it.price || it.OfferPrice || 0), 0
+          );
+
+          expanded.push({
+            ...b,
+            bookingId: virtualId,
+            _parentBookingId: b.bookingId,
+            _isVirtualMemberSplit: true,
+            patientId: grp.patientId,
+            patientName: grp.patientName,
+            relation: grp.relation,
+            items: grp.items,
+            finalAmount: memberGross > 0 ? memberGross : b.finalAmount,
+            vipDiscount: 0,
+            referralDiscount: 0,
+            doorstepCharge: 0
+          });
+        });
+      }
+    });
+
+    expanded.sort((a, b) => {
+      const diff = this.getBookingSortTimestamp(b) - this.getBookingSortTimestamp(a);
+      if (diff !== 0) return diff;
+      return String(b.bookingId || '').localeCompare(String(a.bookingId || ''));
+    });
+
+    return expanded;
+  },
+
+  /* =========================================================
+     6. LOAD PATIENTS & BOOKINGS (LATEST BOOKING FIRST)
+     ========================================================= */
+  loadPatientsAndBookings(overrideBookings = null) {
     let selfName = 'Customer (Self)';
     let currentMobile = '';
     let selfMembership = 'Regular';
@@ -720,73 +870,49 @@ const BookingsPage = {
 
     const cleanMobile = currentMobile ? String(currentMobile).replace(/\D/g, '').slice(-10) : '';
 
+    // Family roster: once backend sync succeeds, treat backend roster as source of truth
     let familyMembers = [];
-    try {
-      const famStored = cleanMobile ? localStorage.getItem(`selfcare_family_${cleanMobile}`) : null;
-      if (famStored) {
-        const parsedFam = JSON.parse(famStored);
-        if (Array.isArray(parsedFam) && parsedFam.length > 0) familyMembers = parsedFam;
-      }
-    } catch (e) {}
-
-    const mergedMap = new Map();
-    const storageKeys = [
-      cleanMobile ? `selfcare_bookings_${cleanMobile}` : null,
-      'selfcare_recent_bookings'
-    ].filter(Boolean);
-
-    storageKeys.forEach(key => {
+    if (this.backendFamilySynced) {
+      familyMembers = Array.isArray(this.backendFamilyRoster) ? this.backendFamilyRoster : [];
+    } else {
       try {
-        const raw = localStorage.getItem(key);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          parsed.forEach(b => {
-            if (!b || !b.bookingId) return;
-            if (cleanMobile) {
-              const bPhone = String(b.patientPhone || b.customerPhone || b.mobile || b.phone || b.userPhone || '').replace(/\D/g, '').slice(-10);
-              if (bPhone && bPhone !== cleanMobile) return;
-            }
-            const existing = mergedMap.get(b.bookingId) || {};
-            mergedMap.set(b.bookingId, { ...existing, ...b });
-          });
+        const famStored = cleanMobile ? localStorage.getItem(`selfcare_family_${cleanMobile}`) : null;
+        if (famStored) {
+          const parsedFam = JSON.parse(famStored);
+          if (Array.isArray(parsedFam)) familyMembers = parsedFam;
         }
       } catch (e) {}
-    });
-
-    savedBookings = Array.from(mergedMap.values());
-
-    let updatedStorage = false;
-    savedBookings.forEach(b => {
-      const beforeOtp = b.pickupOtp || b.otp;
-      const ensuredOtp = this.ensureBookingPickupOtp(b);
-      if (ensuredOtp && ensuredOtp !== beforeOtp) updatedStorage = true;
-      if (!b.timeSlot && (b.slot || b.selectedSlot || b.appointmentSlot)) {
-        b.timeSlot = this.resolveCartTimeSlot(b);
-        updatedStorage = true;
-      }
-    });
-
-    const subParentBIds = new Set();
-    savedBookings.forEach(b => {
-      const bId = String(b.bookingId || '');
-      if (/-\d+$/.test(bId)) subParentBIds.add(bId.replace(/-\d+$/, '').toUpperCase());
-    });
-
-    if (subParentBIds.size > 0) {
-      savedBookings = savedBookings.filter(b => !subParentBIds.has(String(b.bookingId || '').toUpperCase()));
     }
 
-    savedBookings.sort((a, b) => {
-      const diff = this.getBookingSortTimestamp(b) - this.getBookingSortTimestamp(a);
-      if (diff !== 0) return diff;
-      return String(b.bookingId || '').localeCompare(String(a.bookingId || ''));
-    });
+    let rawBookings = [];
+    if (Array.isArray(overrideBookings)) {
+      rawBookings = overrideBookings;
+    } else {
+      const mergedMap = new Map();
+      const storageKeys = [
+        cleanMobile ? `selfcare_bookings_${cleanMobile}` : null,
+        'selfcare_recent_bookings'
+      ].filter(Boolean);
 
-    if (updatedStorage && savedBookings.length > 0) {
-      if (cleanMobile) localStorage.setItem(`selfcare_bookings_${cleanMobile}`, JSON.stringify(savedBookings));
-      localStorage.setItem('selfcare_recent_bookings', JSON.stringify(savedBookings));
+      storageKeys.forEach(key => {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach(b => {
+              if (!b || !b.bookingId) return;
+              const baseId = this.getBaseBookingId(b.bookingId);
+              const existing = mergedMap.get(baseId) || {};
+              mergedMap.set(baseId, { ...existing, ...b, bookingId: baseId });
+            });
+          }
+        } catch (e) {}
+      });
+      rawBookings = Array.from(mergedMap.values());
     }
+
+    const savedBookings = this.normalizeAndExpandBookings(rawBookings, selfName, cleanMobile);
 
     const isPrimaryVip = this.isMembershipActive();
     const patientMap = new Map();
@@ -831,6 +957,7 @@ const BookingsPage = {
       }
     });
 
+    // Also surface any patient present in actual bookings (e.g. Jazeerah from multi-patient cart)
     savedBookings.forEach(b => {
       const pName = b.patientName || selfName;
       const pId = b.patientId || pName;
@@ -865,19 +992,22 @@ const BookingsPage = {
     if (!cleanMobile) return;
 
     try {
-      // Refresh family roster from backend so deleted family chips do not linger
+      // 1. Refresh family roster from backend (authoritative over stale local chips)
       if (typeof Api.request === 'function') {
         try {
           const famRes = await Api.request('getFamilyMembers', { mobile: cleanMobile, primaryMobile: cleanMobile }, false);
           const famPayload = (famRes && famRes.data && typeof famRes.data === 'object') ? { ...famRes, ...famRes.data } : famRes;
           const famList = famPayload?.familyMembers || famPayload?.members || (Array.isArray(famPayload) ? famPayload : null);
           if (Array.isArray(famList)) {
+            this.backendFamilySynced = true;
+            this.backendFamilyRoster = famList;
             localStorage.setItem(`selfcare_family_${cleanMobile}`, JSON.stringify(famList));
             localStorage.setItem('selfcare_family_members', JSON.stringify(famList));
           }
         } catch (famErr) {}
       }
 
+      // 2. Fetch live bookings from backend
       let liveBookings = null;
       if (typeof Api.getBookingsByPatient === 'function') {
         liveBookings = await Api.getBookingsByPatient(cleanMobile);
@@ -890,54 +1020,34 @@ const BookingsPage = {
         : (liveBookings?.bookings || liveBookings?.data?.bookings || liveBookings?.data || null);
 
       if (Array.isArray(rawList)) {
-        const isMock = (id) => ['SCDBOOK000214', 'SCDBOOK000198', 'SCDBOOK000185'].includes(id);
+        // Purge stale local caches BEFORE rewriting so deleted items/members don't linger
+        [
+          'selfcare_bookings_db',
+          'selfcare_all_bookings',
+          'selfcare_customer_bookings',
+          'selfcare_recent_bookings'
+        ].forEach(k => localStorage.removeItem(k));
 
-        const bookingMap = new Map();
+        const dedupedBase = [];
+        const seenBase = new Map();
         rawList.forEach(b => {
-          if (!b || !b.bookingId || isMock(b.bookingId)) return;
-          const normalized = {
-            ...b,
-            timeSlot: this.resolveCartTimeSlot(b),
-            pickupOtp: b.pickupOtp || b.otp || ''
-          };
-          this.ensureBookingPickupOtp(normalized);
-          bookingMap.set(normalized.bookingId, normalized);
+          if (!b || !b.bookingId) return;
+          const baseId = this.getBaseBookingId(b.bookingId);
+          seenBase.set(baseId, { ...(seenBase.get(baseId) || {}), ...b, bookingId: baseId });
         });
+        seenBase.forEach(v => dedupedBase.push(v));
 
-        let merged = Array.from(bookingMap.values());
+        localStorage.setItem(`selfcare_bookings_${cleanMobile}`, JSON.stringify(dedupedBase));
+        localStorage.setItem('selfcare_recent_bookings', JSON.stringify(dedupedBase));
 
-        const subParentBIds = new Set();
-        merged.forEach(b => {
-          const bId = String(b.bookingId || '');
-          if (/-\d+$/.test(bId)) subParentBIds.add(bId.replace(/-\d+$/, '').toUpperCase());
-        });
-
-        if (subParentBIds.size > 0) {
-          merged = merged.filter(b => !subParentBIds.has(String(b.bookingId || '').toUpperCase()));
-        }
-
-        merged.sort((a, b) => {
-          const diff = this.getBookingSortTimestamp(b) - this.getBookingSortTimestamp(a);
-          if (diff !== 0) return diff;
-          return String(b.bookingId || '').localeCompare(String(a.bookingId || ''));
-        });
-
-        this.allBookings = merged;
-
-        localStorage.setItem(`selfcare_bookings_${cleanMobile}`, JSON.stringify(this.allBookings));
-        localStorage.setItem('selfcare_recent_bookings', JSON.stringify(this.allBookings));
-        ['selfcare_bookings_db', 'selfcare_all_bookings', 'selfcare_customer_bookings'].forEach(k => localStorage.removeItem(k));
-
-        await this.checkAndDispatchStageNotifications(this.allBookings);
-
-        this.loadPatientsAndBookings();
+        this.loadPatientsAndBookings(dedupedBase);
         this.renderPatientChips();
 
         if (isBackgroundPoll && this.currentActiveBooking) {
           const updatedCurrent = this.allBookings.find(b => b.bookingId === this.currentActiveBooking.bookingId);
           if (updatedCurrent) this.renderBookingDetails(updatedCurrent);
         } else {
-          this.autoSelectInitialPatientOrUrlTarget();
+          await this.autoSelectInitialPatientOrUrlTarget();
         }
       }
     } catch (err) {
@@ -987,8 +1097,8 @@ const BookingsPage = {
     const targetPatient = urlParams.get('patient');
 
     if (targetBookingId) {
-      const cleanBId = targetBookingId.trim().toUpperCase();
-      let match = this.allBookings.find(b => (b.bookingId || '').toUpperCase() === cleanBId);
+      const cleanBId = this.getBaseBookingId(targetBookingId).toUpperCase();
+      let match = this.allBookings.find(b => this.getBaseBookingId(b.bookingId).toUpperCase() === cleanBId);
 
       if (!match && navigator.onLine && typeof Api !== 'undefined' && typeof Api.getBookingDetails === 'function') {
         try {
@@ -996,8 +1106,7 @@ const BookingsPage = {
           if (fetched && fetched.bookingId) {
             this.ensureBookingPickupOtp(fetched);
             match = fetched;
-            this.allBookings.unshift(fetched);
-            this.loadPatientsAndBookings();
+            this.loadPatientsAndBookings([fetched, ...this.allBookings]);
             this.renderPatientChips();
           }
         } catch (e) {}
@@ -1048,7 +1157,7 @@ const BookingsPage = {
     const filtered = this.allBookings.filter(b => {
       const bPatientId = String(b.patientId || '').trim().toLowerCase();
       const bPatientName = this.normalizeName(b.patientName);
-      const bId = String(b.bookingId || '').trim().toLowerCase();
+      const bId = String(this.getBaseBookingId(b.bookingId) || '').trim().toLowerCase();
       const isSubBooking = /-\d+$/.test(bId);
 
       if (isSelf) {
@@ -1066,12 +1175,8 @@ const BookingsPage = {
         }
       }
 
-      let items = b.items;
-      if (typeof items === 'string') {
-        try { items = JSON.parse(items); } catch (e) { items = []; }
-      }
-
-      if (Array.isArray(items) && items.length > 0) {
+      const items = this.parseItemsArray(b.items);
+      if (items.length > 0) {
         return items.some(it => {
           const itId = String(it.patientId || '').trim().toLowerCase();
           const itName = this.normalizeName(it.patientName);
@@ -1097,16 +1202,13 @@ const BookingsPage = {
 
   getPatientItemsForBooking(booking) {
     if (!booking) return [];
-    let items = booking.items;
-    if (typeof items === 'string') {
-      try { items = JSON.parse(items); } catch (e) { items = []; }
-    }
-    if (!Array.isArray(items) || items.length === 0) return [];
+    const items = this.parseItemsArray(booking.items);
+    if (items.length === 0) return [];
 
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
-    const pId = String(activePatient.id || '').trim().toLowerCase();
-    const pName = this.normalizeName(activePatient.name);
-    const isSelf = pId === 'self' || activePatient.isSelf || pName.includes('self');
+    const pId = String(activePatient?.id || '').trim().toLowerCase();
+    const pName = this.normalizeName(activePatient?.name || '');
+    const isSelf = pId === 'self' || activePatient?.isSelf || pName.includes('self');
 
     const hasTaggedItems = items.some(it => it.patientId || it.patientName);
     if (hasTaggedItems) {
@@ -1166,10 +1268,11 @@ const BookingsPage = {
           const slotLabel = this.resolveCartTimeSlot(b);
           const isSelected = b.bookingId === selectedBId;
           const latestTag = bIdx === 0 ? '🆕 ' : '';
+          const displayId = b._displayBookingId || this.getBaseBookingId(b.bookingId);
           return `
             <button type="button" class="booking-subtab ${isSelected ? 'active' : ''}" 
                     onclick="BookingsPage.selectSpecificBooking('${b.bookingId}')">
-              ${latestTag}${this.safeEscape(b.bookingId)} • ${friendlyDate} (${this.safeEscape(slotLabel)})
+              ${latestTag}${this.safeEscape(displayId)} • ${friendlyDate} (${this.safeEscape(slotLabel)})
             </button>
           `;
         }).join('');
@@ -1187,7 +1290,7 @@ const BookingsPage = {
     if (!booking) return;
 
     document.querySelectorAll('.booking-subtab').forEach(btn => {
-      btn.classList.toggle('active', btn.textContent.includes(bookingId));
+      btn.classList.toggle('active', btn.textContent.includes(this.getBaseBookingId(bookingId)));
     });
 
     this.renderBookingDetails(booking);
@@ -1204,6 +1307,7 @@ const BookingsPage = {
   renderBookingDetails(booking) {
     this.currentActiveBooking = booking;
     const pickupOtp = this.ensureBookingPickupOtp(booking);
+    const displayBookingId = booking._displayBookingId || this.getBaseBookingId(booking.bookingId);
 
     const idEl = document.getElementById('disp-booking-id');
     const modeEl = document.getElementById('disp-collection-mode');
@@ -1219,7 +1323,7 @@ const BookingsPage = {
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
     const isVip = this.isMembershipActive(activePatient);
 
-    if (idEl) idEl.textContent = booking.bookingId;
+    if (idEl) idEl.textContent = displayBookingId;
     if (modeEl) {
       modeEl.textContent = isLab ? '🔬 Lab Walk-in' : '🏠 Home Pickup';
       modeEl.className = `meta-mode-badge ${isLab ? 'lab-mode' : 'home-mode'}`;
@@ -1301,14 +1405,16 @@ const BookingsPage = {
     const calculatedPayable = Math.max(0, patientGrossSum - vipDiscount - referralDiscount + doorstepCharge);
     const currentBookingAmount = Number(rawFinal !== null ? rawFinal : calculatedPayable);
 
-    const bId = String(booking.bookingId || '');
+    const bId = String(displayBookingId || '');
     const isSub = /-\d+$/.test(bId);
     let orderGrandTotal = currentBookingAmount;
     let hasSiblings = false;
 
     if (isSub) {
       const basePrefix = bId.replace(/-\d+$/, '');
-      const siblings = this.allBookings.filter(b => String(b.bookingId || '').startsWith(basePrefix + '-'));
+      const siblings = this.allBookings.filter(b =>
+        !b._isVirtualMemberSplit && this.getBaseBookingId(b.bookingId).startsWith(basePrefix + '-')
+      );
       if (siblings.length > 1) {
         hasSiblings = true;
         orderGrandTotal = siblings.reduce((sum, b) => {
@@ -1443,7 +1549,7 @@ const BookingsPage = {
         <div style="display:flex; flex-direction:column; gap:2px;">
           <span style="font-size:12.5px; font-weight:700; color:#10231E;">🧪 ${this.safeEscape(item.name || item.TestName || 'Diagnostic Checkup')}</span>
           <span style="font-size:10px; color:#078866; font-weight:800; background:rgba(7,136,102,0.08); padding:2px 6px; border-radius:4px; width:fit-content;">
-            👤 For: ${this.safeEscape(activePatient.name)}
+            👤 For: ${this.safeEscape(activePatient?.name || booking.patientName || 'Self')}
           </span>
         </div>
         <strong style="color:#1E293B; font-size:13px;">${this.safeFormatCurrency(item.originalPrice || item.price || item.OfferPrice || 0)}</strong>
@@ -1511,6 +1617,7 @@ const BookingsPage = {
       return;
     }
 
+    const baseBookingId = this._parentBookingId || this.getBaseBookingId(booking.bookingId);
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
     const rawItems = this.getPatientItemsForBooking(booking);
     const pId = activePatient ? activePatient.id : (booking.patientId || 'self');
@@ -1566,6 +1673,7 @@ const BookingsPage = {
 
     const addonLockData = {
       ...booking,
+      bookingId: baseBookingId,
       targetSlide: 1,
       addonMode: 'TESTS_ONLY',
       isLockedExistingBooking: true,
@@ -1590,15 +1698,15 @@ const BookingsPage = {
 
     sessionStorage.setItem('selfcare_addon_booking', JSON.stringify(addonLockData));
     sessionStorage.setItem('selfcare_target_patient_id', String(pId));
-    localStorage.setItem('selfcare_active_addon_booking_id', booking.bookingId);
+    localStorage.setItem('selfcare_active_addon_booking_id', baseBookingId);
     localStorage.setItem('selfcare_active_addon_booking_data', JSON.stringify(addonLockData));
 
-    window.location.href = `cart.html?addonBookingId=${encodeURIComponent(booking.bookingId)}&slide=1&mode=addon_only`;
+    window.location.href = `cart.html?addonBookingId=${encodeURIComponent(baseBookingId)}&slide=1&mode=addon_only`;
   },
 
   openWhatsAppSupport() {
     const booking = this.currentActiveBooking || {};
-    const bId = booking.bookingId || 'My Booking';
+    const bId = booking._displayBookingId || this.getBaseBookingId(booking.bookingId) || 'My Booking';
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
     const patient = activePatient ? activePatient.name : (booking.patientName || 'Self');
     const slot = this.resolveCartTimeSlot(booking);

@@ -159,14 +159,34 @@ const PdfViewerApp = {
     }
   },
 
-  formatDobDisplay(rawDob) {
-    if (!rawDob) return '';
-    const s = String(rawDob).trim();
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-      const [y, m, d] = s.slice(0, 10).split('-');
-      return `${d}-${m}-${y}`;
+  calculateAgeFromDob(rawDob, fallbackAge = '') {
+    if (rawDob) {
+      const s = String(rawDob).trim().replace(/^'/, '');
+      const match =
+        s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/) ||
+        s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
+
+      let y = 0;
+      let mo = 0;
+      let d = 0;
+      if (match && match[1].length === 4) {
+        [, y, mo, d] = match.map(Number);
+      } else if (match) {
+        [, d, mo, y] = match.map(Number);
+      }
+
+      if (y && mo && d) {
+        const dobDate = new Date(y, mo - 1, d);
+        if (!isNaN(dobDate.getTime())) {
+          const today = new Date();
+          let age = today.getFullYear() - dobDate.getFullYear();
+          const diff = today.getMonth() - dobDate.getMonth();
+          if (diff < 0 || (diff === 0 && today.getDate() < dobDate.getDate())) age--;
+          if (age >= 0) return age;
+        }
+      }
     }
-    return s;
+    return fallbackAge !== '' && fallbackAge !== undefined && fallbackAge !== null ? fallbackAge : '-';
   },
 
   renderInvoice(b) {
@@ -175,10 +195,9 @@ const PdfViewerApp = {
       day: 'numeric', month: 'short', year: 'numeric'
     }) + ', ' + billDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 
-    const dobDisp = this.formatDobDisplay(b.dob);
-    const ageSexStr = dobDisp
-      ? `${dobDisp} (${b.patientAge || '-'} Yrs) / ${b.patientGender || 'Male'}`
-      : `${b.patientAge || '-'} Years / ${b.patientGender || 'Male'}`;
+    const liveAge = this.calculateAgeFromDob(b.dob, b.patientAge);
+    const genderStr = b.patientGender || 'Male';
+    const ageSexStr = `${liveAge} Yrs / ${genderStr}`;
 
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
     set('pdf-patient-name', (b.patientName || 'PATIENT').toUpperCase());
@@ -344,6 +363,7 @@ const PdfViewerApp = {
   buildWhatsAppCaption(includeDriveLink = false) {
     const b = this.booking;
     const phone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
+    const liveAge = this.calculateAgeFromDob(b.dob, b.patientAge);
     const itemsList = (b.items || [])
       .map((i, idx) => `${idx + 1}. ${i.name || i.TestName} - Rs. ${Number(i.price || 0).toLocaleString('en-IN')}`)
       .join('\n');
@@ -358,7 +378,7 @@ const PdfViewerApp = {
       `*SELFCARE DIAGNOSTICS - LAB INVOICE*\n` +
       `----------------------------------------\n` +
       `*Invoice No:* ${b.bookingId}\n` +
-      `*Patient:* ${(b.patientName || 'Customer').trim()} (${b.patientAge || '-'} Yrs / ${b.patientGender || 'Male'})\n` +
+      `*Patient:* ${(b.patientName || 'Customer').trim()} (${liveAge} Yrs / ${b.patientGender || 'Male'})\n` +
       `*Mobile:* +91 ${phone}\n` +
       `----------------------------------------\n` +
       `*Booked Tests:*\n${itemsList}\n` +

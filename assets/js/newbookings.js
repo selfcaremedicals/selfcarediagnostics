@@ -138,7 +138,8 @@ const NewBookingsApp = {
     const salutation = document.getElementById('cust-salutation-select')?.value || 'Mr.';
     const rawName = String(document.getElementById('cust-name-input')?.value || '').trim();
     const dob = this.normalizeDobForDateInput(document.getElementById('cust-dob-input')?.value || '');
-    const age = String(document.getElementById('cust-age-input')?.value || '').trim();
+    const ageInputVal = String(document.getElementById('cust-age-input')?.value || '').trim();
+    const age = dob ? String(this.calculateAgeFromDob(dob)) : ageInputVal;
     const gender = document.getElementById('cust-gender-select')?.value || 'Male';
     const email = String(document.getElementById('cust-email-input')?.value || '').trim();
     const address = String(document.getElementById('cust-address-input')?.value || '').trim();
@@ -161,6 +162,7 @@ const NewBookingsApp = {
       gpsLocation,
       doctor,
       customerCategory: this.customerClassification,
+      memberId: this.selectedMemberRecord?.id || '',
       itemsSnapshot: [...this.inPageCart],
       totalMrp: c.totalMrp,
       subtotal: c.subtotal,
@@ -234,6 +236,7 @@ const NewBookingsApp = {
     this.appliedCoupon = null;
     this.activeCashTendered = 0;
     this.activeChangeReturned = 0;
+    this.selectedMemberRecord = null;
     document.getElementById('cust-name-input').value = '';
     document.getElementById('cust-dob-input').value = '';
     document.getElementById('cust-age-input').value = '';
@@ -271,11 +274,12 @@ const NewBookingsApp = {
     this.queuedPatients.splice(idx, 1);
     if (hasWork) this.queuedPatients.push(currentDraft);
 
+    const normDob = this.normalizeDobForDateInput(target.dob || '');
     document.getElementById('cust-mobile-input').value = target.mobile || '';
     document.getElementById('cust-salutation-select').value = target.salutation || 'Mr.';
     document.getElementById('cust-name-input').value = target.rawName || '';
-    document.getElementById('cust-dob-input').value = target.dob || '';
-    document.getElementById('cust-age-input').value = target.age || '';
+    document.getElementById('cust-dob-input').value = normDob;
+    document.getElementById('cust-age-input').value = normDob ? this.calculateAgeFromDob(normDob) : (target.age || '');
     document.getElementById('cust-gender-select').value = target.gender || 'Male';
     document.getElementById('cust-email-input').value = target.email || '';
     document.getElementById('cust-address-input').value = target.address || '';
@@ -312,13 +316,14 @@ const NewBookingsApp = {
       const open = this.expandedQueuedIndex === idx;
       const checked = p.selectedForPrint !== false;
       const tests = (p.itemsSnapshot || []).map(i => i.name);
+      const dispAge = p.dob ? this.calculateAgeFromDob(p.dob) : p.age;
       return `
         <div class="queued-patient-dropdown">
           <div class="queued-patient-header" onclick="NewBookingsApp.toggleQueuedPatientDropdown(${idx})">
             <input type="checkbox" class="queued-patient-select-check" ${checked ? 'checked' : ''}
                    onclick="event.stopPropagation()" onchange="NewBookingsApp.toggleQueuedPatientSelection(${idx}, this.checked)">
             <div class="queued-patient-title-wrap">
-              <span class="queued-patient-title">${open ? '▾' : '▸'} Patient #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(p.age)}Y / ${Utils.escapeHtml(p.gender)})</span>
+              <span class="queued-patient-title">${open ? '▾' : '▸'} Patient #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(dispAge)}Y / ${Utils.escapeHtml(p.gender)})</span>
               <span class="queued-patient-sub">+91 ${Utils.escapeHtml(p.mobile)} • ${tests.length} Tests • ₹${p.finalAmount}</span>
             </div>
             <div class="queued-patient-actions">
@@ -934,11 +939,13 @@ const NewBookingsApp = {
     document.getElementById('fam-picker-subtitle').textContent = `+91 ${mobile} • ${this.lookupMembersList.length} Profiles`;
     listEl.innerHTML = this.lookupMembersList.map((m, idx) => {
       const roleTag = idx === 0 ? 'PRIMARY USER' : String(m.relationLabel || 'FAMILY MEMBER').toUpperCase();
+      const normDob = this.normalizeDobForDateInput(m.dob || '');
+      const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (m.age || '');
       return `
         <div onclick="NewBookingsApp.selectFamilyMemberByIndex(${idx})" style="padding:11px 13px; border:1.5px solid #CBD5E1; border-radius:8px; background:#FFFFFF; cursor:pointer; display:flex; justify-content:space-between; align-items:center;">
           <div>
             <strong>${Utils.escapeHtml(m.salutation || '')} ${Utils.escapeHtml(m.name)}</strong><br>
-            <span style="font-size:10.5px; color:#4B5563;">${Utils.escapeHtml(roleTag)} • ${Utils.escapeHtml(m.gender || 'Male')}</span>
+            <span style="font-size:10.5px; color:#4B5563;">${Utils.escapeHtml(roleTag)} • ${Utils.escapeHtml(m.gender || 'Male')}${liveAge !== '' ? ` • ${liveAge} Yrs` : ''}</span>
           </div>
           <span style="font-size:11px; font-weight:800;">Select ➔</span>
         </div>
@@ -1067,6 +1074,7 @@ const NewBookingsApp = {
           this.verifiedNotInBackend = false;
           this.lookupMembersList = cloudMembers;
           localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify({ ...cloudMembers[0], mobile, familyMembers: cloudMembers.slice(1) }));
+          localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(cloudMembers.slice(1)));
           this.applySelectedPersonToForm(cloudMembers[0], mobile, true);
           if (cloudMembers.length > 1 && this.familyPopupShownForMobile !== mobile) {
             this.openFamilyMemberSelectModal(false);
@@ -1293,15 +1301,137 @@ const NewBookingsApp = {
     }
   },
 
+  /* =========================================================
+     CUSTOMER & FAMILY SYNC (CUSTOMERS + FAMILYMEMBERS)
+     ========================================================= */
+  syncCustomerAndFamilyLocalCache(data) {
+    const mobile = String(data.mobile || '').replace(/\D/g, '').slice(-10);
+    if (mobile.length !== 10) return { targetSheet: 'customers', memberId: '' };
+
+    const normDob = this.normalizeDobForDateInput(data.dob || '');
+    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
+
+    let existingProfile = null;
+    try {
+      existingProfile = JSON.parse(localStorage.getItem(`selfcare_profile_${mobile}`) || 'null');
+    } catch (e) {}
+
+    let familyList = [];
+    try {
+      const famRaw = JSON.parse(localStorage.getItem(`selfcare_family_${mobile}`) || '[]');
+      if (Array.isArray(famRaw)) familyList = famRaw;
+    } catch (e) {}
+
+    const primaryNameNorm = String(existingProfile?.name || existingProfile?.FullName || '').trim().toLowerCase();
+    const currentNameNorm = String(data.rawName || '').trim().toLowerCase();
+
+    if (!existingProfile || !primaryNameNorm) {
+      const primaryRecord = {
+        id: `SCD_CUST_${mobile.slice(-6)}`,
+        name: data.rawName,
+        salutation: data.salutation,
+        mobile,
+        dob: normDob,
+        age: liveAge,
+        gender: data.gender,
+        email: data.email || '',
+        address: data.address || '',
+        gpsLocation: data.gpsLocation || '',
+        membership: existingProfile?.membership || 'Regular',
+        familyMembers: familyList
+      };
+      localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(primaryRecord));
+      return { targetSheet: 'customers', memberId: primaryRecord.id };
+    }
+
+    if (primaryNameNorm === currentNameNorm) {
+      const updatedPrimary = {
+        ...existingProfile,
+        name: data.rawName,
+        salutation: data.salutation,
+        mobile,
+        dob: normDob || existingProfile.dob || '',
+        age: liveAge,
+        gender: data.gender,
+        email: data.email || existingProfile.email || '',
+        address: data.address || existingProfile.address || '',
+        gpsLocation: data.gpsLocation || existingProfile.gpsLocation || '',
+        familyMembers: familyList
+      };
+      localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(updatedPrimary));
+      return { targetSheet: 'customers', memberId: updatedPrimary.id || `SCD_CUST_${mobile.slice(-6)}` };
+    }
+
+    const famIdx = familyList.findIndex(fm => String(fm?.name || '').trim().toLowerCase() === currentNameNorm);
+    const memberId = famIdx >= 0
+      ? (familyList[famIdx].memberId || familyList[famIdx].id || `FAM_${mobile.slice(-4)}_${famIdx + 1}`)
+      : `FAM_${mobile.slice(-4)}_${familyList.length + 1}`;
+
+    const famRecord = {
+      id: memberId,
+      memberId,
+      parentMobile: mobile,
+      name: data.rawName,
+      salutation: data.salutation,
+      relation: famIdx >= 0 ? (familyList[famIdx].relation || 'Family Member') : 'Family Member',
+      dob: normDob || (famIdx >= 0 ? familyList[famIdx].dob || '' : ''),
+      age: liveAge,
+      gender: data.gender,
+      email: data.email || (famIdx >= 0 ? familyList[famIdx].email || '' : '')
+    };
+
+    if (famIdx >= 0) familyList[famIdx] = { ...familyList[famIdx], ...famRecord };
+    else familyList.push(famRecord);
+
+    localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(familyList));
+    localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify({ ...existingProfile, familyMembers: familyList }));
+    return { targetSheet: 'familyMembers', memberId };
+  },
+
+  async syncCustomerAndFamilyBackend(data, syncMeta) {
+    if (!navigator.onLine || typeof Api === 'undefined' || typeof Api.request !== 'function') return;
+    const normDob = this.normalizeDobForDateInput(data.dob || '');
+    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
+
+    const payload = {
+      mobile: data.mobile,
+      userId: data.mobile,
+      memberId: syncMeta.memberId,
+      targetSheet: syncMeta.targetSheet,
+      salutation: data.salutation,
+      name: data.rawName,
+      fullName: data.name,
+      dob: normDob,
+      age: liveAge,
+      gender: data.gender,
+      email: data.email || '',
+      address: data.address || '',
+      gpsLocation: data.gpsLocation || '',
+      relation: syncMeta.targetSheet === 'familyMembers' ? 'Family Member' : 'Primary User'
+    };
+
+    if (syncMeta.targetSheet === 'customers') {
+      await Api.request('upsertCustomerProfile', payload).catch(() =>
+        Api.request('saveProfile', payload).catch(() => null)
+      );
+    } else {
+      await Api.request('addFamilyMember', payload).catch(() =>
+        Api.request('upsertFamilyMember', payload).catch(() => null)
+      );
+    }
+  },
+
   async buildVectorInvoicePDF(b) {
     const JsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
     if (!JsPDFClass) return null;
     const doc = new JsPDFClass({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
     let y = 16;
+    const normDob = this.normalizeDobForDateInput(b.dob || '');
+    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (b.patientAge || '-');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
     doc.text('SELFCARE DIAGNOSTICS - HOME COLLECTION INVOICE', 14, y);
     y += 8; doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-    doc.text(`Invoice No: ${b.bookingId}   |   Patient: ${b.patientName}   |   Mobile: +91 ${b.patientPhone}`, 14, y);
+    doc.text(`Invoice No: ${b.bookingId}   |   Patient: ${b.patientName} (${liveAge} Yrs / ${b.patientGender || 'Male'})   |   Mobile: +91 ${b.patientPhone}`, 14, y);
     y += 6; doc.text(`Address: ${b.address}`, 14, y);
     y += 8;
     (b.items || []).forEach((it, idx) => { doc.text(`${idx + 1}. ${it.name} - Rs. ${it.price}`, 14, y); y += 6; });
@@ -1329,16 +1459,10 @@ const NewBookingsApp = {
     const fee = Number(data.techEarning ?? 200);
     const codAmt = data.isCash ? Number(data.finalAmount || 0) : 0;
     const tubeTypes = this.inferTubeTypesForItems(data.itemsSnapshot || []);
+    const normDob = this.normalizeDobForDateInput(data.dob || '');
+    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : data.age;
 
-    if (!this.isExistingMobile) {
-      try {
-        localStorage.setItem(`selfcare_profile_${data.mobile}`, JSON.stringify({
-          id: `SCD_CUST_${data.mobile.slice(-6)}`, name: data.rawName, salutation: data.salutation, mobile: data.mobile,
-          dob: data.dob, age: data.age, gender: data.gender, email: data.email, address: data.address, gpsLocation: data.gpsLocation,
-          membership: 'Regular', familyMembers: []
-        }));
-      } catch (e) {}
-    }
+    const syncMeta = this.syncCustomerAndFamilyLocalCache({ ...data, dob: normDob, age: liveAge });
 
     try {
       const wKey = `selfcare_hc_wallet_${this.currentCaptain.id}`;
@@ -1363,7 +1487,8 @@ const NewBookingsApp = {
 
     const bookingRecord = {
       bookingId: data.bookingId, salutation: data.salutation, patientName: data.name, patientPhone: data.mobile,
-      patientEmail: data.email || '', patientAge: data.age, dob: data.dob, patientGender: data.gender,
+      patientEmail: data.email || '', patientAge: liveAge, dob: normDob, patientGender: data.gender,
+      customerTargetSheet: syncMeta.targetSheet, memberId: syncMeta.memberId,
       referringDoctor: data.doctor, customerCategory: data.customerCategory, bookingSource: 'CAPTAIN_HOME_BOOKING',
       source: 'CAPTAIN_HOME_BOOKING', isCaptainDirectBooking: true, collectionType: 'home', address: data.address,
       gpsLocation: data.gpsLocation, fromLab: 'SELFCARE DIAGNOSTICS', deliveryLabName: 'Dr. Remedies Lab',
@@ -1392,6 +1517,7 @@ const NewBookingsApp = {
     } catch (e) {}
 
     if (navigator.onLine && typeof Api !== 'undefined') {
+      this.syncCustomerAndFamilyBackend({ ...data, dob: normDob, age: liveAge }, syncMeta).catch(() => {});
       (typeof Api.createBooking === 'function' ? Api.createBooking(bookingRecord) : Api.request('createBooking', bookingRecord)).catch(() => {});
       Api.request('completeHomeCollection', {
         bookingId: bookingRecord.bookingId, captainId: this.currentCaptain.id, captainName: this.currentCaptain.name,

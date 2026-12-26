@@ -1,13 +1,13 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.1
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.3
  * Features:
  * 1. Pure Lab Desk Billing ONLY (Isolated from Customer & Home Collection navigation).
  * 2. Multi-Patient Collapsible Dropdown Queue + Per-Patient Select Checkbox + Select-to-Print.
  * 3. Separate Bills & Separate PDFs generated per patient.
  * 4. Post-Bill Print Report Popup ("Print with Logo" / "Print without Logo") synced with Health Records.
  * 5. B2B + 20% Required Wallet Calculation & Full Deduction + Recharge.
- * 6. Strictly Local DOB & Date parsing (prevents 1-day UTC timezone shift).
+ * 6. Strictly Local DOB & Date parsing + Live Age without DOB on Bill/PDF + Family History Picker.
  */
 
 const TechnicianApp = {
@@ -129,12 +129,15 @@ const TechnicianApp = {
   resolveHealthRecordReportUrls(billRecord) {
     let withLogoUrl =
       billRecord?.brandedReportUrl ||
+      billRecord?.BrandedReportUrl ||
       billRecord?.reportWithLogoUrl ||
       billRecord?.withLogoUrl ||
       '';
     let withoutLogoUrl =
       billRecord?.unbrandedReportUrl ||
+      billRecord?.UnbrandedReportUrl ||
       billRecord?.noBrandedReportUrl ||
+      billRecord?.NoBrandedReportUrl ||
       billRecord?.reportWithoutLogoUrl ||
       billRecord?.withoutLogoUrl ||
       '';
@@ -161,10 +164,10 @@ const TechnicianApp = {
 
     const matched = sources.find(rec => {
       if (!rec) return false;
-      const rId = String(rec.bookingId || '').trim().toUpperCase();
+      const rId = String(rec.bookingId || rec.BookingID || '').trim().toUpperCase();
       if (targetId && rId === targetId) return true;
-      const rPhone = String(rec.patientPhone || rec.mobile || '').replace(/\D/g, '').slice(-10);
-      const rName = String(rec.patientName || '').trim().toLowerCase();
+      const rPhone = String(rec.patientPhone || rec.PatientPhone || rec.mobile || '').replace(/\D/g, '').slice(-10);
+      const rName = String(rec.patientName || rec.PatientName || '').trim().toLowerCase();
       return Boolean(targetPhone && rPhone === targetPhone && targetName && rName.includes(targetName));
     });
 
@@ -172,20 +175,25 @@ const TechnicianApp = {
       withLogoUrl =
         withLogoUrl ||
         matched.brandedReportUrl ||
+        matched.BrandedReportUrl ||
         matched.reportWithLogoUrl ||
         matched.withLogoUrl ||
         matched.reportUrl ||
+        matched.ReportPdfUrl ||
         '';
       withoutLogoUrl =
         withoutLogoUrl ||
         matched.unbrandedReportUrl ||
+        matched.UnbrandedReportUrl ||
         matched.noBrandedReportUrl ||
+        matched.NoBrandedReportUrl ||
         matched.reportWithoutLogoUrl ||
         matched.withoutLogoUrl ||
         '';
 
-      if (Array.isArray(matched.healthRecords)) {
-        matched.healthRecords.forEach(entry => {
+      const filesArr = matched.healthRecords || matched.reportFiles || matched.reportsList;
+      if (Array.isArray(filesArr)) {
+        filesArr.forEach(entry => {
           const t = String(entry?.reportType || entry?.brandType || entry?.type || entry?.label || '').toLowerCase();
           const u = String(entry?.url || entry?.reportUrl || entry?.pdfUrl || '');
           if (!u) return;
@@ -209,23 +217,60 @@ const TechnicianApp = {
     const urls = this.resolveHealthRecordReportUrls(billRecord);
 
     if ((!urls.withLogoUrl || !urls.withoutLogoUrl) && navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
+      const payload = {
+        bookingId: billRecord.bookingId,
+        patientPhone: billRecord.patientPhone,
+        patientName: billRecord.patientName
+      };
+
       try {
-        const res = await Api.request('getHealthRecords', {
-          bookingId: billRecord.bookingId,
-          patientPhone: billRecord.patientPhone,
-          patientName: billRecord.patientName
-        }, false);
-        const data = res?.data || res;
-        const list = Array.isArray(data) ? data : (Array.isArray(data?.records) ? data.records : []);
+        let res = await Api.request('getHealthRecords', payload, false).catch(() => null);
+        let data = res?.data || res;
+        let list = Array.isArray(data) ? data : (Array.isArray(data?.records) ? data.records : []);
+
+        if (list.length === 0) {
+          res = await Api.request('getBookingReport', payload, false).catch(() => null);
+          data = res?.data || res;
+          list = Array.isArray(data) ? data : (Array.isArray(data?.records) ? data.records : []);
+        }
+
         if (list.length > 0) {
           const rec = list[0];
-          urls.withLogoUrl = urls.withLogoUrl || rec.brandedReportUrl || rec.withLogoUrl || rec.reportUrl || '';
-          urls.withoutLogoUrl = urls.withoutLogoUrl || rec.unbrandedReportUrl || rec.noBrandedReportUrl || rec.withoutLogoUrl || '';
+          urls.withLogoUrl =
+            urls.withLogoUrl ||
+            rec.brandedReportUrl ||
+            rec.BrandedReportUrl ||
+            rec.withLogoUrl ||
+            rec.reportUrl ||
+            rec.ReportPdfUrl ||
+            '';
+          urls.withoutLogoUrl =
+            urls.withoutLogoUrl ||
+            rec.unbrandedReportUrl ||
+            rec.UnbrandedReportUrl ||
+            rec.noBrandedReportUrl ||
+            rec.NoBrandedReportUrl ||
+            rec.withoutLogoUrl ||
+            '';
+
+          const filesArr = rec.reportFiles || rec.healthRecords;
+          if (Array.isArray(filesArr)) {
+            filesArr.forEach(entry => {
+              const t = String(entry?.type || entry?.label || '').toLowerCase();
+              const u = String(entry?.url || '');
+              if (!u) return;
+              if (t.includes('unbranded') || t.includes('no')) {
+                urls.withoutLogoUrl = urls.withoutLogoUrl || u;
+              } else if (t.includes('branded') || t.includes('logo')) {
+                urls.withLogoUrl = urls.withLogoUrl || u;
+              }
+            });
+          }
 
           try {
             const existing = JSON.parse(localStorage.getItem('selfcare_health_records') || '[]');
             const map = new Map();
-            existing.forEach(x => { if (x && x.bookingId) map.set(x.bookingId, x); });
+            existing.forEach(x => { if (x && (x.bookingId || x.BookingID)) map.set(x.bookingId || x.BookingID, x); });
             map.set(billRecord.bookingId, {
               ...(map.get(billRecord.bookingId) || {}),
               bookingId: billRecord.bookingId,
@@ -320,8 +365,9 @@ const TechnicianApp = {
     const mobile = String(document.getElementById('cust-mobile-input')?.value || '').trim();
     const salutation = document.getElementById('cust-salutation-select')?.value || 'Mr.';
     const name = String(document.getElementById('cust-name-input')?.value || '').trim();
-    const age = String(document.getElementById('cust-age-input')?.value || '').trim();
     const dob = this.normalizeDobForDateInput(document.getElementById('cust-dob-input')?.value || '');
+    const ageInputVal = String(document.getElementById('cust-age-input')?.value || '').trim();
+    const age = dob ? String(this.calculateAgeFromDob(dob)) : ageInputVal;
     const gender = document.getElementById('cust-gender-select')?.value || 'Male';
     const email = String(document.getElementById('cust-email-input')?.value || '').trim();
     const doctor = String(document.getElementById('cust-doctor-input')?.value || '').trim();
@@ -420,7 +466,7 @@ const TechnicianApp = {
     if (salEl) salEl.value = 'Mr.';
     if (nameEl) nameEl.value = '';
     if (dobEl) dobEl.value = '';
-    if (ageEl) ageEl.value = '27';
+    if (ageEl) ageEl.value = '';
     if (genderEl) genderEl.value = 'Male';
     if (emailEl) emailEl.value = '';
     if (docEl) docEl.value = '';
@@ -481,11 +527,12 @@ const TechnicianApp = {
       this.queuedPatients.push(currentDraft);
     }
 
+    const normDob = this.normalizeDobForDateInput(target.dob || '');
     document.getElementById('cust-mobile-input').value = target.mobile || '';
     document.getElementById('cust-salutation-select').value = target.salutation || 'Mr.';
     document.getElementById('cust-name-input').value = target.rawName || '';
-    document.getElementById('cust-dob-input').value = target.dob || '';
-    document.getElementById('cust-age-input').value = target.age || '';
+    document.getElementById('cust-dob-input').value = normDob;
+    document.getElementById('cust-age-input').value = normDob ? this.calculateAgeFromDob(normDob) : (target.age || '');
     document.getElementById('cust-gender-select').value = target.gender || 'Male';
     document.getElementById('cust-email-input').value = target.email || '';
     document.getElementById('cust-doctor-input').value = target.doctor || '';
@@ -540,6 +587,7 @@ const TechnicianApp = {
       const isOpen = this.expandedQueuedIndex === idx;
       const isSelected = p.selectedForPrint !== false;
       const testNames = (p.itemsSnapshot || []).map(i => i.name);
+      const liveAge = p.dob ? this.calculateAgeFromDob(p.dob) : p.age;
 
       return `
         <div class="queued-patient-dropdown">
@@ -551,7 +599,7 @@ const TechnicianApp = {
                    onchange="TechnicianApp.toggleQueuedPatientSelection(${idx}, this.checked, event)">
             <div class="queued-patient-title-wrap">
               <span class="queued-patient-title">
-                ${isOpen ? '▾' : '▸'} #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(p.age)}Y / ${Utils.escapeHtml(p.gender)})
+                ${isOpen ? '▾' : '▸'} #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(liveAge)}Y / ${Utils.escapeHtml(p.gender)})
               </span>
               <span class="queued-patient-sub">
                 +91 ${Utils.escapeHtml(p.mobile)} • ${testNames.length} Tests • ${Utils.formatCurrency(p.finalAmount)}
@@ -564,7 +612,7 @@ const TechnicianApp = {
           </div>
           ${isOpen ? `
             <div class="queued-patient-body">
-              <div><strong>DOB:</strong> ${Utils.escapeHtml(this.formatDobDisplay(p.dob) || '-')} | <strong>Ref. Dr:</strong> ${Utils.escapeHtml(p.doctor || 'Self')}</div>
+              <div><strong>Ref. Dr:</strong> ${Utils.escapeHtml(p.doctor || 'Self')}</div>
               <div><strong>Bill Amount:</strong> <strong>${Utils.formatCurrency(p.finalAmount)}</strong> (${Utils.escapeHtml(p.paymentMode)})</div>
               <ul class="queued-patient-tests">
                 ${testNames.map(t => `<li>${Utils.escapeHtml(t)}</li>`).join('')}
@@ -1533,7 +1581,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     8. SINGLE-TRIGGER CUSTOMER + FAMILY MEMBERS POPUP
+     8. SINGLE-TRIGGER CUSTOMER + FAMILY MEMBERS & HISTORY POPUP
      ========================================================= */
   injectFamilyPickerModal() {
     if (document.getElementById('family-member-picker-modal')) return;
@@ -1542,7 +1590,7 @@ const TechnicianApp = {
         <div class="sia-modal-content minimal-modal glass-modal-3d" style="max-width: 440px; padding: 20px;">
           <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #E5E7EB; padding-bottom: 10px; margin-bottom: 12px;">
             <div>
-              <h3 style="color: #111827; margin: 0; font-size: 15.5px;">Select Patient for Billing</h3>
+              <h3 style="color: #111827; margin: 0; font-size: 15.5px;">Select Patient & History</h3>
               <span id="fam-picker-subtitle" style="font-size: 11px; color: #6B7280;">Primary User & Family Members</span>
             </div>
             <button type="button" class="act-btn-close" onclick="TechnicianApp.closeModal('family-member-picker-modal')">✕</button>
@@ -1551,7 +1599,7 @@ const TechnicianApp = {
           <div id="fam-picker-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto;"></div>
 
           <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid #E5E7EB; text-align: right;">
-            <button type="button" class="btn-clear-cart" style="padding: 7px 14px; font-size: 11.5px;" onclick="TechnicianApp.closeModal('family-member-picker-modal')">
+            <button type="button" class="btn-clear-cart" style="padding: 7px 14px; font-size: 11.5px;" onclick="TechnicianApp.startManualNewPatientOnSameMobile()">
               + Enter New Patient Manually
             </button>
           </div>
@@ -1559,6 +1607,30 @@ const TechnicianApp = {
       </div>
     `;
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+    const mobileShell = document.querySelector('.mobile-autofill-wrap');
+    if (mobileShell && !document.getElementById('btn-tech-switch-member')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'btn-tech-switch-member';
+      btn.className = 'switch-member-btn';
+      btn.style.display = 'none';
+      btn.textContent = 'History / Switch';
+      btn.onclick = () => {
+        const m = String(document.getElementById('cust-mobile-input')?.value || '').replace(/\D/g, '').slice(0, 10);
+        if (m.length === 10 && this.lookupMembersList.length > 0) {
+          this.openFamilyMemberSelectModal(m, true);
+        }
+      };
+      mobileShell.appendChild(btn);
+    }
+  },
+
+  startManualNewPatientOnSameMobile() {
+    const mobile = String(document.getElementById('cust-mobile-input')?.value || '').replace(/\D/g, '').slice(0, 10);
+    this.closeModal('family-member-picker-modal');
+    this.resetFormForNewPatient(mobile);
+    document.getElementById('cust-name-input')?.focus();
   },
 
   extractSalutationAndName(fullName, explicitSalutation = '') {
@@ -1644,6 +1716,9 @@ const TechnicianApp = {
       }
     }
 
+    const switchBtn = document.getElementById('btn-tech-switch-member');
+    if (switchBtn) switchBtn.style.display = this.lookupMembersList.length > 0 ? 'inline-block' : 'none';
+
     this.renderInPageCart();
   },
 
@@ -1657,34 +1732,93 @@ const TechnicianApp = {
     Utils.showToast(`Selected: ${person.name} (${person.relationLabel || 'Patient'})`, 'success');
   },
 
+  collectMemberBillingHistory(mobile) {
+    const historyByName = new Map();
+    const sources = [];
+
+    try {
+      const labBills = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
+      if (Array.isArray(labBills)) sources.push(...labBills);
+    } catch (e) {}
+
+    try {
+      const hcBills = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+      if (Array.isArray(hcBills)) sources.push(...hcBills);
+    } catch (e) {}
+
+    sources.forEach((b) => {
+      if (!b) return;
+      const p = String(b.patientPhone || b.PatientPhone || '').replace(/\D/g, '').slice(-10);
+      if (p !== mobile) return;
+
+      const { cleanName } = this.extractSalutationAndName(b.patientName || '', b.salutation || '');
+      const key = cleanName.toLowerCase();
+      if (!key) return;
+
+      const dtRaw = b.createdAt || b.collectionDate || b.date || '';
+      const dtMs = dtRaw ? new Date(dtRaw).getTime() : 0;
+      const testNames = Array.isArray(b.items)
+        ? b.items.map(i => i.name || i.TestName || i.PackageName).filter(Boolean)
+        : [];
+
+      const existing = historyByName.get(key) || {
+        billCount: 0,
+        lastBillDate: '',
+        lastMs: 0,
+        lastBookingId: '',
+        lastTests: []
+      };
+
+      existing.billCount += 1;
+      if (dtMs >= existing.lastMs) {
+        existing.lastMs = dtMs;
+        existing.lastBillDate = dtMs ? new Date(dtMs).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '';
+        existing.lastBookingId = b.bookingId || '';
+        existing.lastTests = testNames.slice(0, 3);
+      }
+      historyByName.set(key, existing);
+    });
+
+    return historyByName;
+  },
+
   renderFamilyPickerList(mobile) {
     this.injectFamilyPickerModal();
     const listEl = document.getElementById('fam-picker-list');
     const subEl = document.getElementById('fam-picker-subtitle');
     if (!listEl) return;
 
+    const historyMap = this.collectMemberBillingHistory(mobile);
     if (subEl) {
-      subEl.textContent = `Mobile: +91 ${mobile} • ${this.lookupMembersList.length} Profiles Found`;
+      subEl.textContent = `Mobile: +91 ${mobile} • ${this.lookupMembersList.length} Profiles & History`;
     }
 
     listEl.innerHTML = this.lookupMembersList.map((m, idx) => {
       const dobDisp = this.normalizeDobForDateInput(m.dob || m.DOB || '');
-      const ageDisp = dobDisp ? `${this.calculateAgeFromDob(dobDisp)} Yrs` : (m.age ? `${m.age} Yrs` : '');
+      const liveAge = dobDisp ? this.calculateAgeFromDob(dobDisp) : (m.age || '');
       const roleTag = idx === 0 ? 'PRIMARY USER' : String(m.relation || m.relationLabel || 'FAMILY MEMBER').toUpperCase();
+      const hist = historyMap.get(String(m.name || '').trim().toLowerCase());
+
+      const histLine = hist && hist.billCount > 0
+        ? `Bills: ${hist.billCount}${hist.lastBillDate ? ` • Last: ${hist.lastBillDate}` : ''}${hist.lastTests.length ? ` • ${hist.lastTests.join(', ')}` : ''}`
+        : 'No previous bills yet';
 
       return `
         <div onclick="TechnicianApp.selectFamilyMemberByIndex(${idx})"
              style="padding: 11px 13px; border: 1.5px solid ${idx === 0 ? '#111827' : '#CBD5E1'}; border-radius: 8px; background: #FFFFFF; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-          <div>
-            <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 3px;">
+          <div style="min-width:0;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap:wrap; margin-bottom: 3px;">
               <strong style="font-size: 13px; color: #111827;">${Utils.escapeHtml(m.name || 'Member')}</strong>
               <span style="font-size: 9px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: #F3F4F6; border: 1px solid #D1D5DB; color: #111827;">${Utils.escapeHtml(roleTag)}</span>
             </div>
             <div style="font-size: 11px; color: #4B5563;">
-              ${Utils.escapeHtml(m.gender || 'Male')} ${ageDisp ? `• ${ageDisp}` : ''} ${dobDisp ? `• DOB: ${dobDisp}` : ''}
+              ${Utils.escapeHtml(m.gender || 'Male')}${liveAge !== '' ? ` • ${liveAge} Yrs` : ''}
+            </div>
+            <div style="font-size: 10.5px; color: #047857; font-weight: 600; margin-top: 2px;">
+              ${Utils.escapeHtml(histLine)}
             </div>
           </div>
-          <span style="font-size: 11.5px; font-weight: 800; color: #111827; border: 1.5px solid #111827; padding: 4px 10px; border-radius: 6px;">Select ➔</span>
+          <span style="font-size: 11.5px; font-weight: 800; color: #111827; border: 1.5px solid #111827; padding: 4px 10px; border-radius: 6px; flex-shrink:0;">Select ➔</span>
         </div>
       `;
     }).join('');
@@ -1773,6 +1907,8 @@ const TechnicianApp = {
     const mobile = String(val).replace(/\D/g, '').slice(0, 10);
     if (mobile.length < 10) {
       this.familyPopupShownForMobile = '';
+      const switchBtn = document.getElementById('btn-tech-switch-member');
+      if (switchBtn) switchBtn.style.display = 'none';
       return;
     }
 
@@ -1796,10 +1932,22 @@ const TechnicianApp = {
 
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
-        const [profRes, famRes] = await Promise.all([
+        const [profRes, famRes, histRes] = await Promise.all([
           Api.request('getProfile', { userId: mobile, mobile }).catch(() => null),
-          Api.request('getFamilyMembers', { userId: mobile, mobile }).catch(() => null)
+          Api.request('getFamilyMembers', { userId: mobile, mobile }).catch(() => null),
+          Api.request('getBookingsByPatient', { patientPhone: mobile, mobile }).catch(() => null)
         ]);
+
+        const cloudBookings = histRes?.bookings || histRes?.data?.bookings || (Array.isArray(histRes?.data) ? histRes.data : []);
+        if (Array.isArray(cloudBookings) && cloudBookings.length > 0) {
+          try {
+            const existingHc = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
+            const map = new Map();
+            existingHc.forEach(x => { if (x && x.bookingId) map.set(x.bookingId, x); });
+            cloudBookings.forEach(x => { if (x && (x.bookingId || x.BookingID)) map.set(x.bookingId || x.BookingID, x); });
+            localStorage.setItem('selfcare_bookings_db', JSON.stringify(Array.from(map.values())));
+          } catch (e) {}
+        }
 
         const u = profRes?.data || profRes?.profile || profRes?.user;
         const cloudMembers = [];
@@ -1849,6 +1997,10 @@ const TechnicianApp = {
             mobile,
             familyMembers: cloudMembers.slice(1)
           }));
+          localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(cloudMembers.slice(1)));
+
+          const switchBtn = document.getElementById('btn-tech-switch-member');
+          if (switchBtn) switchBtn.style.display = 'inline-block';
 
           if (cloudMembers.length > 1) {
             if (this.familyPopupShownForMobile !== mobile) {
@@ -2102,13 +2254,14 @@ const TechnicianApp = {
     const branchAddress = data.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
     const branchPhone = data.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
     const testNames = (data.itemsSnapshot || this.inPageCart || []).map(i => i.name).join(', ') || 'Diagnostic Lab Tests';
+    const liveAge = data.dob ? this.calculateAgeFromDob(data.dob) : data.age;
 
     return (
       `*SELFCARE DIAGNOSTICS - LAB BILL PAYMENT*\n` +
       `_(${branchName})_\n` +
       `----------------------------------------\n` +
       `*Booking ID:* ${data.bookingId}\n` +
-      `*Patient:* ${data.name} (${data.age} Yrs / ${data.gender})\n` +
+      `*Patient:* ${data.name} (${liveAge} Yrs / ${data.gender})\n` +
       `*Tests:* ${testNames}\n` +
       `*Amount to Pay:* *Rs. ${data.finalAmount}*\n` +
       `----------------------------------------\n` +
@@ -2323,8 +2476,119 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     13. FINALIZE BILL, DEDUCT FULL WALLET & ROUTE TO pdf.html
+     13. CUSTOMER/FAMILY SYNC, FINALIZE BILL & ROUTE TO pdf.html
      ========================================================= */
+  syncCustomerAndFamilyLocalCache(data) {
+    const mobile = String(data.mobile || '').replace(/\D/g, '').slice(-10);
+    if (mobile.length !== 10) return { targetSheet: 'customers', memberId: '' };
+
+    const normDob = this.normalizeDobForDateInput(data.dob || '');
+    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
+
+    let existingProfile = null;
+    try {
+      existingProfile = JSON.parse(localStorage.getItem(`selfcare_profile_${mobile}`) || 'null');
+    } catch (e) {}
+
+    let familyList = [];
+    try {
+      const famRaw = JSON.parse(localStorage.getItem(`selfcare_family_${mobile}`) || '[]');
+      if (Array.isArray(famRaw)) familyList = famRaw;
+    } catch (e) {}
+
+    const primaryNameNorm = String(existingProfile?.name || existingProfile?.FullName || '').trim().toLowerCase();
+    const currentNameNorm = String(data.rawName || '').trim().toLowerCase();
+
+    if (!existingProfile || !primaryNameNorm) {
+      const primaryRecord = {
+        id: `SCD_CUST_${mobile.slice(-6)}`,
+        name: data.rawName,
+        salutation: data.salutation,
+        mobile,
+        dob: normDob,
+        age: liveAge,
+        gender: data.gender,
+        email: data.email || '',
+        membership: existingProfile?.membership || 'Regular',
+        familyMembers: familyList
+      };
+      localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(primaryRecord));
+      return { targetSheet: 'customers', memberId: primaryRecord.id };
+    }
+
+    if (primaryNameNorm === currentNameNorm) {
+      const updatedPrimary = {
+        ...existingProfile,
+        name: data.rawName,
+        salutation: data.salutation,
+        mobile,
+        dob: normDob || existingProfile.dob || '',
+        age: liveAge,
+        gender: data.gender,
+        email: data.email || existingProfile.email || '',
+        familyMembers: familyList
+      };
+      localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(updatedPrimary));
+      return { targetSheet: 'customers', memberId: updatedPrimary.id || `SCD_CUST_${mobile.slice(-6)}` };
+    }
+
+    const famIdx = familyList.findIndex(fm => String(fm?.name || '').trim().toLowerCase() === currentNameNorm);
+    const memberId = famIdx >= 0
+      ? (familyList[famIdx].memberId || familyList[famIdx].id || `FAM_${mobile.slice(-4)}_${famIdx + 1}`)
+      : `FAM_${mobile.slice(-4)}_${familyList.length + 1}`;
+
+    const famRecord = {
+      id: memberId,
+      memberId,
+      parentMobile: mobile,
+      name: data.rawName,
+      salutation: data.salutation,
+      relation: famIdx >= 0 ? (familyList[famIdx].relation || 'Family Member') : 'Family Member',
+      dob: normDob || (famIdx >= 0 ? familyList[famIdx].dob || '' : ''),
+      age: liveAge,
+      gender: data.gender,
+      email: data.email || (famIdx >= 0 ? familyList[famIdx].email || '' : '')
+    };
+
+    if (famIdx >= 0) familyList[famIdx] = { ...familyList[famIdx], ...famRecord };
+    else familyList.push(famRecord);
+
+    localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(familyList));
+    localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify({ ...existingProfile, familyMembers: familyList }));
+    return { targetSheet: 'familyMembers', memberId };
+  },
+
+  async syncCustomerAndFamilyBackend(data, syncMeta) {
+    if (!navigator.onLine || typeof Api === 'undefined' || typeof Api.request !== 'function') return;
+    const normDob = this.normalizeDobForDateInput(data.dob || '');
+    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
+
+    const payload = {
+      mobile: data.mobile,
+      userId: data.mobile,
+      memberId: syncMeta.memberId,
+      targetSheet: syncMeta.targetSheet,
+      salutation: data.salutation,
+      name: data.rawName,
+      fullName: data.name,
+      dob: normDob,
+      age: liveAge,
+      gender: data.gender,
+      email: data.email || '',
+      relation: syncMeta.targetSheet === 'familyMembers' ? 'Family Member' : 'Primary User'
+    };
+
+    if (syncMeta.targetSheet === 'customers') {
+      await Api.request('upsertCustomerProfile', payload).catch(() =>
+        Api.request('saveProfile', payload).catch(() => null)
+      );
+    } else {
+      await Api.request('addFamilyMember', payload).catch(() =>
+        Api.request('upsertFamilyMember', payload).catch(() => null)
+      );
+    }
+  },
+
   openPdfPage(bookingId = null) {
     const targetId = bookingId || this.lastGeneratedBooking?.bookingId;
     if (!targetId) return;
@@ -2351,6 +2615,10 @@ const TechnicianApp = {
     const branchGstin = data.branchGstin || this.currentTech?.branchGstin || 'Verified';
     const docName = data.doctor || data.referringDoctor || 'Self';
     const todayLocalYmd = this.getLocalYmd(new Date());
+    const normDob = this.normalizeDobForDateInput(data.dob || '');
+    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : data.age;
+
+    const syncMeta = this.syncCustomerAndFamilyLocalCache({ ...data, dob: normDob, age: liveAge });
 
     const bookingRecord = {
       bookingId: data.bookingId,
@@ -2358,9 +2626,11 @@ const TechnicianApp = {
       patientName: data.name,
       patientPhone: data.mobile,
       patientEmail: data.email || '',
-      patientAge: data.age,
-      dob: data.dob || '',
+      patientAge: liveAge,
+      dob: normDob,
       patientGender: data.gender,
+      customerTargetSheet: syncMeta.targetSheet,
+      memberId: syncMeta.memberId,
       referringDoctor: docName,
       doctorName: docName,
       doctor: docName,
@@ -2421,6 +2691,7 @@ const TechnicianApp = {
     } catch (e) {}
 
     if (navigator.onLine && typeof Api !== 'undefined') {
+      this.syncCustomerAndFamilyBackend({ ...data, dob: normDob, age: liveAge }, syncMeta).catch(() => {});
       if (typeof Api.createBooking === 'function') {
         Api.createBooking(bookingRecord).catch(console.warn);
       } else {
@@ -2491,7 +2762,7 @@ const TechnicianApp = {
   },
 
   /* =========================================================
-     14. COMPACT 1-PAGE A4 VECTOR PDF & PRINT
+     14. COMPACT 1-PAGE A4 VECTOR PDF & PRINT (NO DOB ON BILL)
      ========================================================= */
   getInvoiceFileName(b) {
     const rawName = String(b?.patientName || 'Customer')
@@ -2507,6 +2778,12 @@ const TechnicianApp = {
     if (!norm) return '';
     const [yyyy, mm, dd] = norm.split('-');
     return `${dd}-${mm}-${yyyy}`;
+  },
+
+  getLiveAgeForBill(b) {
+    const age = this.calculateAgeFromDob(b?.dob);
+    if (age !== '') return age;
+    return b?.patientAge || '25';
   },
 
   renderReceiptModal(b) {
@@ -2535,10 +2812,8 @@ const TechnicianApp = {
       contactEl.innerHTML = `Phone: <strong>${Utils.escapeHtml(branchPhone)}</strong> &nbsp;|&nbsp; Web: <strong>selfcarediagnostics.in</strong> &nbsp;|&nbsp; <strong>GSTIN: ${Utils.escapeHtml(branchGstin)}</strong>`;
     }
 
-    const dobText = this.formatDobDisplay(b.dob);
-    const ageSexStr = dobText
-      ? `${dobText} (${b.patientAge || '25'} Yrs) / ${b.patientGender || 'Male'}`
-      : `${b.patientAge || '25'} Years / ${b.patientGender || 'Male'}`;
+    const liveAge = this.getLiveAgeForBill(b);
+    const ageSexStr = `${liveAge} Yrs / ${b.patientGender || 'Male'}`;
 
     document.getElementById('rec-patient-name').textContent = (b.patientName || 'PATIENT').toUpperCase();
     document.getElementById('rec-patient-age-gender').textContent = ageSexStr;
@@ -2718,14 +2993,12 @@ const TechnicianApp = {
     doc.setTextColor(17, 24, 39);
     doc.text('Patient Details', margin + 3.5, y + 4.6);
 
-    const dobText = this.formatDobDisplay(b.dob);
-    const ageSexStr = dobText
-      ? `${dobText} (${b.patientAge || '25'} Yrs) / ${b.patientGender || 'Male'}`
-      : `${b.patientAge || '25'} Years / ${b.patientGender || 'Male'}`;
+    const liveAge = this.getLiveAgeForBill(b);
+    const ageSexStr = `${liveAge} Yrs / ${b.patientGender || 'Male'}`;
 
     const pRows = [
       ['Name', (b.patientName || 'PATIENT').toUpperCase()],
-      ['DOB/Age/Sex', ageSexStr],
+      ['Age / Sex', ageSexStr],
       ['Mobile No.', `+91 ${b.patientPhone}`],
       ['Ref. Doctor', b.referringDoctor || b.doctorName || 'Self']
     ];
@@ -3018,6 +3291,7 @@ const TechnicianApp = {
     const branchAddress = b.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
     const branchPhone = b.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
     const itemsList = (b.items || []).map(i => `• ${i.name} (Rs. ${i.price})`).join('\n');
+    const liveAge = this.getLiveAgeForBill(b);
 
     return (
       `*SELFCARE DIAGNOSTICS - OFFICIAL LAB INVOICE*\n` +
@@ -3025,7 +3299,7 @@ const TechnicianApp = {
       `----------------------------------------\n` +
       `*Booking / Invoice ID:* ${b.bookingId}\n` +
       `*Patient Name:* ${b.patientName}\n` +
-      `*DOB / Age / Sex:* ${this.formatDobDisplay(b.dob) || '-'} (${b.patientAge || '-'} Yrs) / ${b.patientGender || '-'}\n` +
+      `*Age / Sex:* ${liveAge} Yrs / ${b.patientGender || '-'}\n` +
       `*Mobile:* +91 ${b.patientPhone}\n` +
       `*Ref. Doctor:* ${b.referringDoctor || 'Self'}\n` +
       `----------------------------------------\n` +
