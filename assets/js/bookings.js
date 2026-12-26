@@ -1,6 +1,6 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.2.0
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.2.1
  * Features:
  * 1. Random 4-Digit Pickup OTP Generation & Automatic Backend Cloud Sync (stored per booking; skipped for Lab & SCDHC).
  * 2. Exact Cart Time Slot Preservation & Latest-Booking-First Sorting (Created Timestamp + Date/Slot).
@@ -10,8 +10,7 @@
  * 5. AUTOMATIC COLD-CHAIN completion immediately after Doorstep Sample Collection completes.
  * 6. STRICT BRANDED REPORT UPLOAD ONLY for Report Ready (Stage 5).
  * 7. Background & Live Push Notifications (via Service Worker) + Header Bell (🔔) Badge & History Sync.
- * 8. Strict User & Mobile Isolation + Cloud Source-of-Truth Sync (prevents stale Fiora/Ilara/Jazeerah/old SCDHC items)
- *    + Multi-patient cart expansion (Mohamed Adamkani A + Jazeerah).
+ * 8. Strict User & Mobile Isolation + Staff Session Redirect Guard + Cloud Source-of-Truth Sync.
  */
 
 const BookingsPage = {
@@ -26,8 +25,46 @@ const BookingsPage = {
 
   ADD_TESTS_WINDOW_HOURS: 3,
 
+  isStaffSessionActive() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('customer') === '1') return false;
+
+      if (typeof Auth !== 'undefined' && typeof Auth.isStaffSession === 'function') {
+        return Auth.isStaffSession();
+      }
+
+      const hasStaffObj = Boolean(
+        localStorage.getItem('selfcare_active_tech') ||
+        localStorage.getItem('selfcare_active_technician') ||
+        localStorage.getItem('selfcare_captain_session')
+      );
+      const role = String(localStorage.getItem('selfcare_user_role') || '').toLowerCase();
+      return hasStaffObj || ['admin', 'tech', 'technician', 'captain', 'lab', 'hclab'].includes(role);
+    } catch (e) {
+      return false;
+    }
+  },
+
+  getStaffRedirectTarget() {
+    try {
+      if (typeof Auth !== 'undefined' && typeof Auth.getStaffHomePage === 'function') {
+        return Auth.getStaffHomePage();
+      }
+      if (localStorage.getItem('selfcare_captain_session')) return 'home-collection.html';
+      return 'technician.html';
+    } catch (e) {
+      return 'technician.html';
+    }
+  },
+
   async init() {
     try {
+      if (this.isStaffSessionActive()) {
+        window.location.replace(this.getStaffRedirectTarget());
+        return;
+      }
+
       this.registerPushNotificationWorker();
       this.requestNotificationPermission();
       this.updateBellBadge();
@@ -545,6 +582,8 @@ const BookingsPage = {
      4. MEMBERSHIP, DATE & TIME SORTING HELPERS
      ========================================================= */
   isMembershipActive(patient = null) {
+    if (this.isStaffSessionActive()) return false;
+
     try {
       if (patient) {
         if (typeof App !== 'undefined' && App.isVipActive) {
@@ -562,20 +601,20 @@ const BookingsPage = {
       }
 
       const activeMobile = localStorage.getItem('selfcare_active_user') || '';
-      if (localStorage.getItem('selfcare_is_vip_member') === 'true') return true;
+      if (!activeMobile) return false;
 
-      if (activeMobile) {
-        const rawMem = localStorage.getItem(`selfcare_membership_${activeMobile}`);
-        if (rawMem) {
-          const mem = JSON.parse(rawMem);
-          if (mem && mem.status === 'Membership') {
-            return !mem.expiryDate || new Date(mem.expiryDate) > new Date();
-          }
+      const rawMem = localStorage.getItem(`selfcare_membership_${activeMobile}`);
+      if (rawMem) {
+        const mem = JSON.parse(rawMem);
+        if (mem && mem.status === 'Membership') {
+          return !mem.expiryDate || new Date(mem.expiryDate) > new Date();
         }
       }
 
       const user = (typeof Auth !== 'undefined' && Auth.getUser) ? Auth.getUser() : null;
       if (user && (user.membership === 'Membership' || user.isMember)) return true;
+
+      return localStorage.getItem('selfcare_is_vip_member') === 'true';
     } catch (e) {}
     return false;
   },
@@ -741,8 +780,6 @@ const BookingsPage = {
 
     let baseList = Array.from(bookingMap.values());
 
-    // Only drop a parent booking if we actually have child split rows (e.g., -1, -2)
-    // AND the parent itself doesn't hold distinct family members missing from children.
     if (subParentBIds.size > 0) {
       baseList = baseList.filter(b => {
         const bIdUpper = String(b.bookingId || '').toUpperCase();
@@ -758,8 +795,6 @@ const BookingsPage = {
       });
     }
 
-    // Expand multi-patient bookings so Jazeerah (and any other family member in items[])
-    // gets a visible booking entry even if backend stored 1 combined row under Self.
     const expanded = [];
     const seenKeys = new Set();
 
@@ -870,7 +905,6 @@ const BookingsPage = {
 
     const cleanMobile = currentMobile ? String(currentMobile).replace(/\D/g, '').slice(-10) : '';
 
-    // Family roster: once backend sync succeeds, treat backend roster as source of truth
     let familyMembers = [];
     if (this.backendFamilySynced) {
       familyMembers = Array.isArray(this.backendFamilyRoster) ? this.backendFamilyRoster : [];
@@ -935,7 +969,7 @@ const BookingsPage = {
       if (sId === 'self' || sId === 'patient_self') return true;
       if (cleanMobile && (sId === cleanMobile || sId === `scd_${cleanMobile}`)) return true;
       if (sRel === 'self') return true;
-      if (sName && (sName === normalizedSelfName || sName === 'customer (self)' || sName === 'valued customer')) return true;
+      if (sName && (sName === normalizedSelfName || sName === 'customer (self)')) return true;
       return false;
     };
 
@@ -943,7 +977,7 @@ const BookingsPage = {
       if (!fm) return;
       if (isSelfIdentifier(fm.id, fm.name, fm.relation)) return;
       const key = this.normalizeName(fm.name) || String(fm.id || `fam_${idx}`).trim().toLowerCase();
-      const isFamVip = fm.membership === 'Membership' && (!fm.expiryDate || new Date(fm.expiryDate) > new Date());
+      const isFamVip = !this.isStaffSessionActive() && fm.membership === 'Membership' && (!fm.expiryDate || new Date(fm.expiryDate) > new Date());
       if (!patientMap.has(key)) {
         patientMap.set(key, {
           id: fm.id || key,
@@ -957,7 +991,6 @@ const BookingsPage = {
       }
     });
 
-    // Also surface any patient present in actual bookings (e.g. Jazeerah from multi-patient cart)
     savedBookings.forEach(b => {
       const pName = b.patientName || selfName;
       const pId = b.patientId || pName;
@@ -983,6 +1016,7 @@ const BookingsPage = {
   },
 
   async syncLiveCloudBookings(isBackgroundPoll = false) {
+    if (this.isStaffSessionActive()) return;
     if (!navigator.onLine || typeof Api === 'undefined') return;
     const user = (typeof Auth !== 'undefined' && Auth.getUser) ? Auth.getUser() : null;
     const mobile = user ? (user.mobile || user.phone) : (localStorage.getItem('selfcare_active_user') || null);
@@ -992,7 +1026,6 @@ const BookingsPage = {
     if (!cleanMobile) return;
 
     try {
-      // 1. Refresh family roster from backend (authoritative over stale local chips)
       if (typeof Api.request === 'function') {
         try {
           const famRes = await Api.request('getFamilyMembers', { mobile: cleanMobile, primaryMobile: cleanMobile }, false);
@@ -1007,7 +1040,6 @@ const BookingsPage = {
         } catch (famErr) {}
       }
 
-      // 2. Fetch live bookings from backend
       let liveBookings = null;
       if (typeof Api.getBookingsByPatient === 'function') {
         liveBookings = await Api.getBookingsByPatient(cleanMobile);
@@ -1020,7 +1052,6 @@ const BookingsPage = {
         : (liveBookings?.bookings || liveBookings?.data?.bookings || liveBookings?.data || null);
 
       if (Array.isArray(rawList)) {
-        // Purge stale local caches BEFORE rewriting so deleted items/members don't linger
         [
           'selfcare_bookings_db',
           'selfcare_all_bookings',

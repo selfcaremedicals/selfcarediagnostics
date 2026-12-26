@@ -1,6 +1,6 @@
 /* file: assets/js/app.js */
 /**
- * Selfcare Diagnostics - Main Application Controller v4.7.3
+ * Selfcare Diagnostics - Main Application Controller v4.7.4
  */
 
 const App = {
@@ -32,8 +32,34 @@ const App = {
     }
   },
 
+  isStaffSessionActive() {
+    try {
+      const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      if (params && params.get('customer') === '1') return false;
+
+      if (typeof Auth !== 'undefined' && typeof Auth.isStaffSession === 'function') {
+        return Auth.isStaffSession();
+      }
+
+      const hasStaffObj = Boolean(
+        localStorage.getItem('selfcare_active_tech') ||
+        localStorage.getItem('selfcare_active_technician') ||
+        localStorage.getItem('selfcare_captain_session')
+      );
+      const role = String(localStorage.getItem('selfcare_user_role') || '').toLowerCase();
+      return hasStaffObj || ['admin', 'tech', 'technician', 'captain', 'lab', 'hclab'].includes(role);
+    } catch (e) {
+      return false;
+    }
+  },
+
   loadActiveUser() {
     try {
+      if (this.isStaffSessionActive()) {
+        this.activeUser = null;
+        return;
+      }
+
       const activeMobile = localStorage.getItem('selfcare_active_user') || '';
       let storedUser = null;
 
@@ -56,6 +82,8 @@ const App = {
      VIP MEMBERSHIP & CROWN (👑) CORE CONTROLLER
      ========================================================================== */
   isVipActive(memberObj = null) {
+    if (this.isStaffSessionActive()) return false;
+
     const now = new Date();
 
     if (memberObj) {
@@ -99,6 +127,10 @@ const App = {
   },
 
   getVipValidityInfo(memberObj = null) {
+    if (this.isStaffSessionActive()) {
+      return { isActive: false, formattedDate: '' };
+    }
+
     const activeMobile = localStorage.getItem('selfcare_active_user') || '';
     let expiryStr = null;
 
@@ -139,7 +171,7 @@ const App = {
 
   formatVipName(name, isVip = false) {
     const safeName = (typeof Utils !== 'undefined' && Utils.escapeHtml) ? Utils.escapeHtml(name) : name;
-    if (isVip) {
+    if (isVip && !this.isStaffSessionActive()) {
       return `${safeName} <span class="vip-instant-crown" title="Active VIP Member" style="color:#F59E0B; font-size:16px; margin-left:4px; vertical-align:middle; filter:drop-shadow(0 1px 2px rgba(245,158,11,0.5));">👑</span>`;
     }
     return safeName;
@@ -148,7 +180,7 @@ const App = {
   refreshVipBadges() {
     try {
       const isPrimaryVip = this.isVipActive();
-      const activeMobile = localStorage.getItem('selfcare_active_user') || '';
+      const activeMobile = this.isStaffSessionActive() ? '' : (localStorage.getItem('selfcare_active_user') || '');
 
       const primaryNameEls = document.querySelectorAll('[data-user-name], #profile-user-name, #header-user-name, .user-display-name');
       primaryNameEls.forEach(el => {
@@ -166,6 +198,8 @@ const App = {
           badge.style.display = 'none';
         }
       });
+
+      if (!activeMobile) return;
 
       let familyList = [];
       try {
@@ -201,7 +235,8 @@ const App = {
     });
 
     window.addEventListener('storage', (e) => {
-      if (e.key && (e.key.includes('membership') || e.key.includes('profile') || e.key.includes('family'))) {
+      if (e.key && (e.key.includes('membership') || e.key.includes('profile') || e.key.includes('family') || e.key.includes('captain') || e.key.includes('tech'))) {
+        this.loadActiveUser();
         this.refreshVipBadges();
       }
     });
@@ -251,7 +286,7 @@ const App = {
     try {
       let localCart = null;
       if (typeof localStorage !== 'undefined') {
-        const activeUser = localStorage.getItem('selfcare_active_user');
+        const activeUser = this.isStaffSessionActive() ? '' : (localStorage.getItem('selfcare_active_user') || '');
         let raw = null;
 
         if (activeUser) {
@@ -365,7 +400,7 @@ const App = {
         localStorage.setItem('cart', cartStr);
         localStorage.setItem('selfcare_cart', cartStr);
 
-        const activeUser = localStorage.getItem('selfcare_active_user');
+        const activeUser = this.isStaffSessionActive() ? '' : (localStorage.getItem('selfcare_active_user') || '');
         if (activeUser) {
           localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
         }
@@ -477,12 +512,14 @@ const App = {
 
   setupNavigationListeners() {
     window.addEventListener('pageshow', () => {
+      this.loadActiveUser();
       this.loadCartDirect();
       this.refreshVipBadges();
     });
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        this.loadActiveUser();
         this.loadCartDirect();
         this.refreshVipBadges();
       }

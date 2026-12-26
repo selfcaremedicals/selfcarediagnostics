@@ -1,9 +1,9 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.2
+ * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.3
  * Features:
  * - Routes unauthenticated users to login.html (Single Unified Login Portal)
- * - Supports SCDADMIN, SCDTECH, SCDLAB, SCDHC, and Lifetime Patient Sessions
+ * - Isolates SCDADMIN, SCDTECH, SCDLAB, SCDHC staff sessions from Customer/VIP UI
  */
 
 const Auth = {
@@ -11,6 +11,32 @@ const Auth = {
   PROFILE_KEY: 'selfcare_customer_profile',
   TOKEN_KEY: 'selfcare_auth_token',
   ROLE_KEY: 'selfcare_user_role',
+
+  isStaffSession() {
+    try {
+      const hasStaffObj = Boolean(
+        localStorage.getItem('selfcare_active_tech') ||
+        localStorage.getItem('selfcare_active_technician') ||
+        localStorage.getItem('selfcare_captain_session')
+      );
+      const role = String(localStorage.getItem(this.ROLE_KEY) || '').toLowerCase();
+      const staffRoles = ['admin', 'tech', 'technician', 'captain', 'lab', 'hclab'];
+      return hasStaffObj || staffRoles.includes(role);
+    } catch (e) {
+      return false;
+    }
+  },
+
+  getStaffHomePage() {
+    try {
+      if (localStorage.getItem('selfcare_captain_session')) return 'home-collection.html';
+      const workspace = String(localStorage.getItem('selfcare_tech_workspace') || '').toLowerCase();
+      if (workspace.includes('home') || workspace.includes('captain')) return 'home-collection.html';
+      return 'technician.html';
+    } catch (e) {
+      return 'technician.html';
+    }
+  },
 
   checkRouteGuard() {
     try {
@@ -42,6 +68,19 @@ const Auth = {
         return;
       }
 
+      const isCustomerPage =
+        currentPath.endsWith('bookings.html') ||
+        currentPath.endsWith('profile.html') ||
+        currentPath.endsWith('reports.html');
+
+      const params = new URLSearchParams(window.location.search);
+      const allowCustomerOverride = params.get('customer') === '1';
+
+      if (this.isStaffSession() && isCustomerPage && !allowCustomerOverride) {
+        window.location.replace(this.getStaffHomePage());
+        return;
+      }
+
       if (currentPath.includes('technician.html') && !activeTech) {
         const techName = activeUser || 'Mohamed Adamkani';
         const defaultTech = { id: 'SCDTECH001', name: techName, zone: 'Vettuvankeni Lab' };
@@ -58,6 +97,8 @@ const Auth = {
       const token = localStorage.getItem(this.TOKEN_KEY);
       if (activeUser && token) return true;
 
+      if (this.isStaffSession()) return true;
+
       const legacy = localStorage.getItem('selfcare_permanent_user') || localStorage.getItem('selfcare_user_session');
       if (legacy) {
         const parsed = JSON.parse(legacy);
@@ -71,6 +112,12 @@ const Auth = {
 
   getUser() {
     try {
+      const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const allowCustomerOverride = params && params.get('customer') === '1';
+      if (this.isStaffSession() && !allowCustomerOverride) {
+        return null;
+      }
+
       const profileRaw = localStorage.getItem(this.PROFILE_KEY);
       if (profileRaw) {
         const profile = JSON.parse(profileRaw);
@@ -93,7 +140,7 @@ const Auth = {
           mobile: activeMobile,
           phone: activeMobile,
           salutation: 'Mr.',
-          name: 'Valued Customer',
+          name: 'Customer (Self)',
           relation: 'Self',
           membership: 'Regular'
         };
@@ -134,7 +181,7 @@ const Auth = {
       mobile: cleanMobile,
       phone: cleanMobile,
       salutation: userData.salutation || userData.Salutation || existingProfile.salutation || 'Mr.',
-      name: userData.name || userData.Name || existingProfile.name || 'Valued Customer',
+      name: userData.name || userData.Name || existingProfile.name || 'Customer (Self)',
       age: userData.age || userData.Age || existingProfile.age || existingProfile.Age || '',
       dob: userData.dob || userData.DOB || userData.dateOfBirth || existingProfile.dob || '',
       gender: userData.gender || userData.Gender || existingProfile.gender || 'Male',
@@ -205,6 +252,7 @@ const Auth = {
       if (activeMobile) {
         const activeCart = localStorage.getItem('selfcare_cart');
         if (activeCart) localStorage.setItem(`selfcare_cart_${activeMobile}`, activeCart);
+        localStorage.removeItem(`selfcare_membership_${activeMobile}`);
       }
 
       const keysToRemove = [

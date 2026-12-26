@@ -1,7 +1,8 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v6.5.0
+ * Selfcare Diagnostics - Home Collection Captain Portal v6.5.1
  * Full Build (Zero lines omitted):
+ * - Staff-session isolation & customer VIP/profile artifact cleanup on entry/popstate/logout
  * - From Lab: SELFCARE DIAGNOSTICS | Delivery Lab: Dr. Remedies Lab (Maps Link)
  * - 100m Geofence lock removed
  * - Mandatory live GPS check on every open / foreground resume
@@ -102,6 +103,25 @@ const HomeCollectionApp = {
     ledger: []
   },
 
+  clearCustomerSessionArtifacts() {
+    try {
+      const activeMobile = localStorage.getItem('selfcare_active_user') || '';
+      if (activeMobile) {
+        localStorage.removeItem(`selfcare_membership_${activeMobile}`);
+      }
+      [
+        'selfcare_active_user',
+        'selfcare_customer_profile',
+        'selfcare_permanent_user',
+        'selfcare_user_session',
+        'selfcare_is_vip_member',
+        'selfcare_auth_token'
+      ].forEach(k => localStorage.removeItem(k));
+      localStorage.setItem('selfcare_user_role', 'captain');
+      localStorage.setItem('selfcare_tech_workspace', 'home-collection');
+    } catch (e) {}
+  },
+
   init() {
     this.lockHardwareBackNavigation();
     this.registerServiceWorkerNotifications();
@@ -114,6 +134,7 @@ const HomeCollectionApp = {
     }
 
     this.currentCaptain = session;
+    this.clearCustomerSessionArtifacts();
     this.activeDeliveryLab = { ...this.DEFAULT_DELIVERY_LAB };
     this.unlockAppShell();
     this.requestMandatoryLocation(false);
@@ -377,7 +398,11 @@ const HomeCollectionApp = {
     try {
       window.history.pushState({ hcLocked: true }, '', window.location.href);
       window.addEventListener('popstate', () => {
-        window.history.pushState({ hcLocked: true }, '', window.location.href);
+        const currentFile = (window.location.pathname.split('/').pop() || '').toLowerCase();
+        if (currentFile === 'home-collection.html' || currentFile === '') {
+          this.clearCustomerSessionArtifacts();
+          window.history.pushState({ hcLocked: true }, '', window.location.href);
+        }
       });
     } catch (e) {}
   },
@@ -442,6 +467,11 @@ const HomeCollectionApp = {
     this.syncDutyStatusToBackend(false);
     this.updateAppBadge(0);
 
+    const activeMobile = localStorage.getItem('selfcare_active_user') || '';
+    if (activeMobile) {
+      localStorage.removeItem(`selfcare_membership_${activeMobile}`);
+    }
+
     localStorage.removeItem('selfcare_captain_session');
     localStorage.removeItem('selfcare_active_tech');
     localStorage.removeItem('selfcare_active_technician');
@@ -449,6 +479,10 @@ const HomeCollectionApp = {
     localStorage.removeItem('selfcare_user_role');
     localStorage.removeItem('selfcare_tech_workspace');
     localStorage.removeItem('selfcare_auth_token');
+    localStorage.removeItem('selfcare_customer_profile');
+    localStorage.removeItem('selfcare_permanent_user');
+    localStorage.removeItem('selfcare_user_session');
+    localStorage.removeItem('selfcare_is_vip_member');
     window.location.replace('index.html?logout=true');
   },
 
@@ -563,6 +597,7 @@ const HomeCollectionApp = {
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        this.clearCustomerSessionArtifacts();
         this.requestMandatoryLocation(false);
         this.loadWalletData();
         this.loadTripsData();
@@ -1471,7 +1506,6 @@ const HomeCollectionApp = {
       return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     });
 
-    // Group same-house bookings into ONE box before accept
     const groupMap = new Map();
     this.incomingOrders.forEach(o => {
       const key = o.isPpbsOnly ? `PPBS|${o.bookingId}` : this.getHouseholdKey(o);

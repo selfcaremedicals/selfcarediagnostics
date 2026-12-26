@@ -1,6 +1,6 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.3
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.4
  * Features:
  * 1. Pure Lab Desk Billing ONLY (Isolated from Customer & Home Collection navigation).
  * 2. Multi-Patient Collapsible Dropdown Queue + Per-Patient Select Checkbox + Select-to-Print.
@@ -62,9 +62,29 @@ const TechnicianApp = {
     'Selfcare Clinical Pathology (In-House)'
   ],
 
+  clearCustomerSessionArtifacts() {
+    try {
+      const activeMobile = localStorage.getItem('selfcare_active_user') || '';
+      if (activeMobile) {
+        localStorage.removeItem(`selfcare_membership_${activeMobile}`);
+      }
+      [
+        'selfcare_active_user',
+        'selfcare_customer_profile',
+        'selfcare_permanent_user',
+        'selfcare_user_session',
+        'selfcare_is_vip_member',
+        'selfcare_auth_token'
+      ].forEach(k => localStorage.removeItem(k));
+      localStorage.setItem('selfcare_user_role', 'tech');
+      localStorage.setItem('selfcare_tech_workspace', 'technician');
+    } catch (e) {}
+  },
+
   async init() {
     this.installStandaloneNavigationGuard();
     if (!this.checkSessionAndAuth()) return;
+    this.clearCustomerSessionArtifacts();
     this.injectSelectToPrintButton();
     this.loadWalletBalance();
     this.injectFamilyPickerModal();
@@ -94,6 +114,7 @@ const TechnicianApp = {
         window.addEventListener('popstate', () => {
           const currentFile = (window.location.pathname.split('/').pop() || '').toLowerCase();
           if (currentFile === 'technician.html' || currentFile === '') {
+            this.clearCustomerSessionArtifacts();
             window.history.pushState({ techStandalone: true }, '', window.location.href);
             this.renderWalletAndCheckoutState();
           }
@@ -1051,6 +1072,10 @@ const TechnicianApp = {
 
   logout() {
     if (confirm('Are you sure you want to log out from Lab Desk?')) {
+      const activeMobile = localStorage.getItem('selfcare_active_user') || '';
+      if (activeMobile) {
+        localStorage.removeItem(`selfcare_membership_${activeMobile}`);
+      }
       [
         'selfcare_active_tech',
         'selfcare_active_technician',
@@ -1060,7 +1085,9 @@ const TechnicianApp = {
         'selfcare_user_role',
         'selfcare_auth_token',
         'selfcare_customer_profile',
-        'selfcare_permanent_user'
+        'selfcare_permanent_user',
+        'selfcare_user_session',
+        'selfcare_is_vip_member'
       ].forEach(k => localStorage.removeItem(k));
       window.location.replace('login.html?logout=true');
     }
