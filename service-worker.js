@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.7.0
+ * Selfcare Diagnostics - Service Worker v26.7.1
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - Same-house household grouping in background order polling (Primary ₹200/₹300 + Extra Patient ₹50)
@@ -11,7 +11,7 @@
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
  * - Dedicated STOP_BG_RING / CLEAR_ALL_BG_RINGS / CLEAR_STALE_FAMILY_CACHE / MARK_BOOKING_HANDLED client sync
- * - Network-First fresh fetch for all core JS/CSS modules & Festival Theme assets
+ * - Network-First fresh fetch for all core JS/CSS modules (including auth.js) & Festival Theme assets
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -28,7 +28,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.7.0';
+const CACHE_VERSION = '26.7.1';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -697,6 +697,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (
+    url.pathname.endsWith('/auth.js') ||
     url.pathname.endsWith('/festival.css') ||
     url.pathname.endsWith('/festival-theme.js') ||
     url.pathname.endsWith('/login.css') ||
