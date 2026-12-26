@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.7.2
+ * Selfcare Diagnostics - Service Worker v26.7.3
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - Same-house household grouping in background order polling (Primary ₹200/₹300 + Extra Patient ₹50)
@@ -11,7 +11,7 @@
  * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
  * - Auto-Dismiss & "You missed that order" when another technician accepts first
  * - Dedicated STOP_BG_RING / CLEAR_ALL_BG_RINGS / CLEAR_STALE_FAMILY_CACHE / MARK_BOOKING_HANDLED client sync
- * - Network-First fresh fetch for all core JS/CSS modules (including auth.js) & Festival Theme assets
+ * - Network-First fresh fetch for all core JS/CSS modules (including auth.js, login.js, api.js) & Festival Theme assets
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -28,7 +28,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.7.2';
+const CACHE_VERSION = '26.7.3';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -51,6 +51,7 @@ const ASSETS_TO_CACHE = [
   './admin.html',
   './technician.html',
   './home-collection.html',
+  './hclab.html',
   './wallet.html',
   './ild.html',
   './newbookings.html',
@@ -102,6 +103,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/admin.js',
   './assets/js/technician.js',
   './assets/js/home-collection.js',
+  './assets/js/hclab.js',
   './assets/js/wallet.js',
   './assets/js/ild.js',
   './assets/js/newbookings.js',
@@ -707,6 +709,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/technician.css') ||
     url.pathname.endsWith('/home-collection.js') ||
     url.pathname.endsWith('/home-collection.css') ||
+    url.pathname.endsWith('/hclab.js') ||
     url.pathname.endsWith('/wallet.js') ||
     url.pathname.endsWith('/wallet.css') ||
     url.pathname.endsWith('/ild.js') ||
