@@ -1,14 +1,14 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.3.0
+ * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.3.1
  * Strict Rule: A single 10-digit mobile number cannot be both a Main User and a Family Member at the same time.
  * Online Source-of-Truth: Backend patientLogin & checkMobileConflict override stale localStorage caches.
  * Shows exact conflict owner name: "This number already exists in [Name]. Please add another number."
  * Direct Routing Rules:
- * 1. `admin@selfcare` (or `SCDADMIN...`) -> `admin.html` (or safe ?redirect=)
- * 2. `SCDTECH...`                       -> `home-collection.html` (or safe ?redirect=)
- * 3. `SCDLAB...`                        -> `technician.html` (or safe ?redirect=)
- * 4. `SCDHC...`                         -> `hclab.html` (or safe ?redirect=)
+ * 1. `admin@selfcare` (or `SCDADMIN...`) -> `admin.html` (Lifetime Session)
+ * 2. `SCDTECH...`                       -> `home-collection.html` (Lifetime Session)
+ * 3. `SCDLAB...`                        -> `technician.html` (Lifetime Session)
+ * 4. `SCDHC...`                         -> `hclab.html` (Lifetime Session)
  * 5. 10-digit Mobile Number             -> `customer.html` (Lifetime Session)
  */
 
@@ -61,6 +61,34 @@ const LoginPage = {
       return trimmed;
     } catch (e) {
       return defaultTarget;
+    }
+  },
+
+  saveStaffLifetimeSession(id, role, workspace, record = {}) {
+    const sessionObj = {
+      ...record,
+      id,
+      staffId: id,
+      role,
+      workspace,
+      lifetimeSession: true
+    };
+    const serialized = JSON.stringify(sessionObj);
+    localStorage.setItem('selfcare_staff_session', serialized);
+    localStorage.setItem('selfcare_user_role', role);
+    localStorage.setItem('selfcare_tech_workspace', workspace);
+    localStorage.setItem('selfcare_active_tech', serialized);
+    localStorage.setItem('selfcare_active_technician', serialized);
+
+    if (workspace === 'home-collection.html') {
+      localStorage.setItem('selfcare_captain_session', serialized);
+      localStorage.removeItem('selfcare_active_hclab');
+    } else if (workspace === 'hclab.html') {
+      localStorage.setItem('selfcare_active_hclab', serialized);
+      localStorage.removeItem('selfcare_captain_session');
+    } else {
+      localStorage.removeItem('selfcare_captain_session');
+      localStorage.removeItem('selfcare_active_hclab');
     }
   },
 
@@ -179,10 +207,6 @@ const LoginPage = {
     } catch (e) {}
   },
 
-  /**
-   * Checks if this mobile exists as a family member anywhere.
-   * When online, backend checkMobileConflict is the source of truth and clears stale local cache if clean.
-   */
   async checkIfInFamilyMember(mobile, context = 'login') {
     const target = this.normalizeMobile(mobile);
     if (!/^[6-9]\d{9}$/.test(target)) return null;
@@ -236,7 +260,7 @@ const LoginPage = {
         return { conflict: true, name: hitGlobal.name || hitGlobal.fullName || 'Family Member' };
       }
 
-      for (let i = 0; i < localStorage.length; i++) {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
         const key = localStorage.key(i);
         if (!key) continue;
 
@@ -283,31 +307,37 @@ const LoginPage = {
       return;
     }
 
-    const userRole = localStorage.getItem('selfcare_user_role');
-    const activeUser = (localStorage.getItem('selfcare_active_user') || '').trim();
-    const upperUser = activeUser.toUpperCase();
-    const authToken = localStorage.getItem('selfcare_auth_token');
-    const permanentUser = localStorage.getItem('selfcare_permanent_user');
+    const userRole = String(localStorage.getItem('selfcare_user_role') || '').toLowerCase();
+    const staffRaw =
+      localStorage.getItem('selfcare_staff_session') ||
+      localStorage.getItem('selfcare_captain_session') ||
+      localStorage.getItem('selfcare_active_tech') ||
+      localStorage.getItem('selfcare_active_hclab');
 
-    if (userRole === 'admin' && (upperUser === 'ADMIN@SELFCARE' || upperUser.startsWith('SCDADMIN'))) {
-      window.location.replace(this.resolveSafeRedirect('admin.html'));
-      return;
-    }
-
-    if (authToken && upperUser) {
-      if (upperUser.startsWith('SCDTECH')) {
-        window.location.replace(this.resolveSafeRedirect('home-collection.html'));
-        return;
-      }
-      if (upperUser.startsWith('SCDLAB')) {
+    if (staffRaw) {
+      try {
+        const s = JSON.parse(staffRaw);
+        const upperId = String(s?.id || s?.staffId || '').toUpperCase();
+        if (userRole === 'admin' || upperId === 'ADMIN@SELFCARE' || upperId.startsWith('SCDADMIN')) {
+          window.location.replace(this.resolveSafeRedirect('admin.html'));
+          return;
+        }
+        if (localStorage.getItem('selfcare_captain_session') || upperId.startsWith('SCDTECH')) {
+          window.location.replace(this.resolveSafeRedirect('home-collection.html'));
+          return;
+        }
+        if (localStorage.getItem('selfcare_active_hclab') || upperId.startsWith('SCDHC')) {
+          window.location.replace(this.resolveSafeRedirect('hclab.html'));
+          return;
+        }
         window.location.replace(this.resolveSafeRedirect('technician.html'));
         return;
-      }
-      if (upperUser.startsWith('SCDHC')) {
-        window.location.replace(this.resolveSafeRedirect('hclab.html'));
-        return;
-      }
+      } catch (e) {}
     }
+
+    const activeUser = (localStorage.getItem('selfcare_active_user') || '').trim();
+    const authToken = localStorage.getItem('selfcare_auth_token');
+    const permanentUser = localStorage.getItem('selfcare_permanent_user');
 
     if ((activeUser && authToken) || permanentUser) {
       let restoredMobile = activeUser;
@@ -575,9 +605,7 @@ const LoginPage = {
         this.safeShowToast('Invalid Admin credentials', 'error');
         return;
       }
-      localStorage.setItem('selfcare_active_user', rawId);
-      localStorage.setItem('selfcare_user_role', 'admin');
-      localStorage.setItem('selfcare_auth_token', `SELFCARE_ADMIN_TOKEN_${upperId}`);
+      this.saveStaffLifetimeSession(upperId, 'admin', 'admin.html', { name: 'Selfcare Administrator' });
       this.safeShowToast('Welcome, Selfcare Administrator!', 'success');
       setTimeout(() => window.location.replace(this.resolveSafeRedirect('admin.html')), 350);
       return;
@@ -594,15 +622,7 @@ const LoginPage = {
         this.showInlineError(errHint, 'Invalid Home Collection ID or Password.');
         return;
       }
-      const sessionObj = { ...matchedTech, role: 'technician' };
-      const serialized = JSON.stringify(sessionObj);
-      localStorage.setItem('selfcare_active_user', upperId);
-      localStorage.setItem('selfcare_user_role', 'technician');
-      localStorage.setItem('selfcare_active_tech', serialized);
-      localStorage.setItem('selfcare_active_technician', serialized);
-      localStorage.setItem('selfcare_captain_session', serialized);
-      localStorage.setItem('selfcare_tech_workspace', 'home-collection.html');
-      localStorage.setItem('selfcare_auth_token', `TECH_TOKEN_${upperId}`);
+      this.saveStaffLifetimeSession(upperId, 'technician', 'home-collection.html', matchedTech);
       setTimeout(() => window.location.replace(this.resolveSafeRedirect('home-collection.html')), 350);
       return;
     }
@@ -618,14 +638,7 @@ const LoginPage = {
         this.showInlineError(errHint, 'Invalid Lab Desk ID or Password.');
         return;
       }
-      const sessionObj = { ...matchedLab, role: 'technician' };
-      const serialized = JSON.stringify(sessionObj);
-      localStorage.setItem('selfcare_active_user', upperId);
-      localStorage.setItem('selfcare_user_role', 'technician');
-      localStorage.setItem('selfcare_active_tech', serialized);
-      localStorage.setItem('selfcare_active_technician', serialized);
-      localStorage.setItem('selfcare_tech_workspace', 'technician.html');
-      localStorage.setItem('selfcare_auth_token', `LAB_TOKEN_${upperId}`);
+      this.saveStaffLifetimeSession(upperId, 'technician', 'technician.html', matchedLab);
       setTimeout(() => window.location.replace(this.resolveSafeRedirect('technician.html')), 350);
       return;
     }
@@ -641,14 +654,7 @@ const LoginPage = {
         this.showInlineError(errHint, 'Invalid HC Lab ID or Password.');
         return;
       }
-      const sessionObj = { ...matchedHcLab, role: 'hclab' };
-      const serialized = JSON.stringify(sessionObj);
-      localStorage.setItem('selfcare_active_user', upperId);
-      localStorage.setItem('selfcare_user_role', 'hclab');
-      localStorage.setItem('selfcare_active_tech', serialized);
-      localStorage.setItem('selfcare_active_hclab', serialized);
-      localStorage.setItem('selfcare_tech_workspace', 'hclab.html');
-      localStorage.setItem('selfcare_auth_token', `HCLAB_TOKEN_${upperId}`);
+      this.saveStaffLifetimeSession(upperId, 'hclab', 'hclab.html', matchedHcLab);
       setTimeout(() => window.location.replace(this.resolveSafeRedirect('hclab.html')), 350);
       return;
     }
@@ -724,7 +730,6 @@ const LoginPage = {
         }
       }
 
-      // If backend explicitly rejected (e.g., deleted from Customers sheet), purge stale local credential
       if (backendReached && !isAuthenticated) {
         this.removeLocalCredential(mobile);
         if (loginBtn) {
@@ -737,7 +742,6 @@ const LoginPage = {
         return;
       }
 
-      // Offline-only fallback
       if (!backendReached && localRecord && localRecord.password === password) {
         isAuthenticated = true;
       }
@@ -878,6 +882,7 @@ const LoginPage = {
       'selfcare_active_user',
       'selfcare_user_role',
       'selfcare_auth_token',
+      'selfcare_staff_session',
       'selfcare_active_tech',
       'selfcare_active_technician',
       'selfcare_active_hclab',

@@ -1,9 +1,9 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.3
+ * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.4
  * Features:
- * - Routes unauthenticated users to login.html (Single Unified Login Portal)
- * - Isolates SCDADMIN, SCDTECH, SCDLAB, SCDHC staff sessions from Customer/VIP UI
+ * - Lifetime sessions for Customer, SCDTECH, SCDLAB, SCDHC & SCDADMIN until manual logout
+ * - Isolates Staff & Customer sessions so VIP badges don't leak without wiping stored logins
  */
 
 const Auth = {
@@ -11,17 +11,28 @@ const Auth = {
   PROFILE_KEY: 'selfcare_customer_profile',
   TOKEN_KEY: 'selfcare_auth_token',
   ROLE_KEY: 'selfcare_user_role',
+  STAFF_SESSION_KEY: 'selfcare_staff_session',
+
+  getStaffSessionRaw() {
+    try {
+      return (
+        localStorage.getItem(this.STAFF_SESSION_KEY) ||
+        localStorage.getItem('selfcare_captain_session') ||
+        localStorage.getItem('selfcare_active_tech') ||
+        localStorage.getItem('selfcare_active_technician') ||
+        localStorage.getItem('selfcare_active_hclab') ||
+        ''
+      );
+    } catch (e) {
+      return '';
+    }
+  },
 
   isStaffSession() {
     try {
-      const hasStaffObj = Boolean(
-        localStorage.getItem('selfcare_active_tech') ||
-        localStorage.getItem('selfcare_active_technician') ||
-        localStorage.getItem('selfcare_captain_session')
-      );
+      if (this.getStaffSessionRaw()) return true;
       const role = String(localStorage.getItem(this.ROLE_KEY) || '').toLowerCase();
-      const staffRoles = ['admin', 'tech', 'technician', 'captain', 'lab', 'hclab'];
-      return hasStaffObj || staffRoles.includes(role);
+      return ['admin', 'tech', 'technician', 'captain', 'lab', 'hclab'].includes(role);
     } catch (e) {
       return false;
     }
@@ -29,9 +40,19 @@ const Auth = {
 
   getStaffHomePage() {
     try {
-      if (localStorage.getItem('selfcare_captain_session')) return 'home-collection.html';
       const workspace = String(localStorage.getItem('selfcare_tech_workspace') || '').toLowerCase();
-      if (workspace.includes('home') || workspace.includes('captain')) return 'home-collection.html';
+      if (workspace.includes('home-collection') || localStorage.getItem('selfcare_captain_session')) {
+        return 'home-collection.html';
+      }
+      if (workspace.includes('hclab') || localStorage.getItem('selfcare_active_hclab')) {
+        return 'hclab.html';
+      }
+      if (workspace.includes('technician')) {
+        return 'technician.html';
+      }
+      const activeUser = String(localStorage.getItem(this.ACTIVE_USER_KEY) || '').toUpperCase();
+      if (activeUser.startsWith('SCDTECH')) return 'home-collection.html';
+      if (activeUser.startsWith('SCDHC')) return 'hclab.html';
       return 'technician.html';
     } catch (e) {
       return 'technician.html';
@@ -53,15 +74,7 @@ const Auth = {
         return;
       }
 
-      const activeUser = localStorage.getItem(this.ACTIVE_USER_KEY);
-      const activeTech =
-        localStorage.getItem('selfcare_active_tech') ||
-        localStorage.getItem('selfcare_active_technician') ||
-        localStorage.getItem('selfcare_captain_session');
-      const token = localStorage.getItem(this.TOKEN_KEY);
-
-      const isLogged = Boolean(activeUser && token) || Boolean(activeTech) || this.isLoggedIn();
-
+      const isLogged = this.isLoggedIn();
       if (!isLogged) {
         const target = encodeURIComponent(currentUrl);
         window.location.replace(`login.html?redirect=${target}`);
@@ -81,10 +94,13 @@ const Auth = {
         return;
       }
 
+      const activeTech = this.getStaffSessionRaw();
       if (currentPath.includes('technician.html') && !activeTech) {
-        const techName = activeUser || 'Mohamed Adamkani';
-        const defaultTech = { id: 'SCDTECH001', name: techName, zone: 'Vettuvankeni Lab' };
-        localStorage.setItem('selfcare_active_tech', JSON.stringify(defaultTech));
+        const activeUser = localStorage.getItem(this.ACTIVE_USER_KEY) || 'Mohamed Adamkani';
+        const defaultTech = { id: 'SCDTECH001', staffId: 'SCDTECH001', name: activeUser, zone: 'Vettuvankeni Branch' };
+        const serialized = JSON.stringify(defaultTech);
+        localStorage.setItem(this.STAFF_SESSION_KEY, serialized);
+        localStorage.setItem('selfcare_active_tech', serialized);
       }
     } catch (e) {
       console.warn('[Auth] Route guard check notice:', e);
@@ -93,11 +109,11 @@ const Auth = {
 
   isLoggedIn() {
     try {
+      if (this.isStaffSession()) return true;
+
       const activeUser = localStorage.getItem(this.ACTIVE_USER_KEY);
       const token = localStorage.getItem(this.TOKEN_KEY);
       if (activeUser && token) return true;
-
-      if (this.isStaffSession()) return true;
 
       const legacy = localStorage.getItem('selfcare_permanent_user') || localStorage.getItem('selfcare_user_session');
       if (legacy) {
@@ -131,14 +147,15 @@ const Auth = {
       }
 
       const activeMobile = localStorage.getItem(this.ACTIVE_USER_KEY);
-      if (activeMobile) {
-        const userVault = localStorage.getItem(`selfcare_profile_${activeMobile}`);
+      if (activeMobile && /^\d{10}$/.test(String(activeMobile).replace(/\D/g, '').slice(-10))) {
+        const clean = String(activeMobile).replace(/\D/g, '').slice(-10);
+        const userVault = localStorage.getItem(`selfcare_profile_${clean}`);
         if (userVault) return JSON.parse(userVault);
 
         return {
-          userId: `SCD_${activeMobile}`,
-          mobile: activeMobile,
-          phone: activeMobile,
+          userId: `SCD_${clean}`,
+          mobile: clean,
+          phone: clean,
           salutation: 'Mr.',
           name: 'Customer (Self)',
           relation: 'Self',
@@ -194,7 +211,8 @@ const Auth = {
       membershipExpiry: memExpiry,
       vipExpiry: memExpiry,
       verifiedAt: userData.verifiedAt || existingProfile.verifiedAt || new Date().toISOString(),
-      isPermanent: true
+      isPermanent: true,
+      lifetimeSession: true
     };
 
     try {
@@ -202,8 +220,8 @@ const Auth = {
       localStorage.setItem(this.ACTIVE_USER_KEY, cleanMobile);
       localStorage.setItem(this.PROFILE_KEY, serialized);
       localStorage.setItem(`selfcare_profile_${cleanMobile}`, serialized);
-      localStorage.setItem(this.TOKEN_KEY, userData.token || existingProfile.token || `PERMANENT_NABL_TOKEN_${cleanMobile}`);
-      localStorage.setItem(this.ROLE_KEY, permanentUser.role);
+      localStorage.setItem(this.TOKEN_KEY, userData.token || existingProfile.token || `LIFETIME_NABL_TOKEN_${cleanMobile}`);
+      localStorage.setItem(this.ROLE_KEY, 'patient');
       localStorage.setItem('selfcare_permanent_user', serialized);
       localStorage.setItem('selfcare_user_session', serialized);
 
@@ -260,6 +278,7 @@ const Auth = {
         this.PROFILE_KEY,
         this.TOKEN_KEY,
         this.ROLE_KEY,
+        this.STAFF_SESSION_KEY,
         'selfcare_active_tech',
         'selfcare_active_technician',
         'selfcare_active_hclab',
