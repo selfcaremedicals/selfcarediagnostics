@@ -1,11 +1,12 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.7.6
+ * Selfcare Diagnostics - Service Worker v26.8.0
  * Features:
- * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
+ * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
+ * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
  * - Same-house household grouping in background order polling (Primary ₹200/₹300 + Extra Patient ₹50)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
- * - Network-First fresh fetch for auth.js (v4.0.0), login.js, api.js, home-collection.js, technician.js & Festival assets
+ * - Network-First fresh fetch for auth.js, bookings.js, api.js, home-collection.js, technician.js & Festival assets
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -22,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.7.6';
+const CACHE_VERSION = '26.8.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -113,6 +114,7 @@ let captainState = {
   isOnline: true,
   notificationsEnabled: true,
   captainId: '',
+  customerPhone: '',
   lat: null,
   lng: null,
   broadcastAll: true,
@@ -122,6 +124,18 @@ let captainState = {
 };
 
 const bgRingTimers = new Map();
+const recentPushKeys = new Map();
+
+function isDuplicatePush(key, ttlMs = 15000) {
+  if (!key) return false;
+  const now = Date.now();
+  for (const [k, exp] of recentPushKeys.entries()) {
+    if (exp <= now) recentPushKeys.delete(k);
+  }
+  if (recentPushKeys.has(key)) return true;
+  recentPushKeys.set(key, now + ttlMs);
+  return false;
+}
 
 function stopBgNotificationLoop(bookingId) {
   const id = String(bookingId || '').trim();
@@ -304,23 +318,83 @@ async function notifyOpenClientsAboutPush(payload) {
   });
 }
 
-swMessaging.onBackgroundMessage((payload) => {
-  const data = payload.data || {};
-  const notif = payload.notification || {};
+async function showMobileNotification(opts = {}) {
+  if (captainState.notificationsEnabled === false) return null;
+
+  const title = String(opts.title || 'Selfcare Diagnostics').trim();
+  const body = String(opts.body || '').trim();
+  const tag = String(opts.tag || `selfcare-notif-${Date.now()}`).trim();
+  const url = String(opts.url || './bookings.html').trim();
+  const bookingId = String(opts.bookingId || '').trim();
+  const isCaptainPickup = Boolean(opts.isCaptainPickup);
+
+  const options = {
+    body,
+    icon: './assets/images/logo.png',
+    badge: './assets/images/logo.png',
+    tag,
+    renotify: true,
+    requireInteraction: isCaptainPickup ? true : Boolean(opts.requireInteraction),
+    silent: false,
+    vibrate: isCaptainPickup ? [800, 200, 800, 200, 900] : [250, 120, 250],
+    data: { bookingId, url, type: opts.type || 'general' }
+  };
+
+  if (isCaptainPickup) {
+    options.actions = [
+      { action: 'accept', title: '✓ Accept Pickup' },
+      { action: 'decline', title: '✕ Decline' }
+    ];
+  }
+
+  return self.registration.showNotification(title, options);
+}
+
+function handleIncomingPushPayload(payload, fromForeground = false) {
+  const data = payload?.data || {};
+  const notif = payload?.notification || {};
   const merged = { ...notif, ...data };
   const bookingId = String(merged.bookingId || 'LIVE_ORDER').trim();
+  const stage = String(merged.stage || merged.bookingStage || merged.status || '').trim();
+  const pushType = String(merged.type || merged.audience || '').toLowerCase();
+
+  const dedupKey = `${fromForeground ? 'fg' : 'bg'}:${bookingId}:${stage}:${merged.title || ''}`;
+  if (isDuplicatePush(dedupKey, 8000)) {
+    return Promise.resolve();
+  }
 
   notifyOpenClientsAboutPush(payload).catch(() => {});
+
+  // Customer booking / report update notifications (works both in-app and outside app)
+  if (pushType === 'customer' || stage === 'SAMPLE_COLLECTED' || stage === 'COMPLETED' || stage === 'REPORT_READY' || stage === 'ASSIGNED') {
+    const title = merged.title || `🧪 Booking Update (${bookingId})`;
+    const body = merged.body || `Status updated to ${stage || 'LIVE'}. Tap to view.`;
+    const targetUrl = stage === 'REPORT_READY'
+      ? './reports.html'
+      : `./bookings.html?id=${encodeURIComponent(bookingId)}`;
+
+    return showMobileNotification({
+      title,
+      body,
+      tag: `scd-customer-${bookingId}-${stage || 'upd'}`,
+      url: targetUrl,
+      bookingId,
+      type: 'customer_stage'
+    });
+  }
 
   if (isBookingHandled(bookingId)) return Promise.resolve();
 
   if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
     stopBgNotificationLoop(bookingId);
     closeBookingNotifications(bookingId);
-    return self.registration.showNotification('⚠️ You missed that order', {
+    return showMobileNotification({
+      title: '⚠️ You missed that order',
       body: 'Another technician accepted this home collection order.',
-      icon: './assets/images/logo.png',
-      tag: `hc-missed-${bookingId}`
+      tag: `hc-missed-${bookingId}`,
+      url: './home-collection.html',
+      bookingId,
+      type: 'missed'
     });
   }
 
@@ -333,41 +407,42 @@ swMessaging.onBackgroundMessage((payload) => {
       closeBookingNotifications(bookingId);
       return Promise.resolve();
     }
-    return self.registration.showNotification(details.title, {
+    return showMobileNotification({
+      title: details.title,
       body: details.body,
-      icon: './assets/images/logo.png',
-      badge: './assets/images/logo.png',
       tag: `hc-pickup-${bookingId}`,
-      renotify: true,
+      url: targetOpenUrl,
+      bookingId,
+      isCaptainPickup: true,
       requireInteraction: true,
-      silent: false,
-      vibrate: [800, 200, 800, 200, 900],
-      data: { bookingId, url: targetOpenUrl },
-      actions: [
-        { action: 'accept', title: '✓ Accept Pickup' },
-        { action: 'decline', title: '✕ Decline' }
-      ]
+      type: 'captain_pickup'
     });
   };
 
-  stopBgNotificationLoop(bookingId);
-  enforceBgTimerCap();
-  let ringCount = 0;
-  const timer = setInterval(() => {
-    ringCount++;
-    if (ringCount > MAX_BG_RING_CYCLES) {
-      stopBgNotificationLoop(bookingId);
-      return;
-    }
-    showHeadsUp();
-  }, BG_RING_INTERVAL_MS);
-  bgRingTimers.set(bookingId, timer);
+  if (!fromForeground) {
+    stopBgNotificationLoop(bookingId);
+    enforceBgTimerCap();
+    let ringCount = 0;
+    const timer = setInterval(() => {
+      ringCount++;
+      if (ringCount > MAX_BG_RING_CYCLES) {
+        stopBgNotificationLoop(bookingId);
+        return;
+      }
+      showHeadsUp();
+    }, BG_RING_INTERVAL_MS);
+    bgRingTimers.set(bookingId, timer);
+  }
 
   return showHeadsUp();
+}
+
+swMessaging.onBackgroundMessage((payload) => {
+  return handleIncomingPushPayload(payload, false);
 });
 
 async function checkNearbyOrdersInBackground() {
-  if (captainState.isOnline === false || captainState.notificationsEnabled === false) return;
+  if (captainState.notificationsEnabled === false) return;
   if (!captainState.apiUrl) return;
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -456,20 +531,15 @@ async function checkNearbyOrdersInBackground() {
       grp.groupEarning = 200 + (Math.max(0, grp.patientCount - 1) * 50);
       const details = buildBookingNotificationDetails(grp);
 
-      await self.registration.showNotification(details.title, {
+      await showMobileNotification({
+        title: details.title,
         body: details.body,
-        icon: './assets/images/logo.png',
-        badge: './assets/images/logo.png',
         tag: `hc-pickup-${grp.bookingId}`,
-        renotify: true,
+        url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(grp.bookingId)}`,
+        bookingId: grp.bookingId,
+        isCaptainPickup: true,
         requireInteraction: true,
-        silent: false,
-        vibrate: [800, 200, 800, 200, 900],
-        data: { bookingId: grp.bookingId, url: `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(grp.bookingId)}` },
-        actions: [
-          { action: 'accept', title: '✓ Accept Pickup' },
-          { action: 'decline', title: '✕ Decline' }
-        ]
+        type: 'captain_pickup'
       });
     }
 
@@ -521,6 +591,12 @@ self.addEventListener('message', (event) => {
 
   if (type === 'SKIP_WAITING' || event.data.action === 'skipWaiting') {
     self.skipWaiting();
+  }
+  if (type === 'SHOW_APP_NOTIFICATION') {
+    const p = event.data.payload || event.data;
+    event.waitUntil(
+      handleIncomingPushPayload({ data: p, notification: { title: p.title, body: p.body } }, true)
+    );
   }
   if (type === 'CAPTAIN_STATE_SYNC') {
     const prevDeclined = Array.isArray(captainState.declinedIds) ? captainState.declinedIds : [];
@@ -606,7 +682,7 @@ self.addEventListener('notificationclick', (event) => {
   let targetUrl = data.url || './home-collection.html';
   if (action === 'accept' && bookingId) {
     targetUrl = `./home-collection.html?hc_action=accept&bookingId=${encodeURIComponent(bookingId)}`;
-  } else if (bookingId) {
+  } else if (bookingId && data.type === 'captain_pickup') {
     targetUrl = `./home-collection.html?hc_action=open&bookingId=${encodeURIComponent(bookingId)}`;
   }
 
