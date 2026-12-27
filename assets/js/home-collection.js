@@ -1,8 +1,9 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v6.5.1
+ * Selfcare Diagnostics - Home Collection Captain Portal v6.5.2
  * Full Build (Zero lines omitted):
  * - Staff-session isolation & customer VIP/profile artifact cleanup on entry/popstate/logout
+ * - Clean login.html redirect & scd_guard_loop clear on valid session / logout (prevents redirect loops)
  * - From Lab: SELFCARE DIAGNOSTICS | Delivery Lab: Dr. Remedies Lab (Maps Link)
  * - 100m Geofence lock removed
  * - Mandatory live GPS check on every open / foreground resume
@@ -118,7 +119,7 @@ const HomeCollectionApp = {
         'selfcare_auth_token'
       ].forEach(k => localStorage.removeItem(k));
       localStorage.setItem('selfcare_user_role', 'captain');
-      localStorage.setItem('selfcare_tech_workspace', 'home-collection');
+      localStorage.setItem('selfcare_tech_workspace', 'home-collection.html');
     } catch (e) {}
   },
 
@@ -129,10 +130,11 @@ const HomeCollectionApp = {
 
     const session = this.getSavedCaptainSession();
     if (!session) {
-      window.location.replace('index.html');
+      window.location.replace('login.html');
       return;
     }
 
+    try { sessionStorage.removeItem('scd_guard_loop'); } catch (e) {}
     this.currentCaptain = session;
     this.clearCustomerSessionArtifacts();
     this.activeDeliveryLab = { ...this.DEFAULT_DELIVERY_LAB };
@@ -473,8 +475,10 @@ const HomeCollectionApp = {
     }
 
     localStorage.removeItem('selfcare_captain_session');
+    localStorage.removeItem('selfcare_staff_session');
     localStorage.removeItem('selfcare_active_tech');
     localStorage.removeItem('selfcare_active_technician');
+    localStorage.removeItem('selfcare_active_hclab');
     localStorage.removeItem('selfcare_active_user');
     localStorage.removeItem('selfcare_user_role');
     localStorage.removeItem('selfcare_tech_workspace');
@@ -483,7 +487,8 @@ const HomeCollectionApp = {
     localStorage.removeItem('selfcare_permanent_user');
     localStorage.removeItem('selfcare_user_session');
     localStorage.removeItem('selfcare_is_vip_member');
-    window.location.replace('index.html?logout=true');
+    try { sessionStorage.removeItem('scd_guard_loop'); } catch (e) {}
+    window.location.replace('login.html?logout=true');
   },
 
   unlockAppShell() {

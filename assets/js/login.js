@@ -1,15 +1,6 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.3.1
- * Strict Rule: A single 10-digit mobile number cannot be both a Main User and a Family Member at the same time.
- * Online Source-of-Truth: Backend patientLogin & checkMobileConflict override stale localStorage caches.
- * Shows exact conflict owner name: "This number already exists in [Name]. Please add another number."
- * Direct Routing Rules:
- * 1. `admin@selfcare` (or `SCDADMIN...`) -> `admin.html` (Lifetime Session)
- * 2. `SCDTECH...`                       -> `home-collection.html` (Lifetime Session)
- * 3. `SCDLAB...`                        -> `technician.html` (Lifetime Session)
- * 4. `SCDHC...`                         -> `hclab.html` (Lifetime Session)
- * 5. 10-digit Mobile Number             -> `customer.html` (Lifetime Session)
+ * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.3.2
  */
 
 const LoginPage = {
@@ -19,6 +10,22 @@ const LoginPage = {
     const urlParams = new URLSearchParams(window.location.search);
     if ((urlParams.get('mode') || '').toLowerCase() === 'signup') {
       this.switchPatientMode('signup');
+    }
+  },
+
+  canRedirect(target) {
+    try {
+      const key = 'scd_guard_loop';
+      const now = Date.now();
+      const prev = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (prev && prev.target === target && now - prev.ts < 3000 && prev.count >= 2) {
+        return false;
+      }
+      const count = prev && prev.target === target && now - prev.ts < 3000 ? prev.count + 1 : 1;
+      sessionStorage.setItem(key, JSON.stringify({ target, ts: now, count }));
+      return true;
+    } catch (e) {
+      return true;
     }
   },
 
@@ -318,19 +325,19 @@ const LoginPage = {
       try {
         const s = JSON.parse(staffRaw);
         const upperId = String(s?.id || s?.staffId || '').toUpperCase();
+        let target = 'technician.html';
         if (userRole === 'admin' || upperId === 'ADMIN@SELFCARE' || upperId.startsWith('SCDADMIN')) {
-          window.location.replace(this.resolveSafeRedirect('admin.html'));
-          return;
+          target = this.resolveSafeRedirect('admin.html');
+        } else if (localStorage.getItem('selfcare_captain_session') || upperId.startsWith('SCDTECH')) {
+          target = this.resolveSafeRedirect('home-collection.html');
+        } else if (localStorage.getItem('selfcare_active_hclab') || upperId.startsWith('SCDHC')) {
+          target = this.resolveSafeRedirect('hclab.html');
+        } else {
+          target = this.resolveSafeRedirect('technician.html');
         }
-        if (localStorage.getItem('selfcare_captain_session') || upperId.startsWith('SCDTECH')) {
-          window.location.replace(this.resolveSafeRedirect('home-collection.html'));
-          return;
+        if (this.canRedirect(target)) {
+          window.location.replace(target);
         }
-        if (localStorage.getItem('selfcare_active_hclab') || upperId.startsWith('SCDHC')) {
-          window.location.replace(this.resolveSafeRedirect('hclab.html'));
-          return;
-        }
-        window.location.replace(this.resolveSafeRedirect('technician.html'));
         return;
       } catch (e) {}
     }
@@ -357,7 +364,9 @@ const LoginPage = {
         const pendingShare = localStorage.getItem('scd_pending_share_url');
         const targetRedirect = this.resolveSafeRedirect(pendingShare || 'customer.html');
         if (pendingShare) localStorage.removeItem('scd_pending_share_url');
-        window.location.replace(targetRedirect);
+        if (this.canRedirect(targetRedirect)) {
+          window.location.replace(targetRedirect);
+        }
       }
     }
   },
@@ -550,6 +559,7 @@ const LoginPage = {
       }
     } catch (e) {}
 
+    sessionStorage.removeItem('scd_guard_loop');
     this.safeShowToast('Login successful!', 'success');
 
     setTimeout(() => {
@@ -581,6 +591,8 @@ const LoginPage = {
       loginBtn.disabled = true;
       loginBtn.innerHTML = '<span>Verifying...</span>';
     }
+
+    sessionStorage.removeItem('scd_guard_loop');
 
     // ROUTE 1: ADMIN
     if (upperId === 'ADMIN@SELFCARE' || upperId.startsWith('SCDADMIN')) {
@@ -638,7 +650,7 @@ const LoginPage = {
         this.showInlineError(errHint, 'Invalid Lab Desk ID or Password.');
         return;
       }
-      this.saveStaffLifetimeSession(upperId, 'technician', 'technician.html', matchedLab);
+      this.saveStaffLifetimeSession(upperId, 'lab', 'technician.html', matchedLab);
       setTimeout(() => window.location.replace(this.resolveSafeRedirect('technician.html')), 350);
       return;
     }
@@ -897,6 +909,7 @@ const LoginPage = {
       'selfcare_active_addon_booking_data',
       'scd_pending_share_url'
     ].forEach(k => localStorage.removeItem(k));
+    sessionStorage.removeItem('scd_guard_loop');
 
     this.safeShowToast('You have been logged out securely.', 'info');
   }
