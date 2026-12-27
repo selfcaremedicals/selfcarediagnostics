@@ -1,11 +1,12 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.6
- * Features:
- * - Lifetime sessions for Customer, SCDTECH, SCDLAB, SCDHC & SCDADMIN until manual logout
- * - Strict role-lock so SCDTECH cannot enter/back-swipe into Lab Desk (technician.html) or HC Lab
- * - Same-tab redirect loop guard (prevents login <-> home-collection ping-pong)
- * - Isolates Staff & Customer sessions so VIP badges don't leak without wiping stored logins
+ * Selfcare Diagnostics - Zero-Flash Isolated Permanent Auth Engine v4.0.0
+ * Strict Role Separation (Lifetime Sessions until Manual Logout):
+ * - Customer (10-digit mobile) -> customer.html / bookings.html / reports.html / profile.html / cart.html
+ * - SCDTECH  (Home Collection) -> home-collection.html / newbookings.html / wallet.html / ild.html / pdf.html
+ * - SCDLAB   (Lab Desk)        -> technician.html / pdf.html
+ * - SCDHC    (HC Lab)          -> hclab.html
+ * - SCDADMIN (Admin)           -> admin.html
  */
 
 const Auth = {
@@ -14,6 +15,22 @@ const Auth = {
   TOKEN_KEY: 'selfcare_auth_token',
   ROLE_KEY: 'selfcare_user_role',
   STAFF_SESSION_KEY: 'selfcare_staff_session',
+
+  ROLE_HOME_PAGES: {
+    admin: 'admin.html',
+    home_collection: 'home-collection.html',
+    lab_desk: 'technician.html',
+    hclab: 'hclab.html',
+    customer: 'customer.html'
+  },
+
+  ROLE_ALLOWED_PAGES: {
+    home_collection: ['home-collection.html', 'newbookings.html', 'wallet.html', 'ild.html', 'pdf.html', 'upi-pay.html'],
+    lab_desk: ['technician.html', 'pdf.html'],
+    hclab: ['hclab.html', 'pdf.html'],
+    admin: ['admin.html', 'home-collection.html', 'technician.html', 'hclab.html', 'newbookings.html', 'wallet.html', 'ild.html', 'pdf.html', 'customer.html', 'bookings.html', 'reports.html', 'profile.html', 'cart.html', 'tests.html', 'packages.html'],
+    customer: ['customer.html', 'bookings.html', 'reports.html', 'profile.html', 'cart.html', 'tests.html', 'packages.html', 'refer.html', 'membership.html', 'blood.html', 'pdf.html']
+  },
 
   canRedirect(target) {
     try {
@@ -33,9 +50,19 @@ const Auth = {
   },
 
   safeReplace(target) {
-    if (!target || !this.canRedirect(target)) return false;
+    if (!target) return false;
+    const currentFile = this.getCurrentPage();
+    const targetFile = String(target).split('?')[0].split('/').pop().toLowerCase();
+    if (currentFile === targetFile) return false;
+    if (!this.canRedirect(target)) return false;
     window.location.replace(target);
     return true;
+  },
+
+  getCurrentPage() {
+    if (typeof window === 'undefined') return '';
+    const p = window.location.pathname.toLowerCase();
+    return p.split('/').pop() || 'index.html';
   },
 
   getStaffSessionRaw() {
@@ -59,11 +86,11 @@ const Auth = {
       if (raw) {
         try {
           const parsed = JSON.parse(raw);
-          const id = String(parsed?.id || parsed?.staffId || '').trim().toUpperCase();
+          const id = String(parsed?.id || parsed?.staffId || parsed?.captainId || parsed?.techId || '').trim().toUpperCase();
           if (id) return id;
         } catch (e) {
           const plain = String(raw).trim().toUpperCase();
-          if (plain.startsWith('SCD')) return plain;
+          if (plain.startsWith('SCD') || plain === 'ADMIN@SELFCARE') return plain;
         }
       }
       const activeUser = String(localStorage.getItem(this.ACTIVE_USER_KEY) || '').trim().toUpperCase();
@@ -82,111 +109,103 @@ const Auth = {
     if (staffId === 'ADMIN@SELFCARE' || staffId.startsWith('SCDADMIN') || role === 'admin') {
       return 'admin';
     }
-    if (staffId.startsWith('SCDTECH') || workspace.includes('home-collection') || localStorage.getItem('selfcare_captain_session')) {
+    if (staffId.startsWith('SCDTECH') || role === 'captain' || workspace.includes('home-collection') || Boolean(localStorage.getItem('selfcare_captain_session'))) {
       return 'home_collection';
     }
-    if (staffId.startsWith('SCDHC') || workspace.includes('hclab') || localStorage.getItem('selfcare_active_hclab')) {
+    if (staffId.startsWith('SCDHC') || role === 'hclab' || workspace.includes('hclab') || Boolean(localStorage.getItem('selfcare_active_hclab'))) {
       return 'hclab';
     }
-    if (staffId.startsWith('SCDLAB') || role === 'lab' || role === 'tech' || role === 'technician') {
+    if (staffId.startsWith('SCDLAB') || role === 'lab' || role === 'tech' || role === 'technician' || workspace.includes('technician')) {
       return 'lab_desk';
     }
     return '';
   },
 
   isStaffSession() {
+    return Boolean(this.getStaffRoleKey());
+  },
+
+  isCustomerLoggedIn() {
     try {
-      if (this.getStaffRoleKey()) return true;
-      if (this.getStaffSessionRaw()) return true;
-      const role = String(localStorage.getItem(this.ROLE_KEY) || '').toLowerCase();
-      return ['admin', 'tech', 'technician', 'captain', 'lab', 'hclab'].includes(role);
+      if (this.isStaffSession()) return false;
+      const activeUser = String(localStorage.getItem(this.ACTIVE_USER_KEY) || '').trim();
+      const token = String(localStorage.getItem(this.TOKEN_KEY) || '').trim();
+      if (activeUser && token && /^\d{10}$/.test(activeUser.replace(/\D/g, '').slice(-10))) return true;
+
+      const legacy = localStorage.getItem('selfcare_permanent_user') || localStorage.getItem('selfcare_user_session');
+      if (legacy) {
+        const parsed = JSON.parse(legacy);
+        const mob = String(parsed?.mobile || parsed?.phone || '').replace(/\D/g, '').slice(-10);
+        return mob.length === 10;
+      }
+      return false;
     } catch (e) {
       return false;
     }
   },
 
-  getStaffHomePage() {
-    try {
-      const roleKey = this.getStaffRoleKey();
-      if (roleKey === 'admin') return 'admin.html';
-      if (roleKey === 'home_collection') return 'home-collection.html';
-      if (roleKey === 'hclab') return 'hclab.html';
-      if (roleKey === 'lab_desk') return 'technician.html';
-
-      const workspace = String(localStorage.getItem('selfcare_tech_workspace') || '').toLowerCase();
-      if (workspace.includes('home-collection')) return 'home-collection.html';
-      if (workspace.includes('hclab')) return 'hclab.html';
-      return 'technician.html';
-    } catch (e) {
-      return 'home-collection.html';
-    }
+  isLoggedIn() {
+    return this.isStaffSession() || this.isCustomerLoggedIn();
   },
 
-  enforceStaffPageLock(currentPath) {
+  getActiveRoleKey() {
+    const staffRole = this.getStaffRoleKey();
+    if (staffRole) return staffRole;
+    if (this.isCustomerLoggedIn()) return 'customer';
+    return '';
+  },
+
+  getStaffHomePage() {
     const roleKey = this.getStaffRoleKey();
-    if (!roleKey) return false;
+    return this.ROLE_HOME_PAGES[roleKey] || 'login.html';
+  },
 
-    const homePage = this.getStaffHomePage();
-    const isAdminPage = currentPath.endsWith('admin.html');
-    const isHomeCollectionPage = currentPath.endsWith('home-collection.html');
-    const isLabDeskPage = currentPath.endsWith('technician.html');
-    const isHcLabPage = currentPath.endsWith('hclab.html');
-    const isCustomerPage =
-      currentPath.endsWith('bookings.html') ||
-      currentPath.endsWith('profile.html') ||
-      currentPath.endsWith('reports.html') ||
-      currentPath.endsWith('customer.html');
-
-    const params = new URLSearchParams(window.location.search);
-    const allowCustomerOverride = params.get('customer') === '1';
-
-    if (roleKey === 'home_collection' && !isHomeCollectionPage) {
-      return this.safeReplace('home-collection.html');
-    }
-    if (roleKey === 'lab_desk' && !isLabDeskPage) {
-      return this.safeReplace('technician.html');
-    }
-    if (roleKey === 'hclab' && !isHcLabPage) {
-      return this.safeReplace('hclab.html');
-    }
-    if (roleKey === 'admin' && !isAdminPage && (isCustomerPage || isHomeCollectionPage || isLabDeskPage || isHcLabPage)) {
-      return this.safeReplace('admin.html');
-    }
-    if (isCustomerPage && !allowCustomerOverride && homePage) {
-      return this.safeReplace(homePage);
-    }
-    return false;
+  getHomePageForActiveRole() {
+    const roleKey = this.getActiveRoleKey();
+    return this.ROLE_HOME_PAGES[roleKey] || 'login.html';
   },
 
   checkRouteGuard() {
     try {
       if (typeof window === 'undefined') return;
 
-      const currentPath = window.location.pathname.toLowerCase();
+      const currentFile = this.getCurrentPage();
       const currentUrl = window.location.href;
+      const activeRole = this.getActiveRoleKey();
 
-      if (
-        currentPath.endsWith('index.html') ||
-        currentPath.endsWith('/') ||
-        currentPath.endsWith('login.html')
-      ) {
+      // If on login.html or index.html: skip guard if logged out,
+      // jump straight to the active role's page without flashing if logged in.
+      if (currentFile === 'login.html' || currentFile === 'index.html' || currentFile === '') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('logout') === 'true') return;
+        if (activeRole) {
+          this.safeReplace(this.ROLE_HOME_PAGES[activeRole]);
+        }
         return;
       }
 
-      const isLogged = this.isLoggedIn();
-      if (!isLogged) {
+      // Not logged in at all -> single clean redirect to login.html
+      if (!activeRole) {
         const target = encodeURIComponent(currentUrl);
         this.safeReplace(`login.html?redirect=${target}`);
         return;
       }
 
-      if (this.enforceStaffPageLock(currentPath)) {
-        return;
+      // Logged in! Clear any stale loop marker
+      try { sessionStorage.removeItem('scd_guard_loop'); } catch (e) {}
+
+      // Strict role-page isolation check
+      const allowed = this.ROLE_ALLOWED_PAGES[activeRole] || [];
+      if (allowed.length > 0 && !allowed.includes(currentFile)) {
+        const home = this.ROLE_HOME_PAGES[activeRole];
+        if (home && currentFile !== home) {
+          this.safeReplace(home);
+          return;
+        }
       }
 
-      const roleKey = this.getStaffRoleKey();
-      const activeTech = this.getStaffSessionRaw();
-      if (roleKey === 'lab_desk' && currentPath.endsWith('technician.html') && !activeTech) {
+      // Ensure Lab Desk fallback object exists if SCDLAB lands on technician.html
+      if (activeRole === 'lab_desk' && currentFile === 'technician.html' && !this.getStaffSessionRaw()) {
         const staffId = this.getStaffId() || 'SCDLAB001';
         const defaultLab = {
           id: staffId,
@@ -206,42 +225,17 @@ const Auth = {
     }
   },
 
-  isLoggedIn() {
-    try {
-      if (this.isStaffSession()) return true;
-
-      const activeUser = localStorage.getItem(this.ACTIVE_USER_KEY);
-      const token = localStorage.getItem(this.TOKEN_KEY);
-      if (activeUser && token) return true;
-
-      const legacy = localStorage.getItem('selfcare_permanent_user') || localStorage.getItem('selfcare_user_session');
-      if (legacy) {
-        const parsed = JSON.parse(legacy);
-        return Boolean(parsed && (parsed.mobile || parsed.phone));
-      }
-      return false;
-    } catch (e) {
-      return false;
-    }
-  },
-
   getUser() {
     try {
       const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
       const allowCustomerOverride = params && params.get('customer') === '1';
-      if (this.isStaffSession() && !allowCustomerOverride) {
-        return null;
-      }
+      if (this.isStaffSession() && !allowCustomerOverride) return null;
 
       const profileRaw = localStorage.getItem(this.PROFILE_KEY);
       if (profileRaw) {
         const profile = JSON.parse(profileRaw);
-        if (!profile.mobile) {
-          profile.mobile = localStorage.getItem(this.ACTIVE_USER_KEY) || '';
-        }
-        if (!profile.userId) {
-          profile.userId = `SCD_${profile.mobile}`;
-        }
+        if (!profile.mobile) profile.mobile = localStorage.getItem(this.ACTIVE_USER_KEY) || '';
+        if (!profile.userId) profile.userId = `SCD_${profile.mobile}`;
         return profile;
       }
 
@@ -250,7 +244,6 @@ const Auth = {
         const clean = String(activeMobile).replace(/\D/g, '').slice(-10);
         const userVault = localStorage.getItem(`selfcare_profile_${clean}`);
         if (userVault) return JSON.parse(userVault);
-
         return {
           userId: `SCD_${clean}`,
           mobile: clean,
@@ -277,7 +270,6 @@ const Auth = {
     if (!userData) return false;
     const rawMobile = userData.mobile || userData.phone || '';
     const cleanMobile = String(rawMobile).replace(/\D/g, '').slice(-10);
-
     if (!cleanMobile) return false;
 
     let existingProfile = {};
@@ -303,7 +295,7 @@ const Auth = {
       gender: userData.gender || userData.Gender || existingProfile.gender || 'Male',
       bloodGroup: userData.bloodGroup || userData.BloodGroup || existingProfile.bloodGroup || 'O+',
       email: userData.email || userData.Email || existingProfile.email || '',
-      role: userData.role || existingProfile.role || 'patient',
+      role: 'patient',
       address: userData.address || userData.Address || existingProfile.address || '',
       location: userData.location || userData.Location || existingProfile.location || '',
       membership: isVipValid ? 'Membership' : 'Regular',
@@ -315,6 +307,16 @@ const Auth = {
     };
 
     try {
+      // Clear any leftover staff keys so customer & staff never mix
+      [
+        this.STAFF_SESSION_KEY,
+        'selfcare_active_tech',
+        'selfcare_active_technician',
+        'selfcare_active_hclab',
+        'selfcare_captain_session',
+        'selfcare_tech_workspace'
+      ].forEach(k => localStorage.removeItem(k));
+
       const serialized = JSON.stringify(permanentUser);
       localStorage.setItem(this.ACTIVE_USER_KEY, cleanMobile);
       localStorage.setItem(this.PROFILE_KEY, serialized);
@@ -338,7 +340,6 @@ const Auth = {
       if (typeof App !== 'undefined' && App.refreshVipBadges) {
         App.refreshVipBadges();
       }
-
       return true;
     } catch (e) {
       return false;
@@ -372,7 +373,7 @@ const Auth = {
         localStorage.removeItem(`selfcare_membership_${activeMobile}`);
       }
 
-      const keysToRemove = [
+      [
         this.ACTIVE_USER_KEY,
         this.PROFILE_KEY,
         this.TOKEN_KEY,
@@ -392,16 +393,15 @@ const Auth = {
         'selfcare_active_addon_booking_id',
         'selfcare_active_addon_booking_data',
         'scd_pending_share_url'
-      ];
-      keysToRemove.forEach(k => localStorage.removeItem(k));
-      sessionStorage.removeItem('scd_guard_loop');
+      ].forEach(k => localStorage.removeItem(k));
+      try { sessionStorage.removeItem('scd_guard_loop'); } catch (e) {}
 
       if (typeof Utils !== 'undefined' && Utils.showToast) {
         Utils.showToast('Logged out successfully', 'info');
       }
       setTimeout(() => {
         window.location.replace('login.html?logout=true');
-      }, 350);
+      }, 250);
     } catch (e) {}
   }
 };
