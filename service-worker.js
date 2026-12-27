@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.8.0
+ * Selfcare Diagnostics - Service Worker v26.8.1
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.8.0';
+const CACHE_VERSION = '26.8.1';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -365,7 +365,6 @@ function handleIncomingPushPayload(payload, fromForeground = false) {
 
   notifyOpenClientsAboutPush(payload).catch(() => {});
 
-  // Customer booking / report update notifications (works both in-app and outside app)
   if (pushType === 'customer' || stage === 'SAMPLE_COLLECTED' || stage === 'COMPLETED' || stage === 'REPORT_READY' || stage === 'ASSIGNED') {
     const title = merged.title || `🧪 Booking Update (${bookingId})`;
     const body = merged.body || `Status updated to ${stage || 'LIVE'}. Tap to view.`;
