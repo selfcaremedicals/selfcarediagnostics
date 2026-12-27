@@ -1,9 +1,10 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.5
+ * Selfcare Diagnostics - Instant Zero-Lag Permanent Auth Engine v3.9.6
  * Features:
  * - Lifetime sessions for Customer, SCDTECH, SCDLAB, SCDHC & SCDADMIN until manual logout
  * - Strict role-lock so SCDTECH cannot enter/back-swipe into Lab Desk (technician.html) or HC Lab
+ * - Same-tab redirect loop guard (prevents login <-> home-collection ping-pong)
  * - Isolates Staff & Customer sessions so VIP badges don't leak without wiping stored logins
  */
 
@@ -13,6 +14,29 @@ const Auth = {
   TOKEN_KEY: 'selfcare_auth_token',
   ROLE_KEY: 'selfcare_user_role',
   STAFF_SESSION_KEY: 'selfcare_staff_session',
+
+  canRedirect(target) {
+    try {
+      const key = 'scd_guard_loop';
+      const now = Date.now();
+      const prev = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (prev && prev.target === target && now - prev.ts < 3000 && prev.count >= 2) {
+        console.warn('[Auth] Redirect loop prevented for:', target);
+        return false;
+      }
+      const count = prev && prev.target === target && now - prev.ts < 3000 ? prev.count + 1 : 1;
+      sessionStorage.setItem(key, JSON.stringify({ target, ts: now, count }));
+      return true;
+    } catch (e) {
+      return true;
+    }
+  },
+
+  safeReplace(target) {
+    if (!target || !this.canRedirect(target)) return false;
+    window.location.replace(target);
+    return true;
+  },
 
   getStaffSessionRaw() {
     try {
@@ -117,24 +141,19 @@ const Auth = {
     const allowCustomerOverride = params.get('customer') === '1';
 
     if (roleKey === 'home_collection' && !isHomeCollectionPage) {
-      window.location.replace('home-collection.html');
-      return true;
+      return this.safeReplace('home-collection.html');
     }
     if (roleKey === 'lab_desk' && !isLabDeskPage) {
-      window.location.replace('technician.html');
-      return true;
+      return this.safeReplace('technician.html');
     }
     if (roleKey === 'hclab' && !isHcLabPage) {
-      window.location.replace('hclab.html');
-      return true;
+      return this.safeReplace('hclab.html');
     }
     if (roleKey === 'admin' && !isAdminPage && (isCustomerPage || isHomeCollectionPage || isLabDeskPage || isHcLabPage)) {
-      window.location.replace('admin.html');
-      return true;
+      return this.safeReplace('admin.html');
     }
     if (isCustomerPage && !allowCustomerOverride && homePage) {
-      window.location.replace(homePage);
-      return true;
+      return this.safeReplace(homePage);
     }
     return false;
   },
@@ -157,7 +176,7 @@ const Auth = {
       const isLogged = this.isLoggedIn();
       if (!isLogged) {
         const target = encodeURIComponent(currentUrl);
-        window.location.replace(`login.html?redirect=${target}`);
+        this.safeReplace(`login.html?redirect=${target}`);
         return;
       }
 
@@ -338,7 +357,7 @@ const Auth = {
   requireAuth(redirectUrl = 'login.html') {
     if (!this.isLoggedIn()) {
       const target = encodeURIComponent(window.location.href);
-      window.location.replace(`${redirectUrl}?redirect=${target}`);
+      this.safeReplace(`${redirectUrl}?redirect=${target}`);
       return false;
     }
     return true;
@@ -375,6 +394,7 @@ const Auth = {
         'scd_pending_share_url'
       ];
       keysToRemove.forEach(k => localStorage.removeItem(k));
+      sessionStorage.removeItem('scd_guard_loop');
 
       if (typeof Utils !== 'undefined' && Utils.showToast) {
         Utils.showToast('Logged out successfully', 'info');
