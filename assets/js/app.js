@@ -1,6 +1,6 @@
 /* file: assets/js/app.js */
 /**
- * Selfcare Diagnostics - Main Application Controller v4.7.4
+ * Selfcare Diagnostics - Main Application Controller v4.8.0
  */
 
 const App = {
@@ -18,6 +18,8 @@ const App = {
       }
 
       this.handleServiceWorker();
+      this.setupPushSyncListeners();
+      this.syncCustomerPushTokenIfReady();
 
       if (navigator.onLine && typeof OfflineSync !== 'undefined' && OfflineSync.bootstrap) {
         setTimeout(() => {
@@ -76,6 +78,70 @@ const App = {
     } catch (e) {
       console.error('[Selfcare App] User load error:', e);
     }
+  },
+
+  /* ==========================================================================
+     CUSTOMER FCM TOKEN & SW NOTIFICATION BRIDGE
+     ========================================================================== */
+  async syncCustomerPushTokenIfReady() {
+    try {
+      if (this.isStaffSessionActive()) return;
+      const mobile = String(this.activeUser?.mobile || localStorage.getItem('selfcare_active_user') || '').replace(/\D/g, '').slice(-10);
+      if (!mobile) return;
+
+      if (navigator.serviceWorker?.controller) {
+        navigator.serviceWorker.controller.postMessage({
+          type: 'CAPTAIN_STATE_SYNC',
+          customerPhone: mobile,
+          notificationsEnabled: true
+        });
+      }
+
+      const fcmToken = String(localStorage.getItem(`selfcare_customer_fcm_${mobile}`) || localStorage.getItem('selfcare_fcm_token') || '').trim();
+      if (!fcmToken || !navigator.onLine || typeof Api === 'undefined' || typeof Api.saveCustomerFcmToken !== 'function') {
+        return;
+      }
+
+      const lastSentKey = `selfcare_fcm_synced_${mobile}`;
+      if (sessionStorage.getItem(lastSentKey) === fcmToken) return;
+
+      await Api.saveCustomerFcmToken(mobile, fcmToken);
+      sessionStorage.setItem(lastSentKey, fcmToken);
+    } catch (e) {}
+  },
+
+  setupPushSyncListeners() {
+    if (!('serviceWorker' in navigator)) return;
+
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const data = event?.data;
+      if (!data) return;
+
+      if (data.type === 'FCM_PUSH_RECEIVED') {
+        const payload = data.payload || {};
+        if (payload.title || payload.body) {
+          try {
+            const list = JSON.parse(localStorage.getItem('selfcare_customer_notifications') || '[]');
+            list.unshift({
+              id: `FCM_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              title: payload.title || 'Selfcare Diagnostics',
+              body: payload.body || '',
+              bookingId: payload.bookingId || '',
+              time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+              read: false
+            });
+            localStorage.setItem('selfcare_customer_notifications', JSON.stringify(list.slice(0, 30)));
+          } catch (e) {}
+        }
+
+        if (typeof BookingsPage !== 'undefined' && typeof BookingsPage.updateBellBadge === 'function') {
+          BookingsPage.updateBellBadge();
+        }
+        if (typeof BookingsPage !== 'undefined' && typeof BookingsPage.syncLiveCloudBookings === 'function') {
+          BookingsPage.syncLiveCloudBookings(true).catch(() => {});
+        }
+      }
+    });
   },
 
   /* ==========================================================================
@@ -235,9 +301,10 @@ const App = {
     });
 
     window.addEventListener('storage', (e) => {
-      if (e.key && (e.key.includes('membership') || e.key.includes('profile') || e.key.includes('family') || e.key.includes('captain') || e.key.includes('tech'))) {
+      if (e.key && (e.key.includes('membership') || e.key.includes('profile') || e.key.includes('family') || e.key.includes('captain') || e.key.includes('tech') || e.key.includes('fcm'))) {
         this.loadActiveUser();
         this.refreshVipBadges();
+        this.syncCustomerPushTokenIfReady();
       }
     });
   },
@@ -515,6 +582,7 @@ const App = {
       this.loadActiveUser();
       this.loadCartDirect();
       this.refreshVipBadges();
+      this.syncCustomerPushTokenIfReady();
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -522,6 +590,7 @@ const App = {
         this.loadActiveUser();
         this.loadCartDirect();
         this.refreshVipBadges();
+        this.syncCustomerPushTokenIfReady();
       }
     });
   }

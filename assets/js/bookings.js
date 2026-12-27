@@ -1,6 +1,6 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.0
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.1
  */
 
 const BookingsPage = {
@@ -762,7 +762,6 @@ const BookingsPage = {
         if (bPhone && bPhone !== cleanMobile) return;
       }
 
-      // Preserve exact sub-booking IDs (-1, -2, etc.), strip only virtual __member suffixes
       const fullId = String(b.bookingId).split('__')[0].trim();
       const normalized = {
         ...b,
@@ -984,9 +983,9 @@ const BookingsPage = {
       const isFamVip = !this.isStaffSessionActive() && fm.membership === 'Membership' && (!fm.expiryDate || new Date(fm.expiryDate) > new Date());
       if (!patientMap.has(key)) {
         patientMap.set(key, {
-          id: fm.id || key,
-          name: fm.name || `Member ${idx + 1}`,
-          relation: fm.relation || 'Family',
+          id: fm.id || fm.MemberID || key,
+          name: fm.name || fm.Name || `Member ${idx + 1}`,
+          relation: fm.relation || fm.Relation || 'Family',
           membership: fm.membership || 'Regular',
           expiryDate: fm.expiryDate || null,
           isVip: Boolean(isFamVip),
@@ -1224,7 +1223,7 @@ const BookingsPage = {
             return itId === 'self' || itId === 'patient_self' || (itName && itName === pName);
           } else {
             if (itId === 'self' || itId === 'patient_self') return false;
-            return itId === pId || (itName && pName && (itName === pName || itName.includes(pName) || pName.includes(itName)));
+            return (itId && pId && itId === pId) || (itName && pName && (itName === pName || itName.includes(pName) || pName.includes(itName)));
           }
         });
       }

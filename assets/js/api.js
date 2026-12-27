@@ -1,11 +1,12 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v7.3.0
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v7.4.0
  * Features:
  * - Fast-read timeouts & auto cache invalidation for Home Collection & OTP sync
  * - Automatic 4-digit Pickup OTP injection on createBooking
  * - Sample Photo upload support to Google Drive folder
  * - Cross-device Family Member conflict check helper
+ * - Customer FCM Push Token sync helper (saveCustomerFcmToken)
  */
 
 const Api = {
@@ -59,7 +60,8 @@ const Api = {
       action === 'saveBookingPickupOtp' ||
       action === 'assignHomeCollection' ||
       action === 'recordCashCollection' ||
-      action === 'completeHomeCollection'
+      action === 'completeHomeCollection' ||
+      action === 'saveCustomerFcmToken'
     ) return 30000;
     return 45000;
   },
@@ -163,6 +165,16 @@ const Api = {
 
     this.activeRequests.set(cacheKey, promise);
     return promise;
+  },
+
+  async saveCustomerFcmToken(mobile, fcmToken) {
+    const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
+    const cleanToken = String(fcmToken || '').trim();
+    if (!cleanMobile || !cleanToken) return null;
+    return this.request('saveCustomerFcmToken', {
+      mobile: cleanMobile,
+      fcmToken: cleanToken
+    }, false);
   },
 
   async updateReport(payload) {
