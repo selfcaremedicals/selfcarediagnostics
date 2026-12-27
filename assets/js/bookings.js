@@ -1,16 +1,6 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.2.1
- * Features:
- * 1. Random 4-Digit Pickup OTP Generation & Automatic Backend Cloud Sync (stored per booking; skipped for Lab & SCDHC).
- * 2. Exact Cart Time Slot Preservation & Latest-Booking-First Sorting (Created Timestamp + Date/Slot).
- * 3. STRICT ACCEPTED PHLEBOTOMIST ONLY (Last Accepted Technician Wins on Cancel/Reassign).
- *    Shows Name + Click-to-Call Mobile Number.
- * 4. STRICT PHOTO UPLOAD + PP RULE for Doorstep Sample Collection completion.
- * 5. AUTOMATIC COLD-CHAIN completion immediately after Doorstep Sample Collection completes.
- * 6. STRICT BRANDED REPORT UPLOAD ONLY for Report Ready (Stage 5).
- * 7. Background & Live Push Notifications (via Service Worker) + Header Bell (🔔) Badge & History Sync.
- * 8. Strict User & Mobile Isolation + Staff Session Redirect Guard + Cloud Source-of-Truth Sync.
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.0
  */
 
 const BookingsPage = {
@@ -206,13 +196,14 @@ const BookingsPage = {
     }
 
     const techStatus = String(
+      booking.techStatus ||
       booking.technicianStatus ||
       booking.assignmentStatus ||
       booking.bookingStatus ||
       ''
     ).toUpperCase();
 
-    const isCanceled = techStatus.includes('TECH_CANCEL') || techStatus.includes('REASSIGNING');
+    const isCanceled = techStatus.includes('TECH_CANCEL') || techStatus.includes('REASSIGNING') || techStatus === 'UNASSIGNED';
 
     const name =
       booking.lastAcceptedTechnicianName ||
@@ -248,8 +239,21 @@ const BookingsPage = {
 
   isSampleCollectionCompleted(booking) {
     if (!booking) return false;
-    const isLab = booking.collectionType === 'lab' || String(booking.address || '').toLowerCase().includes('direct lab');
     const bStatus = String(booking.bookingStatus || '').toUpperCase();
+    const tStatus = String(booking.techStatus || '').toUpperCase();
+
+    const statusIndicatesCollected = (
+      bStatus.includes('SAMPLE_COLLECTED') ||
+      bStatus.includes('COLLECTED') ||
+      bStatus.includes('IN_TRANSIT') ||
+      bStatus.includes('COLD_CHAIN') ||
+      bStatus.includes('COMPLETED') ||
+      bStatus.includes('REPORT_READY') ||
+      tStatus.includes('COLLECTED') ||
+      tStatus.includes('COMPLETED')
+    );
+
+    if (statusIndicatesCollected) return true;
 
     const hasMainPhoto = Boolean(
       booking.samplePhotoUrl ||
@@ -259,9 +263,8 @@ const BookingsPage = {
       booking.photoUploaded === true
     );
 
-    if (isLab) {
-      return hasMainPhoto || bStatus.includes('SAMPLE_COLLECTED') || bStatus.includes('COMPLETED');
-    }
+    const isLab = booking.collectionType === 'lab' || String(booking.address || '').toLowerCase().includes('direct lab');
+    if (isLab) return hasMainPhoto;
 
     const requiresPP = this.bookingHasPPTest(booking);
     if (requiresPP) {
@@ -492,7 +495,7 @@ const BookingsPage = {
         case 3:
           return {
             title: `🩸 Doorstep Sample Collected (${bId})`,
-            body: `${pName}'s sample photo uploaded & verified.`
+            body: `${pName}'s sample collection is completed.`
           };
         case 4:
           return {
@@ -759,17 +762,18 @@ const BookingsPage = {
         if (bPhone && bPhone !== cleanMobile) return;
       }
 
-      const baseId = this.getBaseBookingId(b.bookingId);
+      // Preserve exact sub-booking IDs (-1, -2, etc.), strip only virtual __member suffixes
+      const fullId = String(b.bookingId).split('__')[0].trim();
       const normalized = {
         ...b,
-        bookingId: baseId,
+        bookingId: fullId,
         timeSlot: this.resolveCartTimeSlot(b),
         pickupOtp: b.pickupOtp || b.otp || ''
       };
       this.ensureBookingPickupOtp(normalized);
 
-      const existing = bookingMap.get(baseId) || {};
-      bookingMap.set(baseId, { ...existing, ...normalized });
+      const existing = bookingMap.get(fullId) || {};
+      bookingMap.set(fullId, { ...existing, ...normalized });
     });
 
     const allIdsUpper = new Set(Array.from(bookingMap.keys()).map(k => String(k).toUpperCase()));
@@ -936,9 +940,9 @@ const BookingsPage = {
           if (Array.isArray(parsed)) {
             parsed.forEach(b => {
               if (!b || !b.bookingId) return;
-              const baseId = this.getBaseBookingId(b.bookingId);
-              const existing = mergedMap.get(baseId) || {};
-              mergedMap.set(baseId, { ...existing, ...b, bookingId: baseId });
+              const fullId = String(b.bookingId).split('__')[0].trim();
+              const existing = mergedMap.get(fullId) || {};
+              mergedMap.set(fullId, { ...existing, ...b, bookingId: fullId });
             });
           }
         } catch (e) {}
@@ -1059,14 +1063,13 @@ const BookingsPage = {
           'selfcare_recent_bookings'
         ].forEach(k => localStorage.removeItem(k));
 
-        const dedupedBase = [];
         const seenBase = new Map();
         rawList.forEach(b => {
           if (!b || !b.bookingId) return;
-          const baseId = this.getBaseBookingId(b.bookingId);
-          seenBase.set(baseId, { ...(seenBase.get(baseId) || {}), ...b, bookingId: baseId });
+          const fullId = String(b.bookingId).split('__')[0].trim();
+          seenBase.set(fullId, { ...(seenBase.get(fullId) || {}), ...b, bookingId: fullId });
         });
-        seenBase.forEach(v => dedupedBase.push(v));
+        const dedupedBase = Array.from(seenBase.values());
 
         localStorage.setItem(`selfcare_bookings_${cleanMobile}`, JSON.stringify(dedupedBase));
         localStorage.setItem('selfcare_recent_bookings', JSON.stringify(dedupedBase));
@@ -1145,8 +1148,9 @@ const BookingsPage = {
 
       if (match) {
         const matchNormName = this.normalizeName(match.patientName);
+        const matchPid = String(match.patientId || '').trim().toLowerCase();
         const pIdx = this.patientsList.findIndex(p =>
-          (match.patientId && p.id === match.patientId) ||
+          (matchPid && String(p.id || '').trim().toLowerCase() === matchPid) ||
           this.normalizeName(p.name) === matchNormName
         );
         this.selectPatientByIndex(pIdx >= 0 ? pIdx : 0, match.bookingId);
@@ -1166,8 +1170,9 @@ const BookingsPage = {
     if (this.allBookings.length > 0) {
       const latestBooking = this.allBookings[0];
       const latestNormName = this.normalizeName(latestBooking.patientName);
+      const latestPid = String(latestBooking.patientId || '').trim().toLowerCase();
       const latestPIdx = this.patientsList.findIndex(p =>
-        (latestBooking.patientId && p.id === latestBooking.patientId) ||
+        (latestPid && String(p.id || '').trim().toLowerCase() === latestPid) ||
         (latestNormName && this.normalizeName(p.name) === latestNormName)
       );
       if (latestPIdx >= 0) {
@@ -1191,6 +1196,11 @@ const BookingsPage = {
       const bId = String(this.getBaseBookingId(b.bookingId) || '').trim().toLowerCase();
       const isSubBooking = /-\d+$/.test(bId);
 
+      // 1. Exact PatientID match first (handles FAM_... sub-bookings like SCDBOOK879797-2 cleanly)
+      if (!isSelf && bPatientId && pId && bPatientId === pId) {
+        return true;
+      }
+
       if (isSelf) {
         if (bPatientId.startsWith('fam_')) return false;
         if (isSubBooking && !bId.endsWith('-1')) return false;
@@ -1199,8 +1209,6 @@ const BookingsPage = {
         }
       } else {
         if (bPatientId === 'self' || bPatientId === 'patient_self') return false;
-        if (isSubBooking && bId.endsWith('-1')) return false;
-        if (bPatientId === pId) return true;
         if (bPatientName && pName && (bPatientName === pName || bPatientName.includes(pName) || pName.includes(bPatientName))) {
           return true;
         }
@@ -1302,7 +1310,8 @@ const BookingsPage = {
           const displayId = b._displayBookingId || this.getBaseBookingId(b.bookingId);
           return `
             <button type="button" class="booking-subtab ${isSelected ? 'active' : ''}" 
-                    onclick="BookingsPage.selectSpecificBooking('${b.bookingId}')">
+                    data-booking-id="${this.safeEscape(b.bookingId)}"
+                    onclick="BookingsPage.selectSpecificBooking('${this.safeEscape(b.bookingId)}')">
               ${latestTag}${this.safeEscape(displayId)} • ${friendlyDate} (${this.safeEscape(slotLabel)})
             </button>
           `;
@@ -1321,7 +1330,7 @@ const BookingsPage = {
     if (!booking) return;
 
     document.querySelectorAll('.booking-subtab').forEach(btn => {
-      btn.classList.toggle('active', btn.textContent.includes(this.getBaseBookingId(bookingId)));
+      btn.classList.toggle('active', btn.dataset.bookingId === bookingId);
     });
 
     this.renderBookingDetails(booking);
@@ -1329,9 +1338,27 @@ const BookingsPage = {
 
   getBookingStage(booking) {
     if (!booking) return 1;
-    if (this.hasBrandedReportUploaded(booking)) return 5;
-    if (this.isSampleCollectionCompleted(booking)) return 4;
-    if (this.getActiveAcceptedTechnician(booking)) return 2;
+    const bStatus = String(booking.bookingStatus || '').toUpperCase();
+    const rStatus = String(booking.reportStatus || '').toUpperCase();
+    const tStatus = String(booking.techStatus || '').toUpperCase();
+
+    if (this.hasBrandedReportUploaded(booking) || bStatus.includes('REPORT_READY') || rStatus === 'VERIFIED' || rStatus.includes('READY')) {
+      return 5;
+    }
+    if (this.isSampleCollectionCompleted(booking)) {
+      return 4;
+    }
+    if (
+      this.getActiveAcceptedTechnician(booking) ||
+      bStatus.includes('ASSIGNED') ||
+      bStatus.includes('ACCEPTED') ||
+      bStatus.includes('ON_THE_WAY') ||
+      bStatus.includes('ARRIVED') ||
+      tStatus.includes('ASSIGNED') ||
+      tStatus.includes('ACCEPTED')
+    ) {
+      return 2;
+    }
     return 1;
   },
 
@@ -1523,7 +1550,7 @@ const BookingsPage = {
     const homeSteps = [
       { num: 1, title: 'Order Confirmed', desc: `Doorstep pickup confirmed for ${exactSlot}.`, time: 'Booking Confirmed' },
       { num: 2, title: 'Phlebotomist Assigned', desc: techLabel, time: resolvedTech ? (resolvedStage > 2 ? 'Completed' : 'Accepted') : 'Assigning...' },
-      { num: 3, title: 'Doorstep Sample Collection', desc: requiresPP ? `Completed after fasting + PP sample photo upload. OTP: ${booking.pickupOtp || '****'}` : `Completed after sample photo upload. OTP: ${booking.pickupOtp || '****'}`, time: photoDone ? 'Photo Verified' : 'Pending Photo' },
+      { num: 3, title: 'Doorstep Sample Collection', desc: requiresPP ? `Completed after fasting + PP sample collection. OTP: ${booking.pickupOtp || '****'}` : `Completed after sample collection. OTP: ${booking.pickupOtp || '****'}`, time: photoDone ? 'Collected' : 'Pending Photo' },
       { num: 4, title: 'Cold-Chain Transport to Lab', desc: 'Auto-completed after doorstep sample collection.', time: photoDone ? (resolvedStage >= 5 ? 'Completed' : 'In Transit / Lab') : 'Waiting' },
       { num: 5, title: 'Certified Branded Report Ready', desc: 'Shown once branded PDF is uploaded in Reports tab.', time: resolvedStage === 5 ? 'Report Ready' : 'Processing' }
     ];
