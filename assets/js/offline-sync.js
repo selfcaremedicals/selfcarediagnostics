@@ -1,50 +1,46 @@
 /* file: assets/js/offline-sync.js */
 /**
- * Selfcare Diagnostics - Real-Time Offline Synchronization v5.1.0
- * Instant 0ms Local-First load with Seamless Background Google Sheets updates.
+ * Selfcare Diagnostics - Real-Time Offline Synchronization v5.2.0
+ * Instant 0ms Local-First load with deduplicated background Google Sheets sync.
  * Auto-sanitizes TestID and PackageID to prevent IndexedDB keyPath errors.
  */
 
 const OfflineSync = {
+  _inflight: new Map(),
+
   async shouldSync(storeName, maxAgeMinutes = 0.5) {
     try {
       const lastSync = await OfflineDB.getMetadata(`${storeName}LastSync`);
       if (!lastSync) return true;
-      const diffMinutes = (new Date() - new Date(lastSync)) / (1000 * 60);
-      return diffMinutes > maxAgeMinutes;
+      const diffMinutes = (Date.now() - new Date(lastSync).getTime()) / (1000 * 60);
+      return !Number.isFinite(diffMinutes) || diffMinutes > maxAgeMinutes;
     } catch (e) {
       return true;
     }
   },
 
+  _extractArray(res, fieldName) {
+    if (Array.isArray(res)) return res;
+    if (!res || typeof res !== 'object') return [];
+    if (Array.isArray(res.data)) return res.data;
+    if (Array.isArray(res[fieldName])) return res[fieldName];
+    if (Array.isArray(res.result)) return res.result;
+    return [];
+  },
+
   async syncTests(force = true) {
-    try {
-      if (!force) {
-        const needSync = await this.shouldSync('tests', 0.5);
-        if (!needSync) return null;
-      }
+    const cacheKey = force ? 'tests_force' : 'tests_soft';
+    if (this._inflight.has(cacheKey)) return this._inflight.get(cacheKey);
 
-      if (typeof Api === 'undefined' || typeof Api.getTests !== 'function') {
-        console.warn('Api.getTests is not defined in window context');
-        return null;
-      }
+    const task = (async () => {
+      try {
+        if (!force && !(await this.shouldSync('tests', 0.5))) return null;
+        if (typeof Api === 'undefined' || typeof Api.getTests !== 'function') return null;
 
-      const res = await Api.getTests();
-      
-      // Robust array extraction (Direct Array, res.data, res.tests, res.result)
-      let rawTests = [];
-      if (Array.isArray(res)) {
-        rawTests = res;
-      } else if (res && Array.isArray(res.data)) {
-        rawTests = res.data;
-      } else if (res && Array.isArray(res.tests)) {
-        rawTests = res.tests;
-      } else if (res && Array.isArray(res.result)) {
-        rawTests = res.result;
-      }
+        const res = await Api.getTests();
+        const rawTests = this._extractArray(res, 'tests');
+        if (rawTests.length === 0) return null;
 
-      if (rawTests.length > 0) {
-        // Sanitize every row so IndexedDB keyPath will NEVER throw error
         const tests = rawTests.map((t, idx) => {
           const tid = String(t.TestID || t.TestCode || t.id || ('T' + String(idx + 1).padStart(4, '0'))).trim();
           return {
@@ -55,47 +51,37 @@ const OfflineSync = {
           };
         });
 
-        await OfflineDB.putAll('tests', tests, true);
-        await OfflineDB.setMetadata('testsLastSync', new Date().toISOString());
-        localStorage.setItem('cache_tests', JSON.stringify(tests));
-        localStorage.setItem('selfcare_tests_db', JSON.stringify(tests));
+        try { localStorage.setItem('selfcare_tests_db', JSON.stringify(tests)); } catch (e) {}
+        await Promise.all([
+          OfflineDB.putAll('tests', tests, true),
+          OfflineDB.setMetadata('testsLastSync', new Date().toISOString())
+        ]);
         return tests;
-      } else {
-        console.warn('API returned empty or invalid tests structure:', res);
+      } catch (error) {
+        console.warn('Sync tests failed (offline or network error):', error);
+        return null;
+      } finally {
+        this._inflight.delete(cacheKey);
       }
-    } catch (error) {
-      console.warn('Sync tests failed (offline or network error):', error);
-    }
-    return null;
+    })();
+
+    this._inflight.set(cacheKey, task);
+    return task;
   },
 
   async syncPackages(force = true) {
-    try {
-      if (!force) {
-        const needSync = await this.shouldSync('packages', 0.5);
-        if (!needSync) return null;
-      }
+    const cacheKey = force ? 'packages_force' : 'packages_soft';
+    if (this._inflight.has(cacheKey)) return this._inflight.get(cacheKey);
 
-      if (typeof Api === 'undefined' || typeof Api.getPackages !== 'function') {
-        console.warn('Api.getPackages is not defined in window context');
-        return null;
-      }
+    const task = (async () => {
+      try {
+        if (!force && !(await this.shouldSync('packages', 0.5))) return null;
+        if (typeof Api === 'undefined' || typeof Api.getPackages !== 'function') return null;
 
-      const res = await Api.getPackages();
+        const res = await Api.getPackages();
+        const rawPackages = this._extractArray(res, 'packages');
+        if (rawPackages.length === 0) return null;
 
-      // Robust array extraction
-      let rawPackages = [];
-      if (Array.isArray(res)) {
-        rawPackages = res;
-      } else if (res && Array.isArray(res.data)) {
-        rawPackages = res.data;
-      } else if (res && Array.isArray(res.packages)) {
-        rawPackages = res.packages;
-      } else if (res && Array.isArray(res.result)) {
-        rawPackages = res.result;
-      }
-
-      if (rawPackages.length > 0) {
         const packages = rawPackages.map((p, idx) => {
           const pid = String(p.PackageID || p.PackageCode || p.id || ('PKG' + String(idx + 1).padStart(3, '0'))).trim();
           return {
@@ -106,45 +92,36 @@ const OfflineSync = {
           };
         });
 
-        await OfflineDB.putAll('packages', packages, true);
-        await OfflineDB.setMetadata('packagesLastSync', new Date().toISOString());
-        localStorage.setItem('cache_packages', JSON.stringify(packages));
-        localStorage.setItem('selfcare_packages_db', JSON.stringify(packages));
+        try { localStorage.setItem('selfcare_packages_db', JSON.stringify(packages)); } catch (e) {}
+        await Promise.all([
+          OfflineDB.putAll('packages', packages, true),
+          OfflineDB.setMetadata('packagesLastSync', new Date().toISOString())
+        ]);
         return packages;
-      } else {
-        console.warn('API returned empty or invalid packages structure:', res);
+      } catch (error) {
+        console.warn('Sync packages failed (offline or network error):', error);
+        return null;
+      } finally {
+        this._inflight.delete(cacheKey);
       }
-    } catch (error) {
-      console.warn('Sync packages failed (offline or network error):', error);
-    }
-    return null;
+    })();
+
+    this._inflight.set(cacheKey, task);
+    return task;
   },
 
   async checkForUpdates(force = true) {
-    if (!navigator.onLine) return;
-    try {
-      await Promise.all([
-        this.syncTests(force),
-        this.syncPackages(force)
-      ]);
-    } catch (error) {
-      console.error('Background update check error:', error);
-    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    await Promise.allSettled([
+      this.syncTests(force),
+      this.syncPackages(force)
+    ]);
   },
 
   async bootstrap() {
-    try {
-      await this.checkForUpdates(true);
-    } catch (error) {
-      console.error('OfflineSync bootstrap error:', error);
-    }
+    await this.checkForUpdates(false);
   }
 };
 
-if (typeof window !== 'undefined') {
-  window.OfflineSync = OfflineSync;
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = OfflineSync;
-}
+if (typeof window !== 'undefined') window.OfflineSync = OfflineSync;
+if (typeof module !== 'undefined' && module.exports) module.exports = OfflineSync;

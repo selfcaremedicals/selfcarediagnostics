@@ -1,69 +1,94 @@
 /* file: assets/js/offline-db.js */
 /**
- * Selfcare Diagnostics - Offline Database (IndexedDB) v5.1.0
+ * Selfcare Diagnostics - Offline Database (IndexedDB) v5.2.0
  * Hardened against mobile backgrounding deadlocks, multiple-tab lockouts,
- * with 800ms auto-timeout safeguard, LocalStorage instant fallback,
+ * with fast open caching, non-blocking storage fallbacks,
  * and Multi-tenant Multi-Patient Cart Vault synchronization.
  */
 
 const OfflineDB = {
   db: null,
+  _openingPromise: null,
+  _memoryCache: new Map(),
+
+  _readLocalJson(key, fallback = null) {
+    if (this._memoryCache.has(key)) return this._memoryCache.get(key);
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null || raw === undefined) return fallback;
+      const parsed = JSON.parse(raw);
+      this._memoryCache.set(key, parsed);
+      return parsed;
+    } catch (e) {
+      return fallback;
+    }
+  },
+
+  _writeLocalJson(key, value) {
+    this._memoryCache.set(key, value);
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (e) {}
+  },
 
   async init() {
     if (this.db) {
       try {
-        this.db.transaction('tests', 'readonly');
+        if (this.db.objectStoreNames.contains('tests')) {
+          this.db.transaction('tests', 'readonly');
+        }
         return this.db;
       } catch (e) {
         this.db = null;
       }
     }
 
-    return new Promise((resolve) => {
+    if (this._openingPromise) return this._openingPromise;
+
+    this._openingPromise = new Promise((resolve) => {
       const dbName = (typeof Config !== 'undefined' && Config.DB_NAME) ? Config.DB_NAME : 'selfcare_db';
       const dbVersion = (typeof Config !== 'undefined' && Config.DB_VERSION) ? Config.DB_VERSION : 1;
 
+      let settled = false;
+      const finish = (dbInstance) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this._openingPromise = null;
+        resolve(dbInstance);
+      };
+
       const timer = setTimeout(() => {
-        console.warn('IndexedDB open timeout - falling back to memory/local');
-        resolve(null);
-      }, 1200);
+        finish(null);
+      }, 900);
 
       try {
         const request = indexedDB.open(dbName, dbVersion);
 
-        request.onblocked = () => {
-          clearTimeout(timer);
-          console.warn('IndexedDB blocked by active connection');
-          resolve(null);
-        };
-
-        request.onerror = (event) => {
-          clearTimeout(timer);
-          console.error('IndexedDB open error:', event.target ? event.target.error : event);
-          resolve(null);
-        };
+        request.onblocked = () => finish(null);
+        request.onerror = () => finish(null);
 
         request.onsuccess = (event) => {
-          clearTimeout(timer);
-          this.db = event.target.result;
+          const instance = event.target.result;
+          this.db = instance;
 
-          this.db.onversionchange = () => {
-            if (this.db) this.db.close();
-            this.db = null;
+          instance.onversionchange = () => {
+            try { instance.close(); } catch (e) {}
+            if (this.db === instance) this.db = null;
           };
 
-          this.db.onclose = () => {
-            this.db = null;
+          instance.onclose = () => {
+            if (this.db === instance) this.db = null;
           };
 
-          resolve(this.db);
+          finish(instance);
         };
 
         request.onupgradeneeded = (event) => {
           const db = event.target.result;
           const stores = ['tests', 'packages', 'packageTests', 'offers', 'cart', 'appState', 'metadata'];
 
-          stores.forEach(storeName => {
+          stores.forEach((storeName) => {
             if (!db.objectStoreNames.contains(storeName)) {
               if (storeName === 'metadata' || storeName === 'appState') {
                 db.createObjectStore(storeName);
@@ -78,79 +103,66 @@ const OfflineDB = {
           });
         };
       } catch (err) {
-        clearTimeout(timer);
-        resolve(null);
+        finish(null);
       }
     });
+
+    return this._openingPromise;
   },
 
   async getAll(storeName) {
-    return new Promise(async (resolve) => {
-      const timeout = setTimeout(() => {
-        console.warn(`Timeout reading ${storeName}, using localStorage backup`);
-        try {
-          const backup = localStorage.getItem(`cache_${storeName}`);
-          resolve(backup ? JSON.parse(backup) : []);
-        } catch (e) {
-          resolve([]);
-        }
-      }, 800);
+    const cachedMem = this._readLocalJson(`cache_${storeName}`, null);
+    if (Array.isArray(cachedMem) && cachedMem.length > 0) {
+      return cachedMem;
+    }
+
+    const fallback = this._readLocalJson(`cache_${storeName}`, []);
+    const db = await this.init();
+    if (!db || !db.objectStoreNames.contains(storeName)) {
+      return Array.isArray(fallback) ? fallback : [];
+    }
+
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve(Array.isArray(fallback) ? fallback : []), 750);
 
       try {
-        const db = await this.init();
-        if (!db) {
-          clearTimeout(timeout);
-          const backup = localStorage.getItem(`cache_${storeName}`);
-          return resolve(backup ? JSON.parse(backup) : []);
-        }
-
         const transaction = db.transaction(storeName, 'readonly');
         const store = transaction.objectStore(storeName);
         const request = store.getAll();
 
         request.onsuccess = () => {
           clearTimeout(timeout);
-          const result = request.result || [];
+          const result = Array.isArray(request.result) ? request.result : [];
           if (result.length > 0) {
-            try {
-              localStorage.setItem(`cache_${storeName}`, JSON.stringify(result));
-            } catch (e) {}
+            this._writeLocalJson(`cache_${storeName}`, result);
           }
           resolve(result);
         };
 
         request.onerror = () => {
           clearTimeout(timeout);
-          const backup = localStorage.getItem(`cache_${storeName}`);
-          resolve(backup ? JSON.parse(backup) : []);
+          resolve(Array.isArray(fallback) ? fallback : []);
         };
       } catch (err) {
         clearTimeout(timeout);
-        const backup = localStorage.getItem(`cache_${storeName}`);
-        resolve(backup ? JSON.parse(backup) : []);
+        resolve(Array.isArray(fallback) ? fallback : []);
       }
     });
   },
 
   async putAll(storeName, items, clearFirst = true) {
-    if (Array.isArray(items) && items.length > 0) {
-      try {
-        localStorage.setItem(`cache_${storeName}`, JSON.stringify(items));
-      } catch (e) {}
+    const list = Array.isArray(items) ? items : [];
+    if (list.length > 0) {
+      this._writeLocalJson(`cache_${storeName}`, list);
     }
 
-    return new Promise(async (resolve) => {
-      const timeout = setTimeout(() => {
-        resolve(true);
-      }, 1500);
+    const db = await this.init();
+    if (!db || !db.objectStoreNames.contains(storeName)) return true;
+
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve(true), 1200);
 
       try {
-        const db = await this.init();
-        if (!db) {
-          clearTimeout(timeout);
-          return resolve(true);
-        }
-
         const transaction = db.transaction(storeName, 'readwrite');
         const store = transaction.objectStore(storeName);
 
@@ -158,31 +170,25 @@ const OfflineDB = {
           clearTimeout(timeout);
           resolve(true);
         };
-
         transaction.onerror = () => {
           clearTimeout(timeout);
           resolve(true);
         };
 
-        if (clearFirst) {
-          store.clear();
-        }
+        if (clearFirst) store.clear();
 
-        if (Array.isArray(items)) {
-          items.forEach((item, idx) => {
-            try {
-              const record = { ...item };
-              if (storeName === 'tests') {
-                record.TestID = String(record.TestID || record.TestCode || record.id || ('T' + String(idx + 1).padStart(4, '0'))).trim();
-              } else if (storeName === 'packages') {
-                record.PackageID = String(record.PackageID || record.PackageCode || record.id || ('PKG' + String(idx + 1).padStart(3, '0'))).trim();
-              }
-              store.put(record);
-            } catch (putErr) {
-              console.warn(`Error writing item to ${storeName}:`, putErr);
+        list.forEach((item, idx) => {
+          if (!item || typeof item !== 'object') return;
+          try {
+            const record = { ...item };
+            if (storeName === 'tests') {
+              record.TestID = String(record.TestID || record.TestCode || record.id || ('T' + String(idx + 1).padStart(4, '0'))).trim();
+            } else if (storeName === 'packages') {
+              record.PackageID = String(record.PackageID || record.PackageCode || record.id || ('PKG' + String(idx + 1).padStart(3, '0'))).trim();
             }
-          });
-        }
+            store.put(record);
+          } catch (putErr) {}
+        });
       } catch (err) {
         clearTimeout(timeout);
         resolve(true);
@@ -198,7 +204,7 @@ const OfflineDB = {
     try {
       const all = await this.getAll(storeName);
       const cleanKey = String(key || '').trim().toLowerCase();
-      return all.find(item => {
+      return all.find((item) => {
         const tId = String(item.TestID || '').trim().toLowerCase();
         const pId = String(item.PackageID || '').trim().toLowerCase();
         const iId = String(item.id || '').trim().toLowerCase();
@@ -211,96 +217,128 @@ const OfflineDB = {
   },
 
   async clear(storeName) {
-    try {
-      localStorage.removeItem(`cache_${storeName}`);
-      const db = await this.init();
-      if (!db) return true;
-      return new Promise((resolve) => {
+    this._memoryCache.delete(`cache_${storeName}`);
+    try { localStorage.removeItem(`cache_${storeName}`); } catch (e) {}
+
+    const db = await this.init();
+    if (!db || !db.objectStoreNames.contains(storeName)) return true;
+
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve(true), 800);
+      try {
         const transaction = db.transaction(storeName, 'readwrite');
         const store = transaction.objectStore(storeName);
         store.clear();
-        transaction.oncomplete = () => resolve(true);
-        transaction.onerror = () => resolve(true);
-      });
-    } catch (e) {
-      return true;
-    }
+        transaction.oncomplete = () => {
+          clearTimeout(timeout);
+          resolve(true);
+        };
+        transaction.onerror = () => {
+          clearTimeout(timeout);
+          resolve(true);
+        };
+      } catch (e) {
+        clearTimeout(timeout);
+        resolve(true);
+      }
+    });
   },
 
   async setMetadata(key, value) {
-    try {
-      localStorage.setItem(`meta_${key}`, JSON.stringify(value));
-      const db = await this.init();
-      if (!db) return true;
-      return new Promise((resolve) => {
+    this._writeLocalJson(`meta_${key}`, value);
+    const db = await this.init();
+    if (!db || !db.objectStoreNames.contains('metadata')) return true;
+
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve(true), 700);
+      try {
         const transaction = db.transaction('metadata', 'readwrite');
         transaction.objectStore('metadata').put(value, key);
-        transaction.oncomplete = () => resolve(true);
-        transaction.onerror = () => resolve(true);
-      });
-    } catch (e) {
-      return true;
-    }
+        transaction.oncomplete = () => {
+          clearTimeout(timeout);
+          resolve(true);
+        };
+        transaction.onerror = () => {
+          clearTimeout(timeout);
+          resolve(true);
+        };
+      } catch (e) {
+        clearTimeout(timeout);
+        resolve(true);
+      }
+    });
   },
 
   async getMetadata(key) {
-    try {
-      const localVal = localStorage.getItem(`meta_${key}`);
-      if (localVal) return JSON.parse(localVal);
-      const db = await this.init();
-      if (!db) return null;
-      return new Promise((resolve) => {
+    const localVal = this._readLocalJson(`meta_${key}`, null);
+    if (localVal !== null) return localVal;
+
+    const db = await this.init();
+    if (!db || !db.objectStoreNames.contains('metadata')) return null;
+
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve(null), 600);
+      try {
         const req = db.transaction('metadata', 'readonly').objectStore('metadata').get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => resolve(null);
-      });
-    } catch (e) {
-      return null;
-    }
+        req.onsuccess = () => {
+          clearTimeout(timeout);
+          resolve(req.result ?? null);
+        };
+        req.onerror = () => {
+          clearTimeout(timeout);
+          resolve(null);
+        };
+      } catch (e) {
+        clearTimeout(timeout);
+        resolve(null);
+      }
+    });
   },
 
   async saveCart(cartItems) {
     try {
       const itemsList = (Array.isArray(cartItems) ? cartItems : [])
-        .filter(item => item && !item.isExistingLocked && !item.isExistingBookingItem);
-      const cartStr = JSON.stringify(itemsList);
+        .filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
 
-      localStorage.setItem('cart', cartStr);
-      localStorage.setItem('selfcare_cart', cartStr);
+      this._writeLocalJson('cart', itemsList);
+      this._writeLocalJson('selfcare_cart', itemsList);
 
       const activeUser = localStorage.getItem('selfcare_active_user');
       if (activeUser) {
-        localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
+        this._writeLocalJson(`selfcare_cart_${activeUser}`, itemsList);
       }
 
       const db = await this.init();
-      if (!db) return true;
+      if (!db || !db.objectStoreNames.contains('cart')) return true;
 
       return new Promise((resolve) => {
-        const transaction = db.transaction('cart', 'readwrite');
-        const store = transaction.objectStore('cart');
-        store.clear();
+        const timeout = setTimeout(() => resolve(true), 1000);
+        try {
+          const transaction = db.transaction('cart', 'readwrite');
+          const store = transaction.objectStore('cart');
+          store.clear();
 
-        itemsList.forEach((item, idx) => {
-          const rawItemId = item.id || item.TestID || item.PackageID || item.TestCode || item.PackageCode || idx;
-          const patientScope = item.patientId || 'SELF';
-          const compositeId = item.cartItemId || `${patientScope}_${rawItemId}_${idx}`;
+          itemsList.forEach((item, idx) => {
+            const rawItemId = item.id || item.TestID || item.PackageID || item.TestCode || item.PackageCode || idx;
+            const patientScope = item.patientId || 'SELF';
+            const compositeId = item.cartItemId || `${patientScope}_${rawItemId}_${idx}`;
+            try {
+              store.put({ ...item, id: compositeId, cartItemId: compositeId });
+            } catch (putErr) {}
+          });
 
-          const sanitizedItem = {
-            ...item,
-            id: compositeId,
-            cartItemId: compositeId
+          transaction.oncomplete = () => {
+            clearTimeout(timeout);
+            resolve(true);
           };
-
-          try {
-            store.put(sanitizedItem);
-          } catch (putErr) {
-            console.warn('Error saving cart item to IndexedDB:', putErr);
-          }
-        });
-
-        transaction.oncomplete = () => resolve(true);
-        transaction.onerror = () => resolve(true);
+          transaction.onerror = () => {
+            clearTimeout(timeout);
+            resolve(true);
+          };
+        } catch (e) {
+          clearTimeout(timeout);
+          resolve(true);
+        }
       });
     } catch (e) {
       return true;
@@ -310,49 +348,40 @@ const OfflineDB = {
   async getCart() {
     try {
       const activeUser = localStorage.getItem('selfcare_active_user');
-      let raw = null;
+      const keys = activeUser
+        ? [`selfcare_cart_${activeUser}`, 'selfcare_cart', 'cart']
+        : ['selfcare_cart', 'cart'];
 
-      if (activeUser) {
-        raw = localStorage.getItem(`selfcare_cart_${activeUser}`);
-      }
-
-      if (raw === null) {
-        raw = localStorage.getItem('selfcare_cart') || localStorage.getItem('cart');
-      }
-
-      if (raw) {
-        const parsed = JSON.parse(raw);
+      for (const k of keys) {
+        const parsed = this._readLocalJson(k, null);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter(item => item && !item.isExistingLocked && !item.isExistingBookingItem);
+          return parsed.filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
         }
       }
 
       const db = await this.init();
-      if (!db) return [];
+      if (!db || !db.objectStoreNames.contains('cart')) return [];
 
       return new Promise((resolve) => {
+        const timeout = setTimeout(() => resolve([]), 700);
         try {
-          const transaction = db.transaction('cart', 'readonly');
-          const store = transaction.objectStore('cart');
-          const request = store.getAll();
-
+          const request = db.transaction('cart', 'readonly').objectStore('cart').getAll();
           request.onsuccess = () => {
+            clearTimeout(timeout);
             const dbCart = (request.result || [])
-              .filter(item => item && !item.isExistingLocked && !item.isExistingBookingItem);
+              .filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
             if (dbCart.length > 0) {
-              const cartStr = JSON.stringify(dbCart);
-              localStorage.setItem('selfcare_cart', cartStr);
-              if (activeUser) {
-                localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
-              }
-              resolve(dbCart);
-            } else {
-              resolve([]);
+              this._writeLocalJson('selfcare_cart', dbCart);
+              if (activeUser) this._writeLocalJson(`selfcare_cart_${activeUser}`, dbCart);
             }
+            resolve(dbCart);
           };
-
-          request.onerror = () => resolve([]);
+          request.onerror = () => {
+            clearTimeout(timeout);
+            resolve([]);
+          };
         } catch (readErr) {
+          clearTimeout(timeout);
           resolve([]);
         }
       });
@@ -362,10 +391,5 @@ const OfflineDB = {
   }
 };
 
-if (typeof window !== 'undefined') {
-  window.OfflineDB = OfflineDB;
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = OfflineDB;
-}
+if (typeof window !== 'undefined') window.OfflineDB = OfflineDB;
+if (typeof module !== 'undefined' && module.exports) module.exports = OfflineDB;
