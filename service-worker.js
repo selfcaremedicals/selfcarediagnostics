@@ -1,17 +1,11 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.7.5
+ * Selfcare Diagnostics - Service Worker v26.7.6
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (all technicians)
  * - Same-house household grouping in background order polling (Primary ₹200/₹300 + Extra Patient ₹50)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
- * - Works reliably for both already-logged-in and newly-logged-in sessions
- * - Shows Today (Innaikku) / Tomorrow (Nalaikku) + Date & Time Slot + Distance
- * - 10 km radius guard on background order polling when coordinates are available
- * - Passes bookingId on notification tap so full-screen Rapido popup + loud siren opens immediately
- * - Auto-Dismiss & "You missed that order" when another technician accepts first
- * - Dedicated STOP_BG_RING / CLEAR_ALL_BG_RINGS / CLEAR_STALE_FAMILY_CACHE / MARK_BOOKING_HANDLED client sync
- * - Network-First fresh fetch for all core JS/CSS modules (including auth.js, login.js, api.js) & Festival Theme assets
+ * - Network-First fresh fetch for auth.js (v4.0.0), login.js, api.js, home-collection.js, technician.js & Festival assets
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -28,7 +22,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.7.5';
+const CACHE_VERSION = '26.7.6';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -310,9 +304,6 @@ async function notifyOpenClientsAboutPush(payload) {
   });
 }
 
-/* =========================================================
-   FIREBASE BACKGROUND / APP-CLOSED PUSH HANDLER (REPEAT LOOP)
-   ========================================================= */
 swMessaging.onBackgroundMessage((payload) => {
   const data = payload.data || {};
   const notif = payload.notification || {};
@@ -321,9 +312,7 @@ swMessaging.onBackgroundMessage((payload) => {
 
   notifyOpenClientsAboutPush(payload).catch(() => {});
 
-  if (isBookingHandled(bookingId)) {
-    return Promise.resolve();
-  }
+  if (isBookingHandled(bookingId)) return Promise.resolve();
 
   if (data.status === 'MISSED' || data.action === 'ORDER_TAKEN') {
     stopBgNotificationLoop(bookingId);
@@ -377,9 +366,6 @@ swMessaging.onBackgroundMessage((payload) => {
   return showHeadsUp();
 });
 
-/* =========================================================
-   FALLBACK BACKGROUND ORDER CHECKER (SAME-HOUSE GROUPED)
-   ========================================================= */
 async function checkNearbyOrdersInBackground() {
   if (captainState.isOnline === false || captainState.notificationsEnabled === false) return;
   if (!captainState.apiUrl) return;
@@ -496,9 +482,6 @@ async function checkNearbyOrdersInBackground() {
   }
 }
 
-/* =========================================================
-   INSTALL & ACTIVATE
-   ========================================================= */
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
@@ -532,9 +515,6 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-/* =========================================================
-   MESSAGE & BACKGROUND SYNC LISTENERS
-   ========================================================= */
 self.addEventListener('message', (event) => {
   if (!event.data) return;
   const { type, bookingId } = event.data;
@@ -588,9 +568,6 @@ self.addEventListener('sync', (event) => {
   }
 });
 
-/* =========================================================
-   NOTIFICATION CLOSE & CLICK
-   ========================================================= */
 self.addEventListener('notificationclose', (event) => {
   const bookingId = event.notification?.data?.bookingId;
   if (bookingId) {
@@ -658,9 +635,6 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
-/* =========================================================
-   FETCH & CACHING STRATEGY
-   ========================================================= */
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
