@@ -1,12 +1,9 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v7.4.0
- * Features:
- * - Fast-read timeouts & auto cache invalidation for Home Collection & OTP sync
- * - Automatic 4-digit Pickup OTP injection on createBooking
- * - Sample Photo upload support to Google Drive folder
- * - Cross-device Family Member conflict check helper
- * - Customer FCM Push Token sync helper (saveCustomerFcmToken)
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v8.0.0
+ * - Attaches opaque sessionToken automatically (zero localStorage PII/credentials)
+ * - Handles UNAUTHORIZED session revocation cleanly
+ * - Preserves booking, report, family, wallet, and sample photo APIs
  */
 
 const Api = {
@@ -25,6 +22,8 @@ const Api = {
 
   getTimeoutForAction(action) {
     const fastReadActions = [
+      'checkSession',
+      'logoutSession',
       'getBloodData',
       'getTests',
       'getPackages',
@@ -48,7 +47,17 @@ const Api = {
     ];
 
     if (fastReadActions.includes(action)) return 12000;
-    if (action === 'patientLogin' || action === 'patientRegister' || action === 'staffLogin' || action === 'checkFamilyMemberConflict') return 18000;
+    if (
+      action === 'requestEmailLoginOtp' ||
+      action === 'verifyEmailLoginOtp' ||
+      action === 'requestSignupEmailOtp' ||
+      action === 'verifySignupEmailOtp' ||
+      action === 'staffLogin' ||
+      action === 'requestStaffPasswordReset' ||
+      action === 'resetStaffPassword' ||
+      action === 'checkMobileConflict' ||
+      action === 'checkFamilyMemberConflict'
+    ) return 18000;
     if (action === 'validateReferralCode' || action === 'claimReferralReward' || action === 'getReferralData') return 35000;
     if (action === 'processPrescriptionOCR' || action === 'uploadPrescription') return 90000;
     if (action === 'uploadSamplePhoto' || action === 'uploadFileToDrive') return 60000;
@@ -75,7 +84,17 @@ const Api = {
   },
 
   async request(action, params = {}, allowCache = false, customTimeout = null) {
-    const cacheKey = `${action}_${JSON.stringify(params)}`;
+    const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+      ? Auth.getSessionToken()
+      : '';
+
+    const payloadData = {
+      action: action,
+      ...(token && !params.sessionToken ? { sessionToken: token } : {}),
+      ...params
+    };
+
+    const cacheKey = `${action}_${JSON.stringify(payloadData)}`;
 
     if (allowCache && this.responseCache.has(cacheKey)) {
       const cached = this.responseCache.get(cacheKey);
@@ -104,27 +123,18 @@ const Api = {
         const url = new URL(gasUrl);
         url.searchParams.append('action', action);
 
-        const payloadData = {
-          action: action,
-          ...params
-        };
-
-        const options = {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'text/plain;charset=utf-8'
-          },
-          body: JSON.stringify(payloadData)
-        };
-
         const timeoutMs = customTimeout || this.getTimeoutForAction(action);
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-        options.signal = controller.signal;
 
         let response;
         try {
-          response = await fetch(url.toString(), options);
+          response = await fetch(url.toString(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(payloadData),
+            signal: controller.signal
+          });
         } catch (fetchErr) {
           clearTimeout(timeoutId);
           if (fetchErr.name === 'AbortError') {
@@ -132,7 +142,6 @@ const Api = {
           }
           throw fetchErr;
         }
-
         clearTimeout(timeoutId);
 
         if (!response.ok) {
@@ -142,6 +151,13 @@ const Api = {
         const data = await response.json();
 
         if (data && data.status === 'error') {
+          if (data.code === 'UNAUTHORIZED' && typeof Auth !== 'undefined' && typeof Auth.clearLocalAuth === 'function') {
+            Auth.clearLocalAuth();
+            if (typeof window !== 'undefined' && !window.location.pathname.toLowerCase().endsWith('login.html')) {
+              const target = encodeURIComponent(window.location.href);
+              window.location.replace(`login.html?redirect=${target}`);
+            }
+          }
           throw new Error(data.message || 'Unknown server error');
         }
 
@@ -167,14 +183,47 @@ const Api = {
     return promise;
   },
 
+  async checkSession(sessionToken) {
+    return this.request('checkSession', { sessionToken }, false);
+  },
+
+  async logoutSession(sessionToken) {
+    return this.request('logoutSession', { sessionToken }, false);
+  },
+
+  async requestEmailLoginOtp(email, resend = false) {
+    return this.request('requestEmailLoginOtp', { email, resend }, false);
+  },
+
+  async verifyEmailLoginOtp(email, challengeId, otp) {
+    return this.request('verifyEmailLoginOtp', { email, challengeId, otp }, false);
+  },
+
+  async requestSignupEmailOtp(payload) {
+    return this.request('requestSignupEmailOtp', payload, false);
+  },
+
+  async verifySignupEmailOtp(payload) {
+    return this.request('verifySignupEmailOtp', payload, false);
+  },
+
+  async staffLogin(role, userId, password) {
+    return this.request('staffLogin', { role, userId, id: userId, password }, false);
+  },
+
+  async requestStaffPasswordReset(userId, email) {
+    return this.request('requestStaffPasswordReset', { userId, email }, false);
+  },
+
+  async resetStaffPassword(token, newPassword) {
+    return this.request('resetStaffPassword', { token, newPassword }, false);
+  },
+
   async saveCustomerFcmToken(mobile, fcmToken) {
     const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
     const cleanToken = String(fcmToken || '').trim();
     if (!cleanMobile || !cleanToken) return null;
-    return this.request('saveCustomerFcmToken', {
-      mobile: cleanMobile,
-      fcmToken: cleanToken
-    }, false);
+    return this.request('saveCustomerFcmToken', { mobile: cleanMobile, fcmToken: cleanToken }, false);
   },
 
   async updateReport(payload) {
@@ -220,31 +269,6 @@ const Api = {
     return this.request('registerBloodDonor', donorPayload, false);
   },
 
-  async patientRegister(mobile, password, name = '') {
-    return this.request('patientRegister', {
-      mobile,
-      password,
-      name,
-      userId: `SCD_${mobile}`
-    }, false);
-  },
-
-  async patientLogin(mobile, password) {
-    return this.request('patientLogin', { mobile, password }, false);
-  },
-
-  async requestOtp(mobile) {
-    return this.request('requestOtp', { mobile }, false);
-  },
-
-  async verifyOtp(mobile, otp) {
-    return this.request('verifyOtp', { mobile, otp }, false);
-  },
-
-  async staffLogin(id, password) {
-    return this.request('staffLogin', { id, password }, false);
-  },
-
   async getProfile(userId) {
     return this.request('getProfile', { userId, mobile: userId }, true);
   },
@@ -266,10 +290,7 @@ const Api = {
   },
 
   async getFamilyMembers(primaryMobile) {
-    return this.request('getFamilyMembers', {
-      mobile: primaryMobile,
-      primaryMobile: primaryMobile
-    }, true);
+    return this.request('getFamilyMembers', { mobile: primaryMobile, primaryMobile }, true);
   },
 
   async saveFamilyMember(memberPayload) {
@@ -349,14 +370,6 @@ const Api = {
       otp: generatedOtp,
       createdAt: bookingData.createdAt || new Date().toISOString()
     };
-
-    try {
-      if (enrichedPayload.bookingId) {
-        const otpMap = JSON.parse(localStorage.getItem('selfcare_booking_otps') || '{}');
-        otpMap[enrichedPayload.bookingId] = generatedOtp;
-        localStorage.setItem('selfcare_booking_otps', JSON.stringify(otpMap));
-      }
-    } catch (e) {}
 
     return this.request('createBooking', enrichedPayload, false);
   },

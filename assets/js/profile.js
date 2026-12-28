@@ -1,10 +1,12 @@
 /* file: assets/js/profile.js */
 /**
- * Selfcare Diagnostics - My Account Controller v19.3.0
+ * Selfcare Diagnostics - My Account Controller v19.6.0
  * Features:
- * - Strict 1-Mobile = 1-Role Rule: Same mobile number cannot be both Main User and Family Member
+ * - Strict 1-Mobile / 1-Email / 1-UserID Role Rule: Existing Customers & active FamilyMembers cannot be duplicated
+ * - Keeps Add Member visible across accounts while strictly blocking existing UserID, mobile & email conflicts
+ * - Hydrates profile directly from Auth.checkSession() on init (zero-PII localStorage safe)
  * - Online Backend Source-of-Truth for conflict checks & FamilyMembers sync (clears stale local Jazeerah cache)
- * - Exact conflict message: "This number already exists in [Name]. Please add another number."
+ * - Exact conflict messages for mobile, email, and UserID conflicts
  * - Supports Salutation & Local Timezone DOB parsing/formatting
  * - Instantly calculates exact Age from DOB on input & dynamically updates age
  * - Unwraps both nested (res.data) and top-level backend responses
@@ -20,6 +22,10 @@ const ProfilePage = {
   formatConflictMessage(name) {
     const cleanName = String(name || 'Existing User').trim();
     return `This number already exists in ${cleanName}. Please add another number.`;
+  },
+
+  normalizeEmail(email) {
+    return String(email || '').trim().toLowerCase();
   },
 
   getLocalIsoDate(dateObj = new Date()) {
@@ -92,40 +98,63 @@ const ProfilePage = {
   },
 
   /**
-   * Strict bidirectional mobile conflict check.
+   * Strict 3-field conflict check (UserID, Mobile, Email).
    * When online, backend checkMobileConflict is the source of truth.
    */
   async findMobileConflict(mobile, options = {}) {
     const target = this.normalizeMobile(mobile);
+    const targetEmail = this.normalizeEmail(options.email || '');
+    const targetUserId = String(options.userId || (target ? `SCD_${target}` : '')).trim().toUpperCase();
     const excludeSelfMobile = this.normalizeMobile(
       options.excludeSelfMobile || (this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile()
+    );
+    const excludeEmail = this.normalizeEmail(
+      options.excludeEmail || (this.currentUser && this.currentUser.email) || ''
     );
     const excludeMemberId = String(options.excludeMemberId || '').trim();
     const allowOwnSelf = options.allowOwnSelf === true;
 
-    if (!/^[6-9]\d{9}$/.test(target)) return null;
+    const hasValidMobile = /^[6-9]\d{9}$/.test(target);
+    if (!hasValidMobile && !targetEmail && !targetUserId) return null;
 
-    if (!allowOwnSelf && excludeSelfMobile && target === excludeSelfMobile) {
+    if (!allowOwnSelf && hasValidMobile && excludeSelfMobile && target === excludeSelfMobile) {
       const selfName = (this.currentUser && this.currentUser.name) || 'Main User';
-      return { type: 'self', name: selfName };
+      return {
+        type: 'self',
+        field: 'mobile',
+        name: selfName,
+        message: this.formatConflictMessage(selfName)
+      };
     }
 
     if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
       try {
         const rawRes = await Api.request('checkMobileConflict', {
-          mobile: target,
+          mobile: hasValidMobile ? target : '',
+          email: targetEmail,
+          userId: targetUserId,
           excludeMobile: excludeSelfMobile,
+          excludeEmail,
           excludeMemberId
         }, false);
         const res = this.unwrapResponse(rawRes);
         if (res && res.conflict === true) {
+          const existingName = res.existingName || res.ownerName || res.name || 'Existing User';
+          const field = res.conflictField || 'mobile';
+          const fallbackMsg = field === 'email'
+            ? `This email already exists in ${existingName}. Please add another email.`
+            : field === 'userId'
+              ? `This User ID already exists in ${existingName}. Please add another member.`
+              : this.formatConflictMessage(existingName);
           return {
             type: res.conflictType || 'existing',
-            name: res.existingName || res.ownerName || res.name || 'Existing User'
+            field,
+            name: existingName,
+            message: res.message || fallbackMsg
           };
         }
         if (res && res.conflict === false) {
-          this.clearStaleLocalCacheForMobile(target);
+          if (hasValidMobile) this.clearStaleLocalCacheForMobile(target);
           return null;
         }
       } catch (e) {}
@@ -136,29 +165,77 @@ const ProfilePage = {
       const dupMember = this.familyMembers.find((m) => {
         if (!m) return false;
         if (excludeMemberId && String(m.id || m.memberId || '') === excludeMemberId) return false;
-        return this.normalizeMobile(m.mobile || m.phone) === target;
+        const mMobile = this.normalizeMobile(m.mobile || m.phone);
+        const mEmail = this.normalizeEmail(m.email);
+        const mUserId = String(m.userId || m.UserID || '').trim().toUpperCase();
+        return (
+          (hasValidMobile && mMobile === target) ||
+          (targetEmail && mEmail && mEmail === targetEmail) ||
+          (targetUserId && mUserId && mUserId === targetUserId)
+        );
       });
       if (dupMember) {
+        const famName = this.formatFullName(dupMember.salutation, dupMember.name) || dupMember.name || 'Family Member';
+        const matchedEmail = targetEmail && this.normalizeEmail(dupMember.email) === targetEmail;
         return {
           type: 'family_member',
-          name: this.formatFullName(dupMember.salutation, dupMember.name) || dupMember.name || 'Family Member'
+          field: matchedEmail ? 'email' : 'mobile',
+          name: famName,
+          message: matchedEmail
+            ? `This email already exists in ${famName}. Please add another email.`
+            : this.formatConflictMessage(famName)
         };
       }
     }
 
     try {
       const creds = JSON.parse(localStorage.getItem('selfcare_patient_credentials') || '{}');
-      if (creds && typeof creds === 'object' && Object.prototype.hasOwnProperty.call(creds, target)) {
-        if (!(allowOwnSelf && target === excludeSelfMobile)) {
-          return { type: 'individual', name: creds[target].name || 'Main User' };
+      if (creds && typeof creds === 'object') {
+        if (hasValidMobile && Object.prototype.hasOwnProperty.call(creds, target)) {
+          if (!(allowOwnSelf && target === excludeSelfMobile)) {
+            const name = creds[target]?.name || 'Main User';
+            return { type: 'individual', field: 'mobile', name, message: this.formatConflictMessage(name) };
+          }
+        }
+        const credEntries = Object.entries(creds);
+        for (let i = 0; i < credEntries.length; i++) {
+          const [mobKey, row] = credEntries[i];
+          const cleanKey = this.normalizeMobile(mobKey);
+          if (allowOwnSelf && cleanKey === excludeSelfMobile) continue;
+          const rowEmail = this.normalizeEmail(row && row.email);
+          const rowUserId = String((row && (row.userId || row.UserID)) || (cleanKey ? `SCD_${cleanKey}` : '')).trim().toUpperCase();
+          if (targetEmail && rowEmail && rowEmail === targetEmail && targetEmail !== excludeEmail) {
+            const name = row?.name || 'Main User';
+            return { type: 'individual', field: 'email', name, message: `This email already exists in ${name}. Please add another email.` };
+          }
+          if (targetUserId && rowUserId && rowUserId === targetUserId && cleanKey !== excludeSelfMobile) {
+            const name = row?.name || 'Main User';
+            return { type: 'individual', field: 'userId', name, message: `This User ID already exists in ${name}. Please add another member.` };
+          }
         }
       }
 
       const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
       if (Array.isArray(usersDb)) {
-        const u = usersDb.find((row) => this.normalizeMobile(row && (row.mobile || row.phone)) === target);
-        if (u && !(allowOwnSelf && target === excludeSelfMobile)) {
-          return { type: 'individual', name: u.name || 'Main User' };
+        for (let i = 0; i < usersDb.length; i++) {
+          const row = usersDb[i];
+          if (!row) continue;
+          const rowMobile = this.normalizeMobile(row.mobile || row.phone);
+          const rowEmail = this.normalizeEmail(row.email);
+          const rowUserId = String(row.userId || row.UserID || (rowMobile ? `SCD_${rowMobile}` : '')).trim().toUpperCase();
+          if (allowOwnSelf && rowMobile === excludeSelfMobile) continue;
+          if (hasValidMobile && rowMobile === target && target !== excludeSelfMobile) {
+            const name = row.name || 'Main User';
+            return { type: 'individual', field: 'mobile', name, message: this.formatConflictMessage(name) };
+          }
+          if (targetEmail && rowEmail && rowEmail === targetEmail && targetEmail !== excludeEmail) {
+            const name = row.name || 'Main User';
+            return { type: 'individual', field: 'email', name, message: `This email already exists in ${name}. Please add another email.` };
+          }
+          if (targetUserId && rowUserId && rowUserId === targetUserId && rowMobile !== excludeSelfMobile) {
+            const name = row.name || 'Main User';
+            return { type: 'individual', field: 'userId', name, message: `This User ID already exists in ${name}. Please add another member.` };
+          }
         }
       }
     } catch (e) {}
@@ -168,6 +245,15 @@ const ProfilePage = {
 
   resolveSessionMobile() {
     const candidates = [];
+
+    if (typeof Auth !== 'undefined' && typeof Auth.getUser === 'function') {
+      try {
+        const authUser = Auth.getUser();
+        if (authUser && typeof authUser === 'object') {
+          candidates.push(authUser.mobile, authUser.Mobile, authUser.phone, authUser.Phone, authUser.userId, authUser.UserID);
+        }
+      } catch (e) {}
+    }
 
     if (typeof localStorage !== 'undefined') {
       candidates.push(localStorage.getItem('selfcare_active_user'));
@@ -189,15 +275,6 @@ const ProfilePage = {
           }
         } catch (e) {}
       }
-    }
-
-    if (typeof Auth !== 'undefined' && typeof Auth.getUser === 'function') {
-      try {
-        const authUser = Auth.getUser();
-        if (authUser && typeof authUser === 'object') {
-          candidates.push(authUser.mobile, authUser.Mobile, authUser.phone, authUser.Phone, authUser.userId, authUser.UserID);
-        }
-      } catch (e) {}
     }
 
     for (const item of candidates) {
@@ -222,6 +299,33 @@ const ProfilePage = {
 
       const loader = document.getElementById('profile-loading-overlay') || document.getElementById('page-loader');
       if (loader) loader.style.display = 'none';
+
+      // Hydrate from backend session first so zero-PII auth.js never leaves a blank profile
+      if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
+        const sess = await Auth.checkSession().catch(() => null);
+        if (sess && sess.authenticated && sess.user) {
+          const u = sess.user;
+          const dob = this.normalizeDobInput(u.dob || u.DOB || '');
+          const age = this.calculateAge(dob || u.age || u.Age);
+          this.currentUser = {
+            ...this.currentUser,
+            userId: u.userId || u.UserID || sess.activeId || this.currentUser?.userId || '',
+            name: (u.name || u.Name || '').trim() || this.currentUser?.name || '',
+            mobile: this.normalizeMobile(u.mobile || u.Mobile) || this.currentUser?.mobile || '',
+            email: this.normalizeEmail(u.email || u.Email) || this.currentUser?.email || '',
+            dob: dob || this.currentUser?.dob || '',
+            age: age || this.currentUser?.age || '',
+            gender: u.gender || u.Gender || this.currentUser?.gender || 'Male',
+            bloodGroup: u.bloodGroup || u.BloodGroup || this.currentUser?.bloodGroup || 'O+',
+            address: u.address || u.Address || this.currentUser?.address || '',
+            location: u.location || u.Location || this.currentUser?.location || '',
+            membership: u.membership || u.Membership || this.currentUser?.membership || 'Regular',
+            membershipExpiry: u.membershipExpiry || u.MembershipExpiry || this.currentUser?.membershipExpiry || ''
+          };
+          this.renderSelfProfile();
+          this.populateFormInputs();
+        }
+      }
 
       if (navigator.onLine) {
         await Promise.allSettled([
@@ -427,7 +531,7 @@ const ProfilePage = {
       salutation,
       name: merged.name || merged.Name || '',
       mobile: resolvedMobile,
-      email: merged.email || merged.Email || '',
+      email: this.normalizeEmail(merged.email || merged.Email || ''),
       dob: normalizedDob,
       age: computedAge,
       gender,
@@ -470,13 +574,14 @@ const ProfilePage = {
 
   async syncLiveCloudProfile() {
     const activeMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
-    if (!navigator.onLine || typeof Api === 'undefined' || !activeMobile) return;
+    const activeUserId = (this.currentUser && this.currentUser.userId) || (activeMobile ? 'SCD_' + activeMobile : '');
+    if (!navigator.onLine || typeof Api === 'undefined' || (!activeMobile && !activeUserId)) return;
 
     try {
       let rawRes = null;
       if (typeof Api.request === 'function') {
-        rawRes = await Api.request('getProfile', { userId: 'SCD_' + activeMobile, mobile: activeMobile }, false);
-      } else if (typeof Api.getProfile === 'function') {
+        rawRes = await Api.request('getProfile', { userId: activeUserId, mobile: activeMobile }, false);
+      } else if (typeof Api.getProfile === 'function' && activeMobile) {
         rawRes = await Api.getProfile(activeMobile);
       }
 
@@ -488,6 +593,7 @@ const ProfilePage = {
         : ((res.user && typeof res.user === 'object') ? res.user : (res.mobile || res.Mobile || res.Name || res.name ? res : null));
 
       if (p && typeof p === 'object') {
+        const resolvedMobile = this.normalizeMobile(p.mobile || p.Mobile || activeMobile);
         const incomingDob = this.normalizeDobInput(p.dob ?? p.DOB ?? p.dateOfBirth ?? p.DateOfBirth ?? this.currentUser.dob);
         const incomingAgeRaw = incomingDob || p.age || p.Age;
         const calculatedAge = (incomingAgeRaw !== undefined && incomingAgeRaw !== null && incomingAgeRaw !== '')
@@ -502,15 +608,15 @@ const ProfilePage = {
 
         this.currentUser = {
           ...this.currentUser,
-          userId: p.userId || p.UserID || ('SCD_' + activeMobile),
+          userId: p.userId || p.UserID || (resolvedMobile ? 'SCD_' + resolvedMobile : activeUserId),
           salutation: incomingSalutation,
           name: (p.name || p.Name || '').trim() || this.currentUser.name,
-          mobile: activeMobile,
+          mobile: resolvedMobile,
           dob: incomingDob,
           age: calculatedAge,
           gender: incomingGender,
           bloodGroup: p.bloodGroup || p.BloodGroup || this.currentUser.bloodGroup,
-          email: (p.email !== undefined ? p.email : (p.Email !== undefined ? p.Email : this.currentUser.email)),
+          email: (p.email !== undefined ? this.normalizeEmail(p.email) : (p.Email !== undefined ? this.normalizeEmail(p.Email) : this.currentUser.email)),
           address: (p.address !== undefined ? p.address : (p.Address !== undefined ? p.Address : this.currentUser.address)),
           location: (p.location !== undefined ? p.location : (p.Location !== undefined ? p.Location : this.currentUser.location)),
           membership: incomingMemStatus || 'Regular',
@@ -518,20 +624,22 @@ const ProfilePage = {
           membershipExpiry: incomingMemExpiry || ''
         };
 
-        const serialized = JSON.stringify(this.currentUser);
-        localStorage.setItem('selfcare_active_user', activeMobile);
-        localStorage.setItem(`selfcare_profile_${activeMobile}`, serialized);
-        localStorage.setItem('selfcare_customer_profile', serialized);
-        localStorage.setItem('selfcare_permanent_user', serialized);
+        if (resolvedMobile) {
+          const serialized = JSON.stringify(this.currentUser);
+          localStorage.setItem('selfcare_active_user', resolvedMobile);
+          localStorage.setItem(`selfcare_profile_${resolvedMobile}`, serialized);
+          localStorage.setItem('selfcare_customer_profile', serialized);
+          localStorage.setItem('selfcare_permanent_user', serialized);
 
-        if (res.membership && typeof res.membership === 'object') {
-          this.applyMembershipPayload(res.membership, activeMobile);
-        } else if (this.isActiveMembershipStatus(this.currentUser.membership)) {
-          this.applyMembershipPayload({
-            membership: this.currentUser.membership,
-            planName: this.currentUser.membershipPlan || 'CarePass VIP',
-            expiryDate: this.currentUser.membershipExpiry
-          }, activeMobile);
+          if (res.membership && typeof res.membership === 'object') {
+            this.applyMembershipPayload(res.membership, resolvedMobile);
+          } else if (this.isActiveMembershipStatus(this.currentUser.membership)) {
+            this.applyMembershipPayload({
+              membership: this.currentUser.membership,
+              planName: this.currentUser.membershipPlan || 'CarePass VIP',
+              expiryDate: this.currentUser.membershipExpiry
+            }, resolvedMobile);
+          }
         }
 
         this.renderSelfProfile();
@@ -693,7 +801,7 @@ const ProfilePage = {
         name: m.name || m.Name || m.fullName || m['Full Name'] || 'Member',
         relation: m.relation || m.Relation || m.relationship || m.Relationship || 'Relative',
         mobile: this.normalizeMobile(m.mobile || m.Mobile || m.phone || m.Phone || ''),
-        email: m.email || m.Email || '',
+        email: this.normalizeEmail(m.email || m.Email || ''),
         dob,
         age,
         gender,
@@ -927,7 +1035,7 @@ const ProfilePage = {
     const bloodGroup = document.getElementById('self-edit-blood').value;
     const dob = this.normalizeDobInput(document.getElementById('self-edit-dob').value);
     const gender = document.getElementById('self-edit-gender').value;
-    const email = document.getElementById('self-edit-email').value.trim();
+    const email = this.normalizeEmail(document.getElementById('self-edit-email').value);
     const address = document.getElementById('self-edit-address').value.trim();
     const location = document.getElementById('self-edit-location').value.trim();
 
@@ -951,15 +1059,19 @@ const ProfilePage = {
       }
 
       const previousMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
+      const previousEmail = this.normalizeEmail(this.currentUser && this.currentUser.email);
       const activeMobile = mobile || previousMobile;
 
       if (activeMobile && /^[6-9]\d{9}$/.test(activeMobile) && activeMobile !== previousMobile) {
         const conflict = await this.findMobileConflict(activeMobile, {
+          email,
+          userId: `SCD_${activeMobile}`,
           excludeSelfMobile: previousMobile,
+          excludeEmail: previousEmail,
           allowOwnSelf: false
         });
         if (conflict) {
-          this.safeShowToast(this.formatConflictMessage(conflict.name), 'error');
+          this.safeShowToast(conflict.message || this.formatConflictMessage(conflict.name), 'error');
           return;
         }
       }
@@ -1191,7 +1303,7 @@ const ProfilePage = {
     const dob = this.normalizeDobInput(document.getElementById('family-dob-input').value);
     const gender = document.getElementById('family-gender-select').value;
     const mobile = this.normalizeMobile(document.getElementById('family-mobile-input').value);
-    const email = document.getElementById('family-email-input').value.trim();
+    const email = this.normalizeEmail(document.getElementById('family-email-input').value);
     const address = document.getElementById('family-address-input').value.trim();
     const location = document.getElementById('family-location-input').value.trim();
 
@@ -1225,13 +1337,16 @@ const ProfilePage = {
       }
 
       const conflict = await this.findMobileConflict(mobile, {
+        email,
+        userId: `SCD_${mobile}`,
         excludeSelfMobile: activeMobile,
+        excludeEmail: this.currentUser?.email || '',
         excludeMemberId: editId,
         allowOwnSelf: false
       });
 
       if (conflict) {
-        this.safeShowToast(this.formatConflictMessage(conflict.name), 'error');
+        this.safeShowToast(conflict.message || this.formatConflictMessage(conflict.name), 'error');
         return;
       }
 

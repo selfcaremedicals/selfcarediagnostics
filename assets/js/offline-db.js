@@ -1,15 +1,34 @@
 /* file: assets/js/offline-db.js */
 /**
- * Selfcare Diagnostics - Offline Database (IndexedDB) v5.2.0
- * Hardened against mobile backgrounding deadlocks, multiple-tab lockouts,
- * with fast open caching, non-blocking storage fallbacks,
- * and Multi-tenant Multi-Patient Cart Vault synchronization.
+ * Selfcare Diagnostics - Offline Database (IndexedDB) v6.0.0
+ * - Zero reliance on legacy localStorage PII keys (selfcare_active_user / selfcare_profile_*)
+ * - Session-scoped cart vault keys (derived from non-PII session hint/token hash only)
+ * - Fast open caching with non-blocking storage fallbacks
  */
 
 const OfflineDB = {
   db: null,
   _openingPromise: null,
   _memoryCache: new Map(),
+
+  _getCartScopeKey() {
+    try {
+      const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+        ? Auth.getSessionToken()
+        : String(localStorage.getItem('scd_session_token') || '').trim();
+      if (!token) return 'guest';
+
+      // Non-reversible short hash of opaque token (no PII)
+      let hash = 2166136261;
+      for (let i = 0; i < token.length; i++) {
+        hash ^= token.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return `sess_${(hash >>> 0).toString(16)}`;
+    } catch (e) {
+      return 'guest';
+    }
+  },
 
   _readLocalJson(key, fallback = null) {
     if (this._memoryCache.has(key)) return this._memoryCache.get(key);
@@ -300,13 +319,10 @@ const OfflineDB = {
       const itemsList = (Array.isArray(cartItems) ? cartItems : [])
         .filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
 
+      const scopeKey = this._getCartScopeKey();
       this._writeLocalJson('cart', itemsList);
       this._writeLocalJson('selfcare_cart', itemsList);
-
-      const activeUser = localStorage.getItem('selfcare_active_user');
-      if (activeUser) {
-        this._writeLocalJson(`selfcare_cart_${activeUser}`, itemsList);
-      }
+      this._writeLocalJson(`selfcare_cart_${scopeKey}`, itemsList);
 
       const db = await this.init();
       if (!db || !db.objectStoreNames.contains('cart')) return true;
@@ -321,7 +337,7 @@ const OfflineDB = {
           itemsList.forEach((item, idx) => {
             const rawItemId = item.id || item.TestID || item.PackageID || item.TestCode || item.PackageCode || idx;
             const patientScope = item.patientId || 'SELF';
-            const compositeId = item.cartItemId || `${patientScope}_${rawItemId}_${idx}`;
+            const compositeId = item.cartItemId || `${scopeKey}_${patientScope}_${rawItemId}_${idx}`;
             try {
               store.put({ ...item, id: compositeId, cartItemId: compositeId });
             } catch (putErr) {}
@@ -347,10 +363,8 @@ const OfflineDB = {
 
   async getCart() {
     try {
-      const activeUser = localStorage.getItem('selfcare_active_user');
-      const keys = activeUser
-        ? [`selfcare_cart_${activeUser}`, 'selfcare_cart', 'cart']
-        : ['selfcare_cart', 'cart'];
+      const scopeKey = this._getCartScopeKey();
+      const keys = [`selfcare_cart_${scopeKey}`, 'selfcare_cart', 'cart'];
 
       for (const k of keys) {
         const parsed = this._readLocalJson(k, null);
@@ -372,7 +386,7 @@ const OfflineDB = {
               .filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
             if (dbCart.length > 0) {
               this._writeLocalJson('selfcare_cart', dbCart);
-              if (activeUser) this._writeLocalJson(`selfcare_cart_${activeUser}`, dbCart);
+              this._writeLocalJson(`selfcare_cart_${scopeKey}`, dbCart);
             }
             resolve(dbCart);
           };

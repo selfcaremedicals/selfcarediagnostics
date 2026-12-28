@@ -1,6 +1,6 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.1
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.2
  * Features:
  * 1. Today Collections (Automatic Technician Assign + Live Notifications)
  * 2. Technician Details (Area, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
@@ -1663,21 +1663,28 @@ const AdminApp = {
     this.showToast('Backend Sync Complete ✓');
   },
 
-  logout() {
-    if (confirm('Log out from Admin OS?')) {
-      [
-        'selfcare_active_user',
-        'selfcare_user_role',
-        'selfcare_auth_token',
-        'selfcare_permanent_user',
-        'selfcare_customer_profile',
-        'selfcare_active_tech',
-        'selfcare_active_technician',
-        'selfcare_captain_session',
-        'selfcare_tech_workspace'
-      ].forEach(k => localStorage.removeItem(k));
-      window.location.replace('login.html?logout=true');
+  async logout() {
+    if (!confirm('Log out from Admin OS?')) return;
+
+    if (typeof Auth !== 'undefined' && typeof Auth.logout === 'function') {
+      await Auth.logout({ redirect: true });
+      return;
     }
+
+    [
+      'scd_session_token',
+      'scd_session_hint',
+      'selfcare_active_user',
+      'selfcare_user_role',
+      'selfcare_auth_token',
+      'selfcare_permanent_user',
+      'selfcare_customer_profile',
+      'selfcare_active_tech',
+      'selfcare_active_technician',
+      'selfcare_captain_session',
+      'selfcare_tech_workspace'
+    ].forEach(k => localStorage.removeItem(k));
+    window.location.replace('login.html?logout=true');
   }
 };
 

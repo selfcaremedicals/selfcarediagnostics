@@ -1,6 +1,6 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.1
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.2
  */
 
 const BookingsPage = {
@@ -90,6 +90,10 @@ const BookingsPage = {
       .trim();
   },
 
+  normalizeId(id) {
+    return String(id || '').trim().toLowerCase();
+  },
+
   safeFormatCurrency(amt) {
     if (typeof Utils !== 'undefined' && Utils.formatCurrency) {
       return Utils.formatCurrency(amt);
@@ -118,9 +122,6 @@ const BookingsPage = {
     return [];
   },
 
-  /* =========================================================
-     1. BRANDED REPORT, PHLEBOTOMIST & PHOTO / PP RESOLVERS
-     ========================================================= */
   isNonBrandedMarker(val) {
     const s = String(val || '').toLowerCase().trim();
     if (!s) return false;
@@ -281,9 +282,6 @@ const BookingsPage = {
     return hasMainPhoto;
   },
 
-  /* =========================================================
-     2. RANDOM 4-DIGIT OTP GENERATOR & BACKEND SYNC
-     ========================================================= */
   generateRandomOtp() {
     return String(Math.floor(1000 + Math.random() * 9000));
   },
@@ -368,9 +366,6 @@ const BookingsPage = {
     }
   },
 
-  /* =========================================================
-     3. PUSH NOTIFICATIONS & HEADER BELL (🔔) SYNC
-     ========================================================= */
   registerPushNotificationWorker() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('service-worker.js').catch(() => {
@@ -454,59 +449,19 @@ const BookingsPage = {
 
     if (isLab) {
       switch (stage) {
-        case 1:
-          return {
-            title: `✅ Lab Appointment Confirmed (${bId})`,
-            body: `${pName}'s lab visit is confirmed for ${this.formatFriendlyDate(booking.collectionDate, false)} (${this.resolveCartTimeSlot(booking)}).`
-          };
-        case 2:
-          return {
-            title: `🏥 Ready for Lab Check-In (${bId})`,
-            body: `Please visit the diagnostic counter for ${pName}'s sample collection.`
-          };
-        case 3:
-          return {
-            title: `🩸 Sample Collected at Lab (${bId})`,
-            body: `${pName}'s barcoded sample has been drawn and sent to the analyzer.`
-          };
-        case 4:
-          return {
-            title: `🔬 Clinical Testing In Progress (${bId})`,
-            body: `${pName}'s sample is undergoing NABL quality testing.`
-          };
-        case 5:
-          return {
-            title: `📄 Branded Report Ready! (${bId})`,
-            body: `${pName}'s official branded PDF report is ready to view & download in Reports tab.`
-          };
+        case 1: return { title: `✅ Lab Appointment Confirmed (${bId})`, body: `${pName}'s lab visit is confirmed for ${this.formatFriendlyDate(booking.collectionDate, false)} (${this.resolveCartTimeSlot(booking)}).` };
+        case 2: return { title: `🏥 Ready for Lab Check-In (${bId})`, body: `Please visit the diagnostic counter for ${pName}'s sample collection.` };
+        case 3: return { title: `🩸 Sample Collected at Lab (${bId})`, body: `${pName}'s barcoded sample has been drawn and sent to the analyzer.` };
+        case 4: return { title: `🔬 Clinical Testing In Progress (${bId})`, body: `${pName}'s sample is undergoing NABL quality testing.` };
+        case 5: return { title: `📄 Branded Report Ready! (${bId})`, body: `${pName}'s official branded PDF report is ready to view & download in Reports tab.` };
       }
     } else {
       switch (stage) {
-        case 1:
-          return {
-            title: `✅ Booking Confirmed (${bId})`,
-            body: `Home collection confirmed for ${pName} (${this.resolveCartTimeSlot(booking)}).${otpTxt}`
-          };
-        case 2:
-          return {
-            title: `🛵 Phlebotomist Assigned (${bId})`,
-            body: `${tech ? tech.name : 'Our certified phlebotomist'} accepted your pickup for ${pName}.${otpTxt}`
-          };
-        case 3:
-          return {
-            title: `🩸 Doorstep Sample Collected (${bId})`,
-            body: `${pName}'s sample collection is completed.`
-          };
-        case 4:
-          return {
-            title: `❄️ Cold-Chain Transit to Lab (${bId})`,
-            body: `${pName}'s sample is transported under 2°C–8°C to our NABL lab.`
-          };
-        case 5:
-          return {
-            title: `📄 Branded Report Ready! (${bId})`,
-            body: `${pName}'s official branded PDF report is ready! Tap to view or download.`
-          };
+        case 1: return { title: `✅ Booking Confirmed (${bId})`, body: `Home collection confirmed for ${pName} (${this.resolveCartTimeSlot(booking)}).${otpTxt}` };
+        case 2: return { title: `🛵 Phlebotomist Assigned (${bId})`, body: `${tech ? tech.name : 'Our certified phlebotomist'} accepted your pickup for ${pName}.${otpTxt}` };
+        case 3: return { title: `🩸 Doorstep Sample Collected (${bId})`, body: `${pName}'s sample collection is completed.` };
+        case 4: return { title: `❄️ Cold-Chain Transit to Lab (${bId})`, body: `${pName}'s sample is transported under 2°C–8°C to our NABL lab.` };
+        case 5: return { title: `📄 Branded Report Ready! (${bId})`, body: `${pName}'s official branded PDF report is ready! Tap to view or download.` };
       }
     }
     return null;
@@ -581,9 +536,6 @@ const BookingsPage = {
     } catch (e) {}
   },
 
-  /* =========================================================
-     4. MEMBERSHIP, DATE & TIME SORTING HELPERS
-     ========================================================= */
   isMembershipActive(patient = null) {
     if (this.isStaffSessionActive()) return false;
 
@@ -747,9 +699,6 @@ const BookingsPage = {
     }
   },
 
-  /* =========================================================
-     5. NORMALIZE & EXPAND MULTI-PATIENT BOOKINGS
-     ========================================================= */
   normalizeAndExpandBookings(rawBookings, selfName, cleanMobile) {
     const isMock = (id) => ['SCDBOOK000214', 'SCDBOOK000198', 'SCDBOOK000185'].includes(String(id || '').toUpperCase());
     const normSelf = this.normalizeName(selfName);
@@ -766,6 +715,7 @@ const BookingsPage = {
       const normalized = {
         ...b,
         bookingId: fullId,
+        patientId: String(b.patientId || '').trim(),
         timeSlot: this.resolveCartTimeSlot(b),
         pickupOtp: b.pickupOtp || b.otp || ''
       };
@@ -813,7 +763,7 @@ const BookingsPage = {
       items.forEach(it => {
         const rawName = String(it.patientName || '').trim();
         const norm = this.normalizeName(rawName);
-        const idLower = String(it.patientId || '').trim().toLowerCase();
+        const idLower = this.normalizeId(it.patientId);
         const isItemSelf = !norm || idLower === 'self' || idLower === 'patient_self' || norm === normSelf;
         const groupKey = isItemSelf ? '__self__' : (norm || idLower);
 
@@ -874,9 +824,6 @@ const BookingsPage = {
     return expanded;
   },
 
-  /* =========================================================
-     6. LOAD PATIENTS & BOOKINGS (LATEST BOOKING FIRST)
-     ========================================================= */
   loadPatientsAndBookings(overrideBookings = null) {
     let selfName = 'Customer (Self)';
     let currentMobile = '';
@@ -966,7 +913,7 @@ const BookingsPage = {
     });
 
     const isSelfIdentifier = (id, name, relation) => {
-      const sId = String(id || '').trim().toLowerCase();
+      const sId = this.normalizeId(id);
       const sName = this.normalizeName(name);
       const sRel = String(relation || '').trim().toLowerCase();
       if (sId === 'self' || sId === 'patient_self') return true;
@@ -978,12 +925,12 @@ const BookingsPage = {
 
     familyMembers.forEach((fm, idx) => {
       if (!fm) return;
-      if (isSelfIdentifier(fm.id, fm.name, fm.relation)) return;
-      const key = this.normalizeName(fm.name) || String(fm.id || `fam_${idx}`).trim().toLowerCase();
+      if (isSelfIdentifier(fm.id || fm.MemberID, fm.name || fm.Name, fm.relation || fm.Relation)) return;
+      const key = this.normalizeName(fm.name || fm.Name) || this.normalizeId(fm.id || fm.MemberID) || `fam_${idx}`;
       const isFamVip = !this.isStaffSessionActive() && fm.membership === 'Membership' && (!fm.expiryDate || new Date(fm.expiryDate) > new Date());
       if (!patientMap.has(key)) {
         patientMap.set(key, {
-          id: fm.id || fm.MemberID || key,
+          id: String(fm.id || fm.MemberID || key).trim(),
           name: fm.name || fm.Name || `Member ${idx + 1}`,
           relation: fm.relation || fm.Relation || 'Family',
           membership: fm.membership || 'Regular',
@@ -996,7 +943,7 @@ const BookingsPage = {
 
     savedBookings.forEach(b => {
       const pName = b.patientName || selfName;
-      const pId = b.patientId || pName;
+      const pId = String(b.patientId || pName).trim();
       const pRel = b.relation || 'Member';
       if (isSelfIdentifier(pId, pName, pRel)) return;
       const key = this.normalizeName(pName);
@@ -1147,9 +1094,9 @@ const BookingsPage = {
 
       if (match) {
         const matchNormName = this.normalizeName(match.patientName);
-        const matchPid = String(match.patientId || '').trim().toLowerCase();
+        const matchPid = this.normalizeId(match.patientId);
         const pIdx = this.patientsList.findIndex(p =>
-          (matchPid && String(p.id || '').trim().toLowerCase() === matchPid) ||
+          (matchPid && this.normalizeId(p.id) === matchPid) ||
           this.normalizeName(p.name) === matchNormName
         );
         this.selectPatientByIndex(pIdx >= 0 ? pIdx : 0, match.bookingId);
@@ -1169,9 +1116,9 @@ const BookingsPage = {
     if (this.allBookings.length > 0) {
       const latestBooking = this.allBookings[0];
       const latestNormName = this.normalizeName(latestBooking.patientName);
-      const latestPid = String(latestBooking.patientId || '').trim().toLowerCase();
+      const latestPid = this.normalizeId(latestBooking.patientId);
       const latestPIdx = this.patientsList.findIndex(p =>
-        (latestPid && String(p.id || '').trim().toLowerCase() === latestPid) ||
+        (latestPid && this.normalizeId(p.id) === latestPid) ||
         (latestNormName && this.normalizeName(p.name) === latestNormName)
       );
       if (latestPIdx >= 0) {
@@ -1185,17 +1132,17 @@ const BookingsPage = {
 
   getBookingsForPatient(patient) {
     if (!patient) return [];
-    const pId = String(patient.id || '').trim().toLowerCase();
+    const pId = this.normalizeId(patient.id);
     const pName = this.normalizeName(patient.name);
     const isSelf = pId === 'self' || patient.isSelf || pId === 'patient_self' || pName.includes('self');
 
     const filtered = this.allBookings.filter(b => {
-      const bPatientId = String(b.patientId || '').trim().toLowerCase();
+      const bPatientId = this.normalizeId(b.patientId);
       const bPatientName = this.normalizeName(b.patientName);
       const bId = String(this.getBaseBookingId(b.bookingId) || '').trim().toLowerCase();
       const isSubBooking = /-\d+$/.test(bId);
 
-      // 1. Exact PatientID match first (handles FAM_... sub-bookings like SCDBOOK879797-2 cleanly)
+      // 1. Exact patientId match (e.g. fam_1792657207023)
       if (!isSelf && bPatientId && pId && bPatientId === pId) {
         return true;
       }
@@ -1216,7 +1163,7 @@ const BookingsPage = {
       const items = this.parseItemsArray(b.items);
       if (items.length > 0) {
         return items.some(it => {
-          const itId = String(it.patientId || '').trim().toLowerCase();
+          const itId = this.normalizeId(it.patientId);
           const itName = this.normalizeName(it.patientName);
           if (isSelf) {
             if (itId.startsWith('fam_')) return false;
@@ -1231,6 +1178,10 @@ const BookingsPage = {
       return false;
     });
 
+    if (filtered.length === 0 && !isSelf) {
+      console.warn('[Bookings] No bookings matched family member:', { patient, totalBookings: this.allBookings.length });
+    }
+
     return filtered.sort((a, b) => {
       const diff = this.getBookingSortTimestamp(b) - this.getBookingSortTimestamp(a);
       if (diff !== 0) return diff;
@@ -1244,14 +1195,14 @@ const BookingsPage = {
     if (items.length === 0) return [];
 
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
-    const pId = String(activePatient?.id || '').trim().toLowerCase();
+    const pId = this.normalizeId(activePatient?.id);
     const pName = this.normalizeName(activePatient?.name || '');
     const isSelf = pId === 'self' || activePatient?.isSelf || pName.includes('self');
 
     const hasTaggedItems = items.some(it => it.patientId || it.patientName);
     if (hasTaggedItems) {
       const matched = items.filter(it => {
-        const itId = String(it.patientId || '').trim().toLowerCase();
+        const itId = this.normalizeId(it.patientId);
         const itName = this.normalizeName(it.patientName);
         if (itId && itId === pId) return true;
         if (itName && pName && (itName === pName || pName.includes(itName) || itName.includes(pName))) return true;

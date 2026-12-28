@@ -1,6 +1,6 @@
 /* file: assets/js/offline-sync.js */
 /**
- * Selfcare Diagnostics - Real-Time Offline Synchronization v5.2.0
+ * Selfcare Diagnostics - Real-Time Offline Synchronization v6.0.0
  * Instant 0ms Local-First load with deduplicated background Google Sheets sync.
  * Auto-sanitizes TestID and PackageID to prevent IndexedDB keyPath errors.
  */
@@ -51,7 +51,6 @@ const OfflineSync = {
           };
         });
 
-        try { localStorage.setItem('selfcare_tests_db', JSON.stringify(tests)); } catch (e) {}
         await Promise.all([
           OfflineDB.putAll('tests', tests, true),
           OfflineDB.setMetadata('testsLastSync', new Date().toISOString())
@@ -92,7 +91,6 @@ const OfflineSync = {
           };
         });
 
-        try { localStorage.setItem('selfcare_packages_db', JSON.stringify(packages)); } catch (e) {}
         await Promise.all([
           OfflineDB.putAll('packages', packages, true),
           OfflineDB.setMetadata('packagesLastSync', new Date().toISOString())

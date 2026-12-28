@@ -1,142 +1,304 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Unified Direct-Route Authentication Engine v10.3.2
+ * Selfcare Diagnostics - Healthcare Authentication Controller v11.1.0
+ * - Customer Login: Email OTP only (6-digit, single-use, expiring, 60s resend cooldown)
+ * - Customer Sign Up: Strict order (Name, DOB, auto Age, Gender, +91 Mobile, Email) + Email OTP
+ * - Surfaces automatic FamilyMember -> Customer upgrade & history migration feedback
+ * - Staff Login: Role + User ID + Password + Forgot/Reset Password link flow
+ * - Zero localStorage PII/password/credential storage (opaque session token only)
  */
 
 const LoginPage = {
-  init() {
-    this.checkIfAlreadyLoggedIn();
+  OTP_EXPIRY_SECONDS: 300,
+  RESEND_COOLDOWN_SECONDS: 60,
 
-    const urlParams = new URLSearchParams(window.location.search);
-    if ((urlParams.get('mode') || '').toLowerCase() === 'signup') {
-      this.switchPatientMode('signup');
-    }
+  state: {
+    portal: 'customer', // 'customer' | 'staff'
+    customerMode: 'login', // 'login' | 'signup'
+    loginEmail: '',
+    loginChallengeId: '',
+    signupPayload: null,
+    signupChallengeId: '',
+    resetToken: '',
+    loginExpiryTimer: null,
+    loginResendTimer: null,
+    signupExpiryTimer: null,
+    signupResendTimer: null
   },
 
-  canRedirect(target) {
-    try {
-      const key = 'scd_guard_loop';
-      const now = Date.now();
-      const prev = JSON.parse(sessionStorage.getItem(key) || 'null');
-      if (prev && prev.target === target && now - prev.ts < 3000 && prev.count >= 2) {
-        return false;
-      }
-      const count = prev && prev.target === target && now - prev.ts < 3000 ? prev.count + 1 : 1;
-      sessionStorage.setItem(key, JSON.stringify({ target, ts: now, count }));
-      return true;
-    } catch (e) {
-      return true;
-    }
-  },
+  async init() {
+    this.bindOtpInputs();
+    this.checkUrlResetToken();
 
-  safeShowToast(message, type = 'info') {
-    if (typeof Utils !== 'undefined' && Utils.showToast) {
-      Utils.showToast(message, type);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('logout') === 'true') {
+      await this.performManualLogout(false);
+      this.cleanUrlQuery();
+      this.revealAuthShell();
+      return;
+    }
+
+    const session = await this.verifyExistingSession();
+    if (session && session.authenticated) {
+      const target = this.resolveRedirectForSession(session);
+      this.safeReplace(target);
+      return;
+    }
+
+    if ((params.get('portal') || '').toLowerCase() === 'staff') {
+      this.switchPortal('staff');
+    } else if ((params.get('mode') || '').toLowerCase() === 'signup') {
+      this.switchPortal('customer');
+      this.switchCustomerMode('signup');
     } else {
-      alert(message);
+      this.switchPortal('customer');
+      this.switchCustomerMode('login');
+    }
+
+    this.revealAuthShell();
+  },
+
+  revealAuthShell() {
+    const curtain = document.getElementById('auth-boot-curtain');
+    const shell = document.getElementById('auth-shell');
+    if (shell) shell.style.visibility = 'visible';
+    if (curtain) {
+      curtain.classList.add('is-hidden');
+      curtain.setAttribute('aria-busy', 'false');
     }
   },
 
-  showInlineError(el, message) {
-    if (!el) return;
-    el.textContent = message;
-    el.style.display = 'block';
-  },
-
-  formatConflictMessage(name) {
-    const cleanName = String(name || 'Family Member').trim();
-    return `This number already exists in ${cleanName}. Please add another number.`;
-  },
-
-  resolveSafeRedirect(defaultTarget) {
+  cleanUrlQuery() {
     try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const rawRedirect = urlParams.get('returnUrl') || urlParams.get('redirect') || '';
-      if (!rawRedirect) return defaultTarget;
+      if (window.history && window.history.replaceState) {
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState({}, document.title, cleanUrl);
+      }
+    } catch (e) {}
+  },
 
-      const trimmed = rawRedirect.trim();
-      if (/^(javascript|data|vbscript):/i.test(trimmed)) return defaultTarget;
+  async verifyExistingSession() {
+    try {
+      if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
+        const res = await Auth.checkSession();
+        if (res && res.authenticated) return res;
+      }
+    } catch (e) {}
+    return null;
+  },
 
+  resolveRedirectForSession(session) {
+    const role = String(session?.role || '').toLowerCase();
+    const accountType = String(session?.accountType || '').toUpperCase();
+
+    let defaultPage = 'customer.html';
+    if (accountType === 'STAFF') {
+      if (role === 'admin') defaultPage = 'admin.html';
+      else if (role === 'homecollection' || role === 'captain' || role === 'technician') defaultPage = 'home-collection.html';
+      else if (role === 'hclab') defaultPage = 'hclab.html';
+      else defaultPage = 'technician.html';
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const rawRedirect = params.get('redirect') || params.get('returnUrl') || '';
+    if (!rawRedirect) return defaultPage;
+
+    const trimmed = rawRedirect.trim();
+    if (/^(javascript|data|vbscript):/i.test(trimmed)) return defaultPage;
+
+    try {
       if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
         const parsed = new URL(trimmed);
         if (parsed.origin === window.location.origin) {
-          return parsed.pathname.split('/').pop() + parsed.search || defaultTarget;
+          const file = parsed.pathname.split('/').pop();
+          return this.isPageAllowedForRole(file, accountType, role) ? (file + parsed.search) : defaultPage;
         }
-        return defaultTarget;
+        return defaultPage;
       }
-
-      return trimmed;
+      const file = trimmed.split('?')[0].split('/').pop();
+      return this.isPageAllowedForRole(file, accountType, role) ? trimmed : defaultPage;
     } catch (e) {
-      return defaultTarget;
+      return defaultPage;
     }
   },
 
-  saveStaffLifetimeSession(id, role, workspace, record = {}) {
-    const sessionObj = {
-      ...record,
-      id,
-      staffId: id,
-      role,
-      workspace,
-      lifetimeSession: true
-    };
-    const serialized = JSON.stringify(sessionObj);
-    localStorage.setItem('selfcare_staff_session', serialized);
-    localStorage.setItem('selfcare_user_role', role);
-    localStorage.setItem('selfcare_tech_workspace', workspace);
-    localStorage.setItem('selfcare_active_tech', serialized);
-    localStorage.setItem('selfcare_active_technician', serialized);
+  isPageAllowedForRole(file, accountType, role) {
+    const lower = String(file || '').toLowerCase();
+    if (!lower || lower === 'login.html' || lower === 'index.html') return false;
+    if (accountType === 'STAFF') {
+      if (role === 'admin') return true;
+      if (role === 'homecollection') return ['home-collection.html', 'newbookings.html', 'wallet.html', 'ild.html', 'pdf.html', 'upi-pay.html'].includes(lower);
+      if (role === 'hclab') return ['hclab.html', 'pdf.html'].includes(lower);
+      return ['technician.html', 'pdf.html'].includes(lower);
+    }
+    return ['customer.html', 'bookings.html', 'reports.html', 'profile.html', 'cart.html', 'tests.html', 'packages.html', 'refer.html', 'membership.html', 'blood.html', 'pdf.html'].includes(lower);
+  },
 
-    if (workspace === 'home-collection.html') {
-      localStorage.setItem('selfcare_captain_session', serialized);
-      localStorage.removeItem('selfcare_active_hclab');
-    } else if (workspace === 'hclab.html') {
-      localStorage.setItem('selfcare_active_hclab', serialized);
-      localStorage.removeItem('selfcare_captain_session');
+  safeReplace(target) {
+    if (!target) return;
+    try {
+      const key = 'scd_login_loop';
+      const now = Date.now();
+      const prev = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (prev && prev.target === target && now - prev.ts < 3000 && prev.count >= 2) {
+        return;
+      }
+      const count = prev && prev.target === target && now - prev.ts < 3000 ? prev.count + 1 : 1;
+      sessionStorage.setItem(key, JSON.stringify({ target, ts: now, count }));
+      window.location.replace(target);
+    } catch (e) {
+      window.location.replace(target);
+    }
+  },
+
+  clearBanners() {
+    const errEl = document.getElementById('auth-error-banner');
+    const okEl = document.getElementById('auth-success-banner');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.style.display = 'none';
+    }
+    if (okEl) {
+      okEl.textContent = '';
+      okEl.style.display = 'none';
+    }
+  },
+
+  showError(message) {
+    this.clearBanners();
+    const errEl = document.getElementById('auth-error-banner');
+    if (errEl) {
+      errEl.textContent = message;
+      errEl.style.display = 'block';
+    }
+  },
+
+  showSuccess(message) {
+    this.clearBanners();
+    const okEl = document.getElementById('auth-success-banner');
+    if (okEl) {
+      okEl.textContent = message;
+      okEl.style.display = 'block';
+    }
+  },
+
+  setButtonLoading(btnId, isLoading, loadingText, defaultHtml) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    if (isLoading) {
+      if (!btn.dataset.defaultHtml) btn.dataset.defaultHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<span>${loadingText}</span>`;
     } else {
-      localStorage.removeItem('selfcare_captain_session');
-      localStorage.removeItem('selfcare_active_hclab');
+      btn.disabled = false;
+      btn.innerHTML = defaultHtml || btn.dataset.defaultHtml || btn.innerHTML;
     }
   },
 
-  switchPatientMode(mode) {
+  hideAllViews() {
+    ['view-customer-login', 'view-customer-signup', 'view-staff-login', 'view-forgot-password', 'view-reset-password'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.style.display = 'none';
+        el.classList.remove('is-active');
+      }
+    });
+  },
+
+  showView(viewId) {
+    this.hideAllViews();
+    const target = document.getElementById(viewId);
+    if (target) {
+      target.style.display = 'block';
+      void target.offsetWidth;
+      target.classList.add('is-active');
+    }
+  },
+
+  switchPortal(portal) {
+    this.clearBanners();
+    this.state.portal = portal === 'staff' ? 'staff' : 'customer';
+
+    const custTab = document.getElementById('portal-tab-customer');
+    const staffTab = document.getElementById('portal-tab-staff');
     const subtabsWrap = document.getElementById('patient-subtabs-wrap');
-    const loginSubtab = document.getElementById('subtab-patient-login');
-    const signupSubtab = document.getElementById('subtab-patient-signup');
-    const loginView = document.getElementById('view-patient-login');
-    const signupView = document.getElementById('view-patient-signup');
-    const loginErr = document.getElementById('patient-login-error');
-    const signupErr = document.getElementById('patient-signup-error');
 
-    if (loginErr) loginErr.style.display = 'none';
-    if (signupErr) signupErr.style.display = 'none';
+    if (this.state.portal === 'staff') {
+      if (custTab) {
+        custTab.classList.remove('active');
+        custTab.setAttribute('aria-selected', 'false');
+      }
+      if (staffTab) {
+        staffTab.classList.add('active');
+        staffTab.setAttribute('aria-selected', 'true');
+      }
+      if (subtabsWrap) subtabsWrap.style.display = 'none';
+      this.showView('view-staff-login');
+    } else {
+      if (staffTab) {
+        staffTab.classList.remove('active');
+        staffTab.setAttribute('aria-selected', 'false');
+      }
+      if (custTab) {
+        custTab.classList.add('active');
+        custTab.setAttribute('aria-selected', 'true');
+      }
+      if (subtabsWrap) subtabsWrap.style.display = 'grid';
+      this.switchCustomerMode(this.state.customerMode);
+    }
+  },
 
-    if (mode === 'signup') {
+  switchCustomerMode(mode) {
+    this.clearBanners();
+    this.state.customerMode = mode === 'signup' ? 'signup' : 'login';
+
+    const subtabsWrap = document.getElementById('patient-subtabs-wrap');
+    const loginBtn = document.getElementById('subtab-patient-login');
+    const signupBtn = document.getElementById('subtab-patient-signup');
+
+    if (this.state.customerMode === 'signup') {
       if (subtabsWrap) subtabsWrap.classList.add('is-signup');
-      if (loginSubtab) loginSubtab.classList.remove('active');
-      if (signupSubtab) signupSubtab.classList.add('active');
-      if (loginView) {
-        loginView.style.display = 'none';
-        loginView.classList.remove('is-active');
+      if (loginBtn) {
+        loginBtn.classList.remove('active');
+        loginBtn.setAttribute('aria-selected', 'false');
       }
-      if (signupView) {
-        signupView.style.display = 'block';
-        void signupView.offsetWidth;
-        signupView.classList.add('is-active');
+      if (signupBtn) {
+        signupBtn.classList.add('active');
+        signupBtn.setAttribute('aria-selected', 'true');
       }
+      this.showView('view-customer-signup');
     } else {
       if (subtabsWrap) subtabsWrap.classList.remove('is-signup');
-      if (signupSubtab) signupSubtab.classList.remove('active');
-      if (loginSubtab) loginSubtab.classList.add('active');
-      if (signupView) {
-        signupView.style.display = 'none';
-        signupView.classList.remove('is-active');
+      if (signupBtn) {
+        signupBtn.classList.remove('active');
+        signupBtn.setAttribute('aria-selected', 'false');
       }
-      if (loginView) {
-        loginView.style.display = 'block';
-        void loginView.offsetWidth;
-        loginView.classList.add('is-active');
+      if (loginBtn) {
+        loginBtn.classList.add('active');
+        loginBtn.setAttribute('aria-selected', 'true');
       }
+      this.showView('view-customer-login');
+    }
+  },
+
+  openForgotPassword() {
+    this.clearBanners();
+    const currentId = document.getElementById('staff-id-input')?.value?.trim() || '';
+    const forgotId = document.getElementById('forgot-id-input');
+    if (forgotId && currentId) forgotId.value = currentId;
+    this.showView('view-forgot-password');
+  },
+
+  checkUrlResetToken() {
+    const params = new URLSearchParams(window.location.search);
+    const token = String(params.get('resetToken') || params.get('token') || '').trim();
+    if (token) {
+      this.state.resetToken = token;
+      const subtabsWrap = document.getElementById('patient-subtabs-wrap');
+      const portalToggle = document.getElementById('portal-toggle');
+      if (subtabsWrap) subtabsWrap.style.display = 'none';
+      if (portalToggle) portalToggle.style.display = 'none';
+      this.showView('view-reset-password');
     }
   },
 
@@ -147,771 +309,600 @@ const LoginPage = {
     input.type = isHidden ? 'text' : 'password';
     if (btnEl) {
       btnEl.textContent = isHidden ? 'Hide' : 'Show';
+      btnEl.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
     }
-  },
-
-  normalizeMobile(value) {
-    return String(value || '').replace(/\D/g, '').slice(-10);
-  },
-
-  clearStaleLocalFamilyCacheForMobile(target) {
-    try {
-      const stripTarget = (arr) => {
-        if (!Array.isArray(arr)) return arr;
-        return arr.filter((m) => {
-          if (!m || typeof m !== 'object') return true;
-          const mPhone = this.normalizeMobile(m.mobile || m.phone || m.contact || m.phoneNumber);
-          return mPhone !== target;
-        });
-      };
-
-      const globalRaw = localStorage.getItem('selfcare_family_members');
-      if (globalRaw) {
-        const cleaned = stripTarget(JSON.parse(globalRaw));
-        localStorage.setItem('selfcare_family_members', JSON.stringify(cleaned));
-      }
-
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-
-        if (key.startsWith('selfcare_family_') && key !== 'selfcare_family_members') {
-          const fam = JSON.parse(localStorage.getItem(key) || '[]');
-          const cleanedFam = stripTarget(fam);
-          localStorage.setItem(key, JSON.stringify(cleanedFam));
-        }
-
-        if (key.startsWith('selfcare_profile_')) {
-          const prof = JSON.parse(localStorage.getItem(key) || '{}');
-          if (prof && Array.isArray(prof.familyMembers)) {
-            prof.familyMembers = stripTarget(prof.familyMembers);
-            localStorage.setItem(key, JSON.stringify(prof));
-          }
-        }
-      }
-    } catch (e) {}
-  },
-
-  removeLocalCredential(mobile) {
-    try {
-      const creds = this.getStoredPatientCredentials();
-      if (creds && Object.prototype.hasOwnProperty.call(creds, mobile)) {
-        delete creds[mobile];
-        localStorage.setItem('selfcare_patient_credentials', JSON.stringify(creds));
-      }
-      const usersList = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
-      if (Array.isArray(usersList)) {
-        const filtered = usersList.filter(u => this.normalizeMobile(u && (u.phone || u.mobile)) !== mobile);
-        localStorage.setItem('selfcare_users_db', JSON.stringify(filtered));
-      }
-      localStorage.removeItem(`selfcare_profile_${mobile}`);
-      if (this.normalizeMobile(localStorage.getItem('selfcare_active_user') || '') === mobile) {
-        localStorage.removeItem('selfcare_active_user');
-        localStorage.removeItem('selfcare_auth_token');
-        localStorage.removeItem('selfcare_customer_profile');
-        localStorage.removeItem('selfcare_permanent_user');
-      }
-    } catch (e) {}
-  },
-
-  async checkIfInFamilyMember(mobile, context = 'login') {
-    const target = this.normalizeMobile(mobile);
-    if (!/^[6-9]\d{9}$/.test(target)) return null;
-
-    if (navigator.onLine && typeof Api !== 'undefined') {
-      try {
-        let res = null;
-        if (typeof Api.request === 'function') {
-          res = await Api.request('checkMobileConflict', { mobile: target, checkFor: context }, false);
-        }
-        const data = (res && res.data && typeof res.data === 'object') ? { ...res, ...res.data } : res;
-
-        if (data && (data.conflict === true || data.isFamilyMember === true || data.alreadyInFamily === true || data.inFamily === true || data.status === 'family_conflict')) {
-          const conflictType = String(data.conflictType || '').toLowerCase();
-          if (
-            conflictType === 'family_member' ||
-            data.isFamilyMember === true ||
-            data.alreadyInFamily === true ||
-            data.inFamily === true ||
-            data.status === 'family_conflict'
-          ) {
-            return {
-              conflict: true,
-              name: data.existingName || data.ownerName || data.name || 'Family Member'
-            };
-          }
-        }
-
-        if (data && data.conflict === false) {
-          this.clearStaleLocalFamilyCacheForMobile(target);
-          return null;
-        }
-      } catch (e) {}
-    }
-
-    const findInList = (membersList) => {
-      if (!Array.isArray(membersList)) return null;
-      return membersList.find((m) => {
-        if (!m || typeof m !== 'object') return false;
-        const rel = String(m.relation || m.relationship || '').trim().toLowerCase();
-        if (rel === 'self' || m.isPrimary === true) return false;
-        const mPhone = this.normalizeMobile(m.mobile || m.phone || m.contact || m.phoneNumber);
-        return mPhone === target;
-      }) || null;
-    };
-
-    try {
-      const globalFamily = JSON.parse(localStorage.getItem('selfcare_family_members') || '[]');
-      const hitGlobal = findInList(globalFamily);
-      if (hitGlobal) {
-        return { conflict: true, name: hitGlobal.name || hitGlobal.fullName || 'Family Member' };
-      }
-
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-
-        if (key.startsWith('selfcare_family_') && key !== 'selfcare_family_members') {
-          const famList = JSON.parse(localStorage.getItem(key) || '[]');
-          const hitFam = findInList(famList);
-          if (hitFam) {
-            return { conflict: true, name: hitFam.name || hitFam.fullName || 'Family Member' };
-          }
-        }
-
-        if (key.startsWith('selfcare_profile_')) {
-          const profile = JSON.parse(localStorage.getItem(key) || '{}');
-          const hitProf = findInList(profile.familyMembers || profile.family || profile.members);
-          if (hitProf) {
-            return { conflict: true, name: hitProf.name || hitProf.fullName || 'Family Member' };
-          }
-        }
-      }
-
-      const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
-      if (Array.isArray(usersDb)) {
-        for (const u of usersDb) {
-          const hitUser = findInList(u && (u.familyMembers || u.family || u.members));
-          if (hitUser) {
-            return { conflict: true, name: hitUser.name || hitUser.fullName || 'Family Member' };
-          }
-        }
-      }
-    } catch (e) {}
-
-    return null;
-  },
-
-  checkIfAlreadyLoggedIn() {
-    const urlParams = new URLSearchParams(window.location.search);
-    const forceLogout = urlParams.get('logout') === 'true';
-
-    if (forceLogout) {
-      this.performManualLogout();
-      if (window.history && window.history.replaceState) {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
-      return;
-    }
-
-    const userRole = String(localStorage.getItem('selfcare_user_role') || '').toLowerCase();
-    const staffRaw =
-      localStorage.getItem('selfcare_staff_session') ||
-      localStorage.getItem('selfcare_captain_session') ||
-      localStorage.getItem('selfcare_active_tech') ||
-      localStorage.getItem('selfcare_active_hclab');
-
-    if (staffRaw) {
-      try {
-        const s = JSON.parse(staffRaw);
-        const upperId = String(s?.id || s?.staffId || '').toUpperCase();
-        let target = 'technician.html';
-        if (userRole === 'admin' || upperId === 'ADMIN@SELFCARE' || upperId.startsWith('SCDADMIN')) {
-          target = this.resolveSafeRedirect('admin.html');
-        } else if (localStorage.getItem('selfcare_captain_session') || upperId.startsWith('SCDTECH')) {
-          target = this.resolveSafeRedirect('home-collection.html');
-        } else if (localStorage.getItem('selfcare_active_hclab') || upperId.startsWith('SCDHC')) {
-          target = this.resolveSafeRedirect('hclab.html');
-        } else {
-          target = this.resolveSafeRedirect('technician.html');
-        }
-        if (this.canRedirect(target)) {
-          window.location.replace(target);
-        }
-        return;
-      } catch (e) {}
-    }
-
-    const activeUser = (localStorage.getItem('selfcare_active_user') || '').trim();
-    const authToken = localStorage.getItem('selfcare_auth_token');
-    const permanentUser = localStorage.getItem('selfcare_permanent_user');
-
-    if ((activeUser && authToken) || permanentUser) {
-      let restoredMobile = activeUser;
-      if (!restoredMobile && permanentUser) {
-        try {
-          const p = JSON.parse(permanentUser);
-          restoredMobile = p.mobile || p.phone || p.userId;
-          if (restoredMobile) {
-            localStorage.setItem('selfcare_active_user', restoredMobile);
-            localStorage.setItem('selfcare_user_role', 'patient');
-            localStorage.setItem('selfcare_auth_token', p.token || `LIFETIME_NABL_TOKEN_${restoredMobile}`);
-          }
-        } catch (e) {}
-      }
-
-      if (restoredMobile) {
-        const pendingShare = localStorage.getItem('scd_pending_share_url');
-        const targetRedirect = this.resolveSafeRedirect(pendingShare || 'customer.html');
-        if (pendingShare) localStorage.removeItem('scd_pending_share_url');
-        if (this.canRedirect(targetRedirect)) {
-          window.location.replace(targetRedirect);
-        }
-      }
-    }
-  },
-
-  handleUnifiedIdInput(inputEl) {
-    inputEl.value = inputEl.value.replace(/[^a-zA-Z0-9@_.-]/g, '');
-    const loginErr = document.getElementById('patient-login-error');
-    if (loginErr) loginErr.style.display = 'none';
   },
 
   validateMobileInput(inputEl) {
+    if (!inputEl) return;
     inputEl.value = inputEl.value.replace(/\D/g, '').slice(0, 10);
-    const signupErr = document.getElementById('patient-signup-error');
-    if (signupErr) signupErr.style.display = 'none';
   },
 
-  checkPasswordMatch() {
-    const pwdEl = document.getElementById('signup-password-input');
-    const confirmEl = document.getElementById('signup-confirm-input');
-    const badgeEl = document.getElementById('password-match-badge');
-    if (!pwdEl || !confirmEl || !badgeEl) return false;
+  handleDobChange(dobValue) {
+    const ageInput = document.getElementById('signup-age-input');
+    if (!ageInput) return;
 
-    const pwd = pwdEl.value;
-    const confirmPwd = confirmEl.value;
-
-    if (!confirmPwd) {
-      badgeEl.style.display = 'none';
-      badgeEl.textContent = '';
-      return false;
+    if (!dobValue) {
+      ageInput.value = '';
+      return;
     }
 
-    badgeEl.style.display = 'block';
-    if (pwd === confirmPwd) {
-      badgeEl.className = 'password-match-badge match-ok';
-      badgeEl.textContent = 'Passwords match';
-      return true;
-    } else {
-      badgeEl.className = 'password-match-badge match-err';
-      badgeEl.textContent = 'Passwords do not match';
-      return false;
+    const parts = String(dobValue).split('-');
+    if (parts.length !== 3) {
+      ageInput.value = '';
+      return;
     }
-  },
 
-  getStoredPatientCredentials() {
-    try {
-      const raw = localStorage.getItem('selfcare_patient_credentials');
-      return raw ? JSON.parse(raw) : {};
-    } catch (e) {
-      return {};
+    const year = Number(parts[0]);
+    const month = Number(parts[1]) - 1;
+    const day = Number(parts[2]);
+    const dobDate = new Date(year, month, day);
+    const today = new Date();
+
+    if (isNaN(dobDate.getTime()) || dobDate > today) {
+      ageInput.value = '';
+      return;
     }
+
+    let age = today.getFullYear() - dobDate.getFullYear();
+    const monthDiff = today.getMonth() - dobDate.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dobDate.getDate())) {
+      age--;
+    }
+
+    ageInput.value = age >= 0 ? String(age) : '';
   },
 
-  savePatientCredential(mobile, password, name = 'Valued Customer', serverProfile = null) {
-    const map = this.getStoredPatientCredentials();
-    const resolvedName = (serverProfile && serverProfile.name) || name || (map[mobile] && map[mobile].name) || 'Valued Customer';
-    const userId = (serverProfile && serverProfile.userId) || `SCD_${mobile}`;
-
-    map[mobile] = {
-      mobile,
-      password,
-      userId,
-      name: resolvedName,
-      updatedAt: new Date().toISOString()
-    };
-    localStorage.setItem('selfcare_patient_credentials', JSON.stringify(map));
-
-    try {
-      const usersList = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
-      const idx = usersList.findIndex(u => String(u.phone || u.mobile) === mobile);
-      const userEntry = {
-        userId,
-        name: resolvedName,
-        phone: mobile,
-        mobile,
-        password,
-        lastLogin: new Date().toLocaleDateString('en-GB')
-      };
-      if (idx !== -1) usersList[idx] = { ...usersList[idx], ...userEntry };
-      else usersList.unshift(userEntry);
-      localStorage.setItem('selfcare_users_db', JSON.stringify(usersList));
-    } catch (e) {}
+  normalizeEmail(email) {
+    return String(email || '').trim().toLowerCase();
   },
 
-  async verifyStaffCredentials(upperId, password) {
-    let matchedRecord = null;
+  isValidEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(this.normalizeEmail(email));
+  },
 
-    try {
-      const listA = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-      const listB = JSON.parse(localStorage.getItem('selfcare_admin_captains') || '[]');
-      const listC = JSON.parse(localStorage.getItem('selfcare_lab_staff') || '[]');
-      const combined = [...listA, ...listB, ...listC];
-
-      const found = combined.find(t => {
-        const tid = String(t.id || t.captainId || t.staffId || t.TechID || '').trim().toUpperCase();
-        const tpwd = String(t.pass || t.password || t.Password || '').trim();
-        const active = t.active !== false && String(t.status || 'Active') === 'Active';
-        return tid === upperId && tpwd === password && active;
+  bindOtpInputs() {
+    const inputs = document.querySelectorAll('.otp-digit');
+    inputs.forEach((input) => {
+      input.addEventListener('input', (e) => {
+        const val = e.target.value.replace(/\D/g, '').slice(-1);
+        e.target.value = val;
+        const group = input.dataset.group;
+        const idx = Number(input.dataset.index);
+        this.syncOtpHidden(group);
+        if (val && idx < 5) {
+          const next = document.querySelector(`.otp-digit[data-group="${group}"][data-index="${idx + 1}"]`);
+          if (next) next.focus();
+        }
       });
 
-      if (found) {
-        matchedRecord = {
-          id: upperId,
-          staffId: upperId,
-          name: found.name || found.technicianName || upperId,
-          technicianName: found.name || found.technicianName || upperId,
-          mobile: found.phone || found.mobile || '7010174890',
-          zone: found.zone || found.area || 'Vettuvankeni, ECR & OMR',
-          upiId: found.upiId || ''
-        };
-      }
-    } catch (e) {}
-
-    if (!matchedRecord && navigator.onLine && typeof Api !== 'undefined') {
-      try {
-        const res = await (typeof Api.staffLogin === 'function'
-          ? Api.staffLogin(upperId, password)
-          : Api.request('verifyCaptainLogin', { captainId: upperId, techId: upperId, staffId: upperId, password }));
-        const rec = res?.captain || res?.technician || res?.staff || res;
-        if (res && (res.success || res.userId || rec?.id)) {
-          matchedRecord = {
-            id: upperId,
-            staffId: upperId,
-            name: rec.name || rec.technicianName || upperId,
-            technicianName: rec.name || rec.technicianName || upperId,
-            mobile: rec.mobile || rec.phone || '7010174890',
-            zone: rec.zone || rec.area || 'Vettuvankeni, ECR & OMR',
-            upiId: rec.upiId || ''
-          };
+      input.addEventListener('keydown', (e) => {
+        const group = input.dataset.group;
+        const idx = Number(input.dataset.index);
+        if (e.key === 'Backspace' && !input.value && idx > 0) {
+          const prev = document.querySelector(`.otp-digit[data-group="${group}"][data-index="${idx - 1}"]`);
+          if (prev) {
+            prev.value = '';
+            prev.focus();
+            this.syncOtpHidden(group);
+          }
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (group === 'login') this.handleVerifyLoginOtp();
+          if (group === 'signup') this.handleVerifySignupOtp();
         }
-      } catch (e) {}
-    }
+      });
 
-    return matchedRecord;
+      input.addEventListener('paste', (e) => {
+        e.preventDefault();
+        const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 6);
+        if (!pasted) return;
+        const group = input.dataset.group;
+        for (let i = 0; i < 6; i++) {
+          const box = document.querySelector(`.otp-digit[data-group="${group}"][data-index="${i}"]`);
+          if (box) box.value = pasted[i] || '';
+        }
+        this.syncOtpHidden(group);
+        const focusIdx = Math.min(pasted.length, 5);
+        const focusBox = document.querySelector(`.otp-digit[data-group="${group}"][data-index="${focusIdx}"]`);
+        if (focusBox) focusBox.focus();
+      });
+    });
   },
 
-  finalizePatientSession(mobile, serverUser = null) {
-    const previousMobile = localStorage.getItem('selfcare_active_user');
-
-    if (previousMobile && previousMobile !== mobile) {
-      try {
-        const activeCart = localStorage.getItem('selfcare_cart');
-        if (activeCart) localStorage.setItem(`selfcare_cart_${previousMobile}`, activeCart);
-        localStorage.removeItem('cart');
-        localStorage.removeItem('selfcare_cart');
-      } catch (e) {}
+  syncOtpHidden(group) {
+    let code = '';
+    for (let i = 0; i < 6; i++) {
+      const box = document.querySelector(`.otp-digit[data-group="${group}"][data-index="${i}"]`);
+      code += box ? box.value : '';
     }
+    const hidden = document.getElementById(`${group}-otp-input`);
+    if (hidden) hidden.value = code;
+    return code;
+  },
 
-    let existingVault = {};
-    try {
-      const rawVault = localStorage.getItem(`selfcare_profile_${mobile}`);
-      if (rawVault) existingVault = JSON.parse(rawVault);
-    } catch (e) {}
+  clearOtpBoxes(group) {
+    for (let i = 0; i < 6; i++) {
+      const box = document.querySelector(`.otp-digit[data-group="${group}"][data-index="${i}"]`);
+      if (box) box.value = '';
+    }
+    const hidden = document.getElementById(`${group}-otp-input`);
+    if (hidden) hidden.value = '';
+  },
 
-    const credsMap = this.getStoredPatientCredentials();
-    const savedName = (serverUser && serverUser.name) || existingVault.name || (credsMap[mobile] && credsMap[mobile].name) || 'Valued Customer';
+  startOtpTimers(group) {
+    this.stopOtpTimers(group);
+    let remainingExpiry = this.OTP_EXPIRY_SECONDS;
+    let remainingResend = this.RESEND_COOLDOWN_SECONDS;
 
-    const userData = {
-      ...existingVault,
-      userId: (serverUser && serverUser.userId) ? serverUser.userId : (existingVault.userId || `SCD_${mobile}`),
-      mobile: mobile,
-      phone: mobile,
-      name: savedName,
-      token: (serverUser && serverUser.token) ? serverUser.token : `LIFETIME_NABL_TOKEN_${mobile}`,
-      role: 'patient',
-      lifetimeSession: true
+    const expiryEl = document.getElementById(`${group}-otp-expiry`);
+    const resendBtn = document.getElementById(`btn-resend-${group}-otp`);
+    const timerSpan = document.getElementById(`${group}-resend-timer`);
+
+    const updateExpiryText = () => {
+      if (!expiryEl) return;
+      if (remainingExpiry <= 0) {
+        expiryEl.textContent = 'OTP expired';
+        return;
+      }
+      const mins = String(Math.floor(remainingExpiry / 60)).padStart(2, '0');
+      const secs = String(remainingExpiry % 60).padStart(2, '0');
+      expiryEl.textContent = `Expires in ${mins}:${secs}`;
     };
 
-    if (typeof Auth !== 'undefined' && typeof Auth.savePermanentSession === 'function') {
-      Auth.savePermanentSession(userData);
-    }
-
-    const serialized = JSON.stringify(userData);
-    localStorage.setItem('selfcare_active_user', mobile);
-    localStorage.setItem('selfcare_user_role', 'patient');
-    localStorage.setItem('selfcare_auth_token', userData.token);
-    localStorage.setItem('selfcare_customer_profile', serialized);
-    localStorage.setItem('selfcare_permanent_user', serialized);
-    localStorage.setItem(`selfcare_profile_${mobile}`, serialized);
-
-    try {
-      const userVaultCart = localStorage.getItem(`selfcare_cart_${mobile}`);
-      if (userVaultCart) {
-        localStorage.setItem('selfcare_cart', userVaultCart);
-        localStorage.setItem('cart', userVaultCart);
+    const updateResendText = () => {
+      if (!resendBtn) return;
+      if (remainingResend > 0) {
+        resendBtn.disabled = true;
+        resendBtn.innerHTML = `Resend in <span id="${group}-resend-timer">${remainingResend}</span>s`;
       } else {
-        const emptyCart = JSON.stringify([]);
-        localStorage.setItem('selfcare_cart', emptyCart);
-        localStorage.setItem('cart', emptyCart);
-        localStorage.setItem(`selfcare_cart_${mobile}`, emptyCart);
+        resendBtn.disabled = false;
+        resendBtn.textContent = 'Resend OTP';
       }
-    } catch (e) {}
+    };
 
-    sessionStorage.removeItem('scd_guard_loop');
-    this.safeShowToast('Login successful!', 'success');
+    updateExpiryText();
+    updateResendText();
 
-    setTimeout(() => {
-      const pendingShare = localStorage.getItem('scd_pending_share_url');
-      const targetRedirect = this.resolveSafeRedirect(pendingShare || 'customer.html');
-      if (pendingShare) localStorage.removeItem('scd_pending_share_url');
-      window.location.replace(targetRedirect);
-    }, 350);
+    const expiryInterval = setInterval(() => {
+      remainingExpiry--;
+      updateExpiryText();
+      if (remainingExpiry <= 0) clearInterval(expiryInterval);
+    }, 1000);
+
+    const resendInterval = setInterval(() => {
+      remainingResend--;
+      if (timerSpan) timerSpan.textContent = String(Math.max(0, remainingResend));
+      updateResendText();
+      if (remainingResend <= 0) clearInterval(resendInterval);
+    }, 1000);
+
+    if (group === 'login') {
+      this.state.loginExpiryTimer = expiryInterval;
+      this.state.loginResendTimer = resendInterval;
+    } else {
+      this.state.signupExpiryTimer = expiryInterval;
+      this.state.signupResendTimer = resendInterval;
+    }
   },
 
-  async handleUnifiedLogin() {
-    const idInput = document.getElementById('mobile-number-input');
-    const pwdInput = document.getElementById('patient-password-input');
-    const errHint = document.getElementById('patient-login-error');
-    const loginBtn = document.getElementById('patient-login-btn');
+  stopOtpTimers(group) {
+    if (group === 'login') {
+      if (this.state.loginExpiryTimer) clearInterval(this.state.loginExpiryTimer);
+      if (this.state.loginResendTimer) clearInterval(this.state.loginResendTimer);
+      this.state.loginExpiryTimer = null;
+      this.state.loginResendTimer = null;
+    } else {
+      if (this.state.signupExpiryTimer) clearInterval(this.state.signupExpiryTimer);
+      if (this.state.signupResendTimer) clearInterval(this.state.signupResendTimer);
+      this.state.signupExpiryTimer = null;
+      this.state.signupResendTimer = null;
+    }
+  },
 
-    const rawId = idInput ? idInput.value.trim() : '';
-    const upperId = rawId.toUpperCase();
-    const password = pwdInput ? pwdInput.value.trim() : '';
+  resetLoginToEmail() {
+    this.clearBanners();
+    this.stopOtpTimers('login');
+    this.clearOtpBoxes('login');
+    this.state.loginChallengeId = '';
+    document.getElementById('login-step-otp').style.display = 'none';
+    document.getElementById('login-step-email').style.display = 'block';
+    document.getElementById('login-email-input')?.focus();
+  },
 
-    if (errHint) errHint.style.display = 'none';
+  resetSignupToForm() {
+    this.clearBanners();
+    this.stopOtpTimers('signup');
+    this.clearOtpBoxes('signup');
+    this.state.signupChallengeId = '';
+    document.getElementById('signup-step-otp').style.display = 'none';
+    document.getElementById('signup-step-form').style.display = 'block';
+    document.getElementById('signup-name-input')?.focus();
+  },
 
-    if (!rawId || !password) {
-      this.showInlineError(errHint, 'Please enter your Mobile Number / ID and Password.');
+  async apiPost(action, payload) {
+    if (!navigator.onLine) {
+      throw new Error('No internet connection. Please check your network and try again.');
+    }
+    if (typeof Api !== 'undefined' && typeof Api.request === 'function') {
+      return Api.request(action, payload, false);
+    }
+    const gasUrl = (typeof Config !== 'undefined' && Config.GAS_WEB_APP_URL) ? Config.GAS_WEB_APP_URL.trim() : '';
+    if (!gasUrl) throw new Error('Backend endpoint is not configured.');
+
+    const url = new URL(gasUrl);
+    url.searchParams.set('action', action);
+    const res = await fetch(url.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, ...payload })
+    });
+    const json = await res.json();
+    if (!res.ok || json.status === 'error') {
+      throw new Error(json.message || 'Request failed.');
+    }
+    return json.data !== undefined ? json.data : json;
+  },
+
+  // =======================================================
+  // 1. CUSTOMER LOGIN (EMAIL OTP ONLY)
+  // =======================================================
+  async handleRequestLoginOtp() {
+    this.clearBanners();
+    const input = document.getElementById('login-email-input');
+    const email = this.normalizeEmail(input?.value);
+
+    if (!this.isValidEmail(email)) {
+      this.showError('Please enter a valid registered email address.');
+      input?.focus();
       return;
     }
 
-    if (loginBtn) {
-      loginBtn.disabled = true;
-      loginBtn.innerHTML = '<span>Verifying...</span>';
-    }
-
-    sessionStorage.removeItem('scd_guard_loop');
-
-    // ROUTE 1: ADMIN
-    if (upperId === 'ADMIN@SELFCARE' || upperId.startsWith('SCDADMIN')) {
-      let adminVerified = false;
-      if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.staffLogin === 'function') {
-        try {
-          const res = await Api.staffLogin(rawId, password);
-          if (res && (res.success || res.userId) && String(res.role || '').toLowerCase() === 'admin') {
-            adminVerified = true;
-          }
-        } catch (e) {}
-      }
-      if (!adminVerified && (upperId === 'ADMIN@SELFCARE' || upperId === 'SCDADMIN01' || upperId === 'SCDADMIN') && password === 'admin@123') {
-        adminVerified = true;
-      }
-      if (!adminVerified) {
-        if (loginBtn) {
-          loginBtn.disabled = false;
-          loginBtn.innerHTML = '<span>Continue</span>';
-        }
-        this.showInlineError(errHint, 'Invalid Admin ID or Password.');
-        this.safeShowToast('Invalid Admin credentials', 'error');
-        return;
-      }
-      this.saveStaffLifetimeSession(upperId, 'admin', 'admin.html', { name: 'Selfcare Administrator' });
-      this.safeShowToast('Welcome, Selfcare Administrator!', 'success');
-      setTimeout(() => window.location.replace(this.resolveSafeRedirect('admin.html')), 350);
-      return;
-    }
-
-    // ROUTE 2: SCDTECH
-    if (upperId.startsWith('SCDTECH')) {
-      const matchedTech = await this.verifyStaffCredentials(upperId, password);
-      if (!matchedTech) {
-        if (loginBtn) {
-          loginBtn.disabled = false;
-          loginBtn.innerHTML = '<span>Continue</span>';
-        }
-        this.showInlineError(errHint, 'Invalid Home Collection ID or Password.');
-        return;
-      }
-      this.saveStaffLifetimeSession(upperId, 'technician', 'home-collection.html', matchedTech);
-      setTimeout(() => window.location.replace(this.resolveSafeRedirect('home-collection.html')), 350);
-      return;
-    }
-
-    // ROUTE 3: SCDLAB
-    if (upperId.startsWith('SCDLAB')) {
-      const matchedLab = await this.verifyStaffCredentials(upperId, password);
-      if (!matchedLab) {
-        if (loginBtn) {
-          loginBtn.disabled = false;
-          loginBtn.innerHTML = '<span>Continue</span>';
-        }
-        this.showInlineError(errHint, 'Invalid Lab Desk ID or Password.');
-        return;
-      }
-      this.saveStaffLifetimeSession(upperId, 'lab', 'technician.html', matchedLab);
-      setTimeout(() => window.location.replace(this.resolveSafeRedirect('technician.html')), 350);
-      return;
-    }
-
-    // ROUTE 4: SCDHC
-    if (upperId.startsWith('SCDHC')) {
-      const matchedHcLab = await this.verifyStaffCredentials(upperId, password);
-      if (!matchedHcLab) {
-        if (loginBtn) {
-          loginBtn.disabled = false;
-          loginBtn.innerHTML = '<span>Continue</span>';
-        }
-        this.showInlineError(errHint, 'Invalid HC Lab ID or Password.');
-        return;
-      }
-      this.saveStaffLifetimeSession(upperId, 'hclab', 'hclab.html', matchedHcLab);
-      setTimeout(() => window.location.replace(this.resolveSafeRedirect('hclab.html')), 350);
-      return;
-    }
-
-    // ROUTE 5: PATIENT LOGIN
-    const mobile = this.normalizeMobile(rawId);
-    if (!/^[6-9]\d{9}$/.test(mobile)) {
-      if (loginBtn) {
-        loginBtn.disabled = false;
-        loginBtn.innerHTML = '<span>Continue</span>';
-      }
-      this.showInlineError(errHint, 'Please enter a valid 10-digit mobile number.');
-      return;
-    }
-
+    this.setButtonLoading('btn-request-login-otp', true, 'Checking account…');
     try {
-      const famConflict = await this.checkIfInFamilyMember(mobile, 'login');
-      if (famConflict && famConflict.conflict) {
-        const msg = this.formatConflictMessage(famConflict.name);
-        if (loginBtn) {
-          loginBtn.disabled = false;
-          loginBtn.innerHTML = '<span>Continue</span>';
-        }
-        this.showInlineError(errHint, msg);
-        this.safeShowToast(msg, 'error');
+      const res = await this.apiPost('requestEmailLoginOtp', { email });
+      if (res && (res.notRegistered || res.registered === false)) {
+        this.showError('Not registered');
+        return;
+      }
+      if (res && (res.isFamilyMember || res.success === false)) {
+        this.showError(res.message || 'This email belongs to a family member profile.');
         return;
       }
 
-      const credentialsMap = this.getStoredPatientCredentials();
-      const localRecord = credentialsMap[mobile];
-      let isAuthenticated = false;
-      let serverUser = null;
-      let backendReached = false;
-      let backendErrorMsg = '';
+      this.state.loginEmail = email;
+      this.state.loginChallengeId = String(res?.challengeId || res?.otpId || '').trim();
 
-      if (navigator.onLine && typeof Api !== 'undefined') {
-        try {
-          let serverRes = null;
-          if (typeof Api.patientLogin === 'function') {
-            serverRes = await Api.patientLogin(mobile, password);
-          } else if (typeof Api.request === 'function') {
-            serverRes = await Api.request('patientLogin', { mobile, password }, false);
-          }
-          backendReached = true;
-
-          const data = (serverRes && serverRes.data && typeof serverRes.data === 'object')
-            ? { ...serverRes, ...serverRes.data }
-            : serverRes;
-
-          if (data && (data.isFamilyMember === true || data.alreadyInFamily === true || data.status === 'family_conflict')) {
-            const msg = this.formatConflictMessage(data.existingName || data.ownerName || data.name);
-            if (loginBtn) {
-              loginBtn.disabled = false;
-              loginBtn.innerHTML = '<span>Continue</span>';
-            }
-            this.showInlineError(errHint, msg);
-            this.safeShowToast(msg, 'error');
-            return;
-          }
-
-          if (data && (data.status === 'success' || data.success || data.userId)) {
-            isAuthenticated = true;
-            serverUser = data.user || data.profile || data;
-            this.savePatientCredential(mobile, password, serverUser.name, serverUser);
-          } else if (data && data.message) {
-            backendErrorMsg = String(data.message);
-          }
-        } catch (netErr) {
-          if (netErr && netErr.message && !/fetch|network|failed to load/i.test(netErr.message)) {
-            backendReached = true;
-            backendErrorMsg = netErr.message;
-          }
-        }
-      }
-
-      if (backendReached && !isAuthenticated) {
-        this.removeLocalCredential(mobile);
-        if (loginBtn) {
-          loginBtn.disabled = false;
-          loginBtn.innerHTML = '<span>Continue</span>';
-        }
-        const msg = backendErrorMsg || 'Mobile number not registered. Please sign up to create an account.';
-        this.showInlineError(errHint, msg);
-        this.safeShowToast(msg, 'error');
-        return;
-      }
-
-      if (!backendReached && localRecord && localRecord.password === password) {
-        isAuthenticated = true;
-      }
-
-      if (!isAuthenticated) {
-        if (loginBtn) {
-          loginBtn.disabled = false;
-          loginBtn.innerHTML = '<span>Continue</span>';
-        }
-        const msg = localRecord
-          ? 'Incorrect password. Please try again.'
-          : 'Mobile number not registered. Please sign up to create an account.';
-        this.showInlineError(errHint, msg);
-        this.safeShowToast(msg, 'error');
-        return;
-      }
-
-      this.finalizePatientSession(mobile, serverUser);
+      document.getElementById('login-otp-email-display').textContent = email;
+      document.getElementById('login-step-email').style.display = 'none';
+      document.getElementById('login-step-otp').style.display = 'block';
+      this.clearOtpBoxes('login');
+      this.startOtpTimers('login');
+      this.showSuccess('6-digit OTP sent to your registered email.');
+      document.querySelector('.otp-digit[data-group="login"][data-index="0"]')?.focus();
     } catch (err) {
-      if (loginBtn) {
-        loginBtn.disabled = false;
-        loginBtn.innerHTML = '<span>Continue</span>';
-      }
-      this.safeShowToast(err.message || 'Login failed. Please try again.', 'error');
+      const msg = String(err?.message || 'Unable to send OTP.');
+      this.showError(/not registered/i.test(msg) ? 'Not registered' : msg);
+    } finally {
+      this.setButtonLoading('btn-request-login-otp', false);
     }
   },
 
-  async handlePatientSignup() {
-    const nameInput = document.getElementById('signup-name-input');
-    const mobileInput = document.getElementById('signup-mobile-input');
-    const pwdInput = document.getElementById('signup-password-input');
-    const confirmInput = document.getElementById('signup-confirm-input');
-    const errHint = document.getElementById('patient-signup-error');
-    const signupBtn = document.getElementById('patient-signup-btn');
-
-    const fullName = nameInput ? nameInput.value.trim() : '';
-    const mobile = mobileInput ? this.normalizeMobile(mobileInput.value) : '';
-    const password = pwdInput ? pwdInput.value.trim() : '';
-    const confirmPwd = confirmInput ? confirmInput.value.trim() : '';
-
-    if (errHint) errHint.style.display = 'none';
-
-    if (!fullName || fullName.length < 2) {
-      this.showInlineError(errHint, 'Please enter your full name.');
-      if (nameInput) nameInput.focus();
-      return;
-    }
-
-    if (!/^[6-9]\d{9}$/.test(mobile)) {
-      this.showInlineError(errHint, 'Please enter a valid 10-digit Indian mobile number.');
-      if (mobileInput) mobileInput.focus();
-      return;
-    }
-
-    if (password.length < 4) {
-      this.showInlineError(errHint, 'Password must be at least 4 characters long.');
-      if (pwdInput) pwdInput.focus();
-      return;
-    }
-
-    if (password !== confirmPwd) {
-      this.showInlineError(errHint, 'Passwords do not match.');
-      if (confirmInput) confirmInput.focus();
-      return;
-    }
-
-    if (signupBtn) {
-      signupBtn.disabled = true;
-      signupBtn.innerHTML = '<span>Checking details...</span>';
-    }
+  async handleResendLoginOtp() {
+    if (!this.state.loginEmail) return;
+    this.clearBanners();
+    const resendBtn = document.getElementById('btn-resend-login-otp');
+    if (resendBtn) resendBtn.disabled = true;
 
     try {
-      const famConflict = await this.checkIfInFamilyMember(mobile, 'signup');
-      if (famConflict && famConflict.conflict) {
-        const msg = this.formatConflictMessage(famConflict.name);
-        if (signupBtn) {
-          signupBtn.disabled = false;
-          signupBtn.innerHTML = '<span>Create Account &amp; Continue</span>';
-        }
-        this.showInlineError(errHint, msg);
-        this.safeShowToast(msg, 'error');
+      const res = await this.apiPost('requestEmailLoginOtp', {
+        email: this.state.loginEmail,
+        resend: true
+      });
+      if (res && (res.notRegistered || res.registered === false)) {
+        this.showError('Not registered');
+        this.resetLoginToEmail();
         return;
       }
-
-      if (signupBtn) {
-        signupBtn.innerHTML = '<span>Creating Account...</span>';
-      }
-
-      let serverUser = null;
-
-      if (navigator.onLine && typeof Api !== 'undefined') {
-        try {
-          if (typeof Api.patientRegister === 'function') {
-            serverUser = await Api.patientRegister(mobile, password, fullName);
-          } else if (typeof Api.request === 'function') {
-            serverUser = await Api.request('patientRegister', {
-              name: fullName,
-              mobile,
-              password,
-              userId: `SCD_${mobile}`
-            }, false);
-          }
-
-          if (serverUser && (serverUser.isFamilyMember === true || serverUser.alreadyInFamily === true || serverUser.status === 'family_conflict')) {
-            const msg = this.formatConflictMessage(serverUser.existingName || serverUser.ownerName || serverUser.name);
-            if (signupBtn) {
-              signupBtn.disabled = false;
-              signupBtn.innerHTML = '<span>Create Account &amp; Continue</span>';
-            }
-            this.showInlineError(errHint, msg);
-            this.safeShowToast(msg, 'error');
-            return;
-          }
-        } catch (netErr) {}
-      }
-
-      this.savePatientCredential(mobile, password, fullName, serverUser);
-      this.finalizePatientSession(mobile, { ...(serverUser || {}), name: fullName });
+      this.state.loginChallengeId = String(res?.challengeId || res?.otpId || this.state.loginChallengeId || '').trim();
+      this.clearOtpBoxes('login');
+      this.startOtpTimers('login');
+      this.showSuccess('A new 6-digit OTP has been sent.');
     } catch (err) {
-      if (signupBtn) {
-        signupBtn.disabled = false;
-        signupBtn.innerHTML = '<span>Create Account &amp; Continue</span>';
-      }
-      this.showInlineError(errHint, err.message || 'Registration failed. Please try again.');
+      this.showError(err?.message || 'Could not resend OTP.');
+      this.startOtpTimers('login');
     }
   },
 
-  performManualLogout() {
+  async handleVerifyLoginOtp() {
+    this.clearBanners();
+    const otp = this.syncOtpHidden('login');
+    if (!/^\d{6}$/.test(otp)) {
+      this.showError('Please enter the 6-digit OTP sent to your email.');
+      return;
+    }
+
+    this.setButtonLoading('btn-verify-login-otp', true, 'Verifying OTP…');
     try {
-      const currentUser = localStorage.getItem('selfcare_active_user');
-      if (currentUser) {
-        const activeCart = localStorage.getItem('selfcare_cart');
-        if (activeCart) localStorage.setItem(`selfcare_cart_${currentUser}`, activeCart);
+      const res = await this.apiPost('verifyEmailLoginOtp', {
+        email: this.state.loginEmail,
+        challengeId: this.state.loginChallengeId,
+        otp
+      });
+
+      const token = String(res?.sessionToken || res?.token || '').trim();
+      if (!token) throw new Error('Invalid session response from server.');
+
+      if (typeof Auth !== 'undefined' && typeof Auth.saveSessionToken === 'function') {
+        Auth.saveSessionToken(token, {
+          accountType: res.accountType || 'CUSTOMER',
+          scope: res.scope || 'MAIN',
+          role: res.role || 'customer'
+        });
       }
-    } catch (e) {}
 
-    [
-      'selfcare_active_user',
-      'selfcare_user_role',
-      'selfcare_auth_token',
-      'selfcare_staff_session',
-      'selfcare_active_tech',
-      'selfcare_active_technician',
-      'selfcare_active_hclab',
-      'selfcare_captain_session',
-      'selfcare_tech_workspace',
-      'selfcare_cart',
-      'cart',
-      'selfcare_customer_profile',
-      'selfcare_permanent_user',
-      'selfcare_family_members',
-      'selfcare_active_addon_booking_id',
-      'selfcare_active_addon_booking_data',
-      'scd_pending_share_url'
-    ].forEach(k => localStorage.removeItem(k));
-    sessionStorage.removeItem('scd_guard_loop');
+      this.showSuccess('Signed in securely. Redirecting…');
+      const target = this.resolveRedirectForSession({
+        authenticated: true,
+        accountType: 'CUSTOMER',
+        role: 'customer'
+      });
+      setTimeout(() => this.safeReplace(target), 250);
+    } catch (err) {
+      this.showError(err?.message || 'OTP verification failed.');
+    } finally {
+      this.setButtonLoading('btn-verify-login-otp', false);
+    }
+  },
 
-    this.safeShowToast('You have been logged out securely.', 'info');
+  // =======================================================
+  // 2. CUSTOMER SIGN UP (STRICT FIELD ORDER + EMAIL OTP)
+  // =======================================================
+  async handleRequestSignupOtp() {
+    this.clearBanners();
+
+    const name = String(document.getElementById('signup-name-input')?.value || '').trim();
+    const dob = String(document.getElementById('signup-dob-input')?.value || '').trim();
+    this.handleDobChange(dob);
+    const age = String(document.getElementById('signup-age-input')?.value || '').trim();
+    const gender = String(document.getElementById('signup-gender-select')?.value || '').trim();
+    const mobile = String(document.getElementById('signup-mobile-input')?.value || '').replace(/\D/g, '').slice(-10);
+    const email = this.normalizeEmail(document.getElementById('signup-email-input')?.value);
+
+    if (name.length < 2) {
+      this.showError('Please enter your full name.');
+      document.getElementById('signup-name-input')?.focus();
+      return;
+    }
+    if (!dob || age === '' || Number(age) < 0 || Number(age) > 125) {
+      this.showError('Please enter a valid Date of Birth.');
+      document.getElementById('signup-dob-input')?.focus();
+      return;
+    }
+    if (!gender) {
+      this.showError('Please select your gender.');
+      document.getElementById('signup-gender-select')?.focus();
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(mobile)) {
+      this.showError('Please enter a valid 10-digit Indian mobile number.');
+      document.getElementById('signup-mobile-input')?.focus();
+      return;
+    }
+    if (!this.isValidEmail(email)) {
+      this.showError('Please enter a valid email address.');
+      document.getElementById('signup-email-input')?.focus();
+      return;
+    }
+
+    const payload = { name, dob, age: Number(age), gender, mobile, email };
+
+    this.setButtonLoading('btn-request-signup-otp', true, 'Sending OTP…');
+    try {
+      const res = await this.apiPost('requestSignupEmailOtp', payload);
+      this.state.signupPayload = payload;
+      this.state.signupChallengeId = String(res?.challengeId || res?.otpId || '').trim();
+
+      document.getElementById('signup-otp-email-display').textContent = email;
+      document.getElementById('signup-step-form').style.display = 'none';
+      document.getElementById('signup-step-otp').style.display = 'block';
+      this.clearOtpBoxes('signup');
+      this.startOtpTimers('signup');
+      this.showSuccess(
+        res?.isFamilyUpgrade
+          ? 'Family profile found — verification OTP sent to migrate your history.'
+          : 'Verification OTP sent to your email.'
+      );
+      document.querySelector('.otp-digit[data-group="signup"][data-index="0"]')?.focus();
+    } catch (err) {
+      this.showError(err?.message || 'Unable to send verification OTP.');
+    } finally {
+      this.setButtonLoading('btn-request-signup-otp', false);
+    }
+  },
+
+  async handleResendSignupOtp() {
+    if (!this.state.signupPayload) return;
+    this.clearBanners();
+    const resendBtn = document.getElementById('btn-resend-signup-otp');
+    if (resendBtn) resendBtn.disabled = true;
+
+    try {
+      const res = await this.apiPost('requestSignupEmailOtp', {
+        ...this.state.signupPayload,
+        resend: true
+      });
+      this.state.signupChallengeId = String(res?.challengeId || res?.otpId || this.state.signupChallengeId || '').trim();
+      this.clearOtpBoxes('signup');
+      this.startOtpTimers('signup');
+      this.showSuccess('A new verification OTP has been sent.');
+    } catch (err) {
+      this.showError(err?.message || 'Could not resend verification OTP.');
+      this.startOtpTimers('signup');
+    }
+  },
+
+  async handleVerifySignupOtp() {
+    this.clearBanners();
+    const otp = this.syncOtpHidden('signup');
+    if (!/^\d{6}$/.test(otp)) {
+      this.showError('Please enter the 6-digit verification OTP.');
+      return;
+    }
+    if (!this.state.signupPayload) {
+      this.resetSignupToForm();
+      this.showError('Signup session expired. Please enter your details again.');
+      return;
+    }
+
+    this.setButtonLoading('btn-verify-signup-otp', true, 'Creating account…');
+    try {
+      const res = await this.apiPost('verifySignupEmailOtp', {
+        ...this.state.signupPayload,
+        challengeId: this.state.signupChallengeId,
+        otp
+      });
+
+      const token = String(res?.sessionToken || res?.token || '').trim();
+      if (!token) throw new Error('Account created, but session token was missing.');
+
+      if (typeof Auth !== 'undefined' && typeof Auth.saveSessionToken === 'function') {
+        Auth.saveSessionToken(token, {
+          accountType: 'CUSTOMER',
+          scope: 'MAIN',
+          role: 'customer'
+        });
+      }
+
+      this.showSuccess(
+        res?.upgradedFromFamily
+          ? 'Account upgraded & existing bookings/reports migrated. Redirecting…'
+          : 'Account verified and created. Redirecting…'
+      );
+      setTimeout(() => this.safeReplace('customer.html'), 450);
+    } catch (err) {
+      this.showError(err?.message || 'Verification failed.');
+    } finally {
+      this.setButtonLoading('btn-verify-signup-otp', false);
+    }
+  },
+
+  // =======================================================
+  // 3. STAFF LOGIN, FORGOT PASSWORD & RESET PASSWORD
+  // =======================================================
+  async handleStaffLogin() {
+    this.clearBanners();
+    const role = String(document.getElementById('staff-role-select')?.value || '').trim();
+    const userId = String(document.getElementById('staff-id-input')?.value || '').trim().toUpperCase();
+    const password = String(document.getElementById('staff-password-input')?.value || '');
+
+    if (!role || !userId || !password) {
+      this.showError('Please select a role and enter both User ID and Password.');
+      return;
+    }
+
+    this.setButtonLoading('btn-staff-login', true, 'Signing in…');
+    try {
+      const res = await this.apiPost('staffLogin', {
+        role,
+        userId,
+        id: userId,
+        password
+      });
+
+      const token = String(res?.sessionToken || res?.token || '').trim();
+      if (!token) throw new Error('Invalid staff session response.');
+
+      const resolvedRole = String(res?.role || role).toLowerCase();
+      if (typeof Auth !== 'undefined' && typeof Auth.saveSessionToken === 'function') {
+        Auth.saveSessionToken(token, {
+          accountType: 'STAFF',
+          scope: 'STAFF',
+          role: resolvedRole
+        });
+      }
+
+      const target = this.resolveRedirectForSession({
+        authenticated: true,
+        accountType: 'STAFF',
+        role: resolvedRole
+      });
+      this.showSuccess('Staff authenticated. Opening workspace…');
+      setTimeout(() => this.safeReplace(target), 250);
+    } catch (err) {
+      this.showError(err?.message || 'Invalid staff credentials.');
+    } finally {
+      this.setButtonLoading('btn-staff-login', false);
+    }
+  },
+
+  async handleForgotPassword() {
+    this.clearBanners();
+    const userId = String(document.getElementById('forgot-id-input')?.value || '').trim().toUpperCase();
+    const email = this.normalizeEmail(document.getElementById('forgot-email-input')?.value);
+
+    if (!userId || !this.isValidEmail(email)) {
+      this.showError('Please enter your Staff User ID and registered email address.');
+      return;
+    }
+
+    this.setButtonLoading('btn-forgot-password', true, 'Sending link…');
+    try {
+      await this.apiPost('requestStaffPasswordReset', { userId, email });
+      this.showSuccess('If the User ID and email match an active staff account, an expiring reset link has been sent.');
+    } catch (err) {
+      this.showError(err?.message || 'Could not process password reset request.');
+    } finally {
+      this.setButtonLoading('btn-forgot-password', false);
+    }
+  },
+
+  async handleResetPassword() {
+    this.clearBanners();
+    const newPassword = String(document.getElementById('reset-new-password')?.value || '');
+    const confirmPassword = String(document.getElementById('reset-confirm-password')?.value || '');
+
+    if (!this.state.resetToken) {
+      this.showError('Reset token is missing or expired. Please request a new reset link.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      this.showError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      this.showError('Passwords do not match.');
+      return;
+    }
+
+    this.setButtonLoading('btn-reset-password', true, 'Updating password…');
+    try {
+      await this.apiPost('resetStaffPassword', {
+        token: this.state.resetToken,
+        newPassword
+      });
+      this.showSuccess('Password updated successfully. Redirecting to login…');
+      this.state.resetToken = '';
+      this.cleanUrlQuery();
+      setTimeout(() => {
+        const portalToggle = document.getElementById('portal-toggle');
+        if (portalToggle) portalToggle.style.display = 'grid';
+        this.switchPortal('staff');
+        this.showSuccess('Password updated. Please sign in with your new password.');
+      }, 900);
+    } catch (err) {
+      this.showError(err?.message || 'Unable to reset password.');
+    } finally {
+      this.setButtonLoading('btn-reset-password', false);
+    }
+  },
+
+  async performManualLogout(redirect = true) {
+    this.stopOtpTimers('login');
+    this.stopOtpTimers('signup');
+    if (typeof Auth !== 'undefined' && typeof Auth.logout === 'function') {
+      await Auth.logout({ redirect });
+    }
   }
 };
 
