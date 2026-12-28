@@ -1,12 +1,12 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v26.8.1
+ * Selfcare Diagnostics - Service Worker v27.0.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
  * - Same-house household grouping in background order polling (Primary ₹200/₹300 + Extra Patient ₹50)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
- * - Network-First fresh fetch for auth.js, bookings.js, api.js, home-collection.js, technician.js & Festival assets
+ * - Strict Network-First (no-store) for login.html, index.html, auth.js, login.js, login.css & api.js
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '26.8.1';
+const CACHE_VERSION = '27.0.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -32,9 +32,6 @@ const BG_RING_INTERVAL_MS = 2500;
 const BG_POLL_TIMEOUT_MS = 8000;
 
 const ASSETS_TO_CACHE = [
-  './',
-  './index.html',
-  './login.html',
   './customer.html',
   './tests.html',
   './packages.html',
@@ -59,7 +56,6 @@ const ASSETS_TO_CACHE = [
   './assets/css/components.css',
   './assets/css/responsive.css',
   './assets/css/festival.css',
-  './assets/css/login.css',
   './assets/css/customer.css',
   './assets/css/tests.css',
   './assets/css/packages.css',
@@ -79,10 +75,7 @@ const ASSETS_TO_CACHE = [
   './assets/css/blood.css',
   './assets/js/config.js',
   './assets/js/festival-theme.js',
-  './assets/js/login.js',
-  './assets/js/api.js',
   './assets/js/utils.js',
-  './assets/js/auth.js',
   './assets/js/ai-assistant.js',
   './assets/js/offline-db.js',
   './assets/js/offline-sync.js',
@@ -733,6 +726,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const isAuthRouteOrAsset =
+    url.pathname.endsWith('/login.html') ||
+    url.pathname.endsWith('/index.html') ||
+    url.pathname === '/' ||
+    url.pathname.endsWith('/auth.js') ||
+    url.pathname.endsWith('/login.js') ||
+    url.pathname.endsWith('/login.css') ||
+    url.pathname.endsWith('/api.js');
+
+  if (isAuthRouteOrAsset) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-store' }).catch(() => {
+        return new Response('Authentication requires an active network connection.', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+      })
+    );
+    return;
+  }
+
   const isLocalDev = Boolean(
     url.hostname === 'localhost' ||
     url.hostname === '127.0.0.1' ||
@@ -748,76 +762,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (
-    url.pathname.endsWith('/auth.js') ||
-    url.pathname.endsWith('/festival.css') ||
-    url.pathname.endsWith('/festival-theme.js') ||
-    url.pathname.endsWith('/login.css') ||
-    url.pathname.endsWith('/login.js') ||
-    url.pathname.endsWith('/profile.js') ||
-    url.pathname.endsWith('/technician.js') ||
-    url.pathname.endsWith('/technician.css') ||
-    url.pathname.endsWith('/home-collection.js') ||
-    url.pathname.endsWith('/home-collection.css') ||
-    url.pathname.endsWith('/hclab.js') ||
-    url.pathname.endsWith('/wallet.js') ||
-    url.pathname.endsWith('/wallet.css') ||
-    url.pathname.endsWith('/ild.js') ||
-    url.pathname.endsWith('/ild.css') ||
-    url.pathname.endsWith('/newbookings.js') ||
-    url.pathname.endsWith('/newbookings.css') ||
-    url.pathname.endsWith('/pdf.js') ||
-    url.pathname.endsWith('/pdf.css') ||
-    url.pathname.endsWith('/bookings.js') ||
-    url.pathname.endsWith('/customer.js') ||
-    url.pathname.endsWith('/cart.js') ||
-    url.pathname.endsWith('/blood.js') ||
-    url.pathname.endsWith('/app.js') ||
-    url.pathname.endsWith('/api.js') ||
-    url.pathname.endsWith('/utils.js') ||
-    url.pathname.endsWith('/admin.js')
-  ) {
-    event.respondWith(
-      fetch(event.request, { cache: 'no-cache' })
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return networkResponse;
-        })
-        .catch(() => caches.match(event.request, { ignoreSearch: true }))
-    );
-    return;
-  }
-
-  if (
-    event.request.destination === 'script' ||
-    event.request.destination === 'style' ||
-    url.pathname.endsWith('.js') ||
-    url.pathname.endsWith('.css')
-  ) {
-    event.respondWith(
-      caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
-        const fetchPromise = fetch(event.request, { cache: 'no-cache' })
-          .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
-              const clone = networkResponse.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-            }
-            return networkResponse;
-          })
-          .catch(() => cachedResponse);
-        return cachedResponse || fetchPromise;
-      })
-    );
-    return;
-  }
-
-  if (
     event.request.destination === 'document' ||
-    url.pathname.endsWith('.html') ||
-    url.pathname === '/' ||
-    url.pathname.endsWith('/')
+    url.pathname.endsWith('.html')
   ) {
     event.respondWith(
       fetch(event.request, { cache: 'no-cache' })
@@ -831,10 +777,7 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => {
           const cachedDirect = await caches.match(event.request, { ignoreSearch: true });
           if (cachedDirect) return cachedDirect;
-          const cleanPath = url.pathname.split('/').pop() || 'customer.html';
-          const matchedShell = await caches.match(`./${cleanPath}`, { ignoreSearch: true });
-          if (matchedShell) return matchedShell;
-          return (await caches.match('./customer.html')) || (await caches.match('./index.html'));
+          return caches.match('./customer.html');
         })
     );
     return;
@@ -842,7 +785,7 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request).then((networkResponse) => {
+      const fetchPromise = fetch(event.request, { cache: 'no-cache' }).then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const responseClone = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));

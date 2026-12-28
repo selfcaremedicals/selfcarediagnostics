@@ -15,22 +15,28 @@
   <link rel="stylesheet" href="assets/css/global.css?v=8.4.0">
   <link rel="stylesheet" href="assets/css/components.css?v=8.4.0">
   <link rel="stylesheet" href="assets/css/responsive.css?v=8.4.0">
-  <link rel="stylesheet" href="assets/css/login.css?v=10.3.2">
+  <link rel="stylesheet" href="assets/css/login.css?v=11.0.0">
   <link rel="stylesheet" href="assets/css/festival.css?v=2.2.0">
 </head>
-<body>
+<body class="auth-body">
 
-  <div class="auth-shell">
+  <!-- Zero-Flash Auth Verification Curtain -->
+  <div id="auth-boot-curtain" class="auth-boot-curtain" aria-live="polite" aria-busy="true">
+    <div class="boot-spinner" aria-hidden="true"></div>
+    <p class="boot-text">Verifying secure session…</p>
+  </div>
 
-    <!-- LEFT: Brand Authority Panel (Visible on Desktop/Tablet, Compact Header on Mobile) -->
-    <aside class="brand-panel">
+  <div class="auth-shell" id="auth-shell" style="visibility: hidden;">
+
+    <!-- LEFT: Brand Authority Panel (Desktop/Tablet Split, Compact Header on Mobile) -->
+    <aside class="brand-panel" aria-label="Selfcare Diagnostics Trust Information">
       <div class="brand-panel-inner">
         <div class="brand-logo-wrap">
           <img
             src="assets/images/logo.png"
             alt="Selfcare Diagnostics"
             class="brand-logo"
-            onerror="this.style.display='none'; this.nextElementSibling.style.display='block';"
+            onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';"
           >
           <div class="brand-logo-fallback" style="display:none;">
             <span class="logo-main">SELFCARE</span>
@@ -40,24 +46,45 @@
 
         <div class="brand-hero">
           <div class="nabl-chip">
-            <span class="chip-dot"></span>
-            <span>NABL Accredited • Chennai</span>
+            <span class="chip-dot" aria-hidden="true"></span>
+            <span>NABL Accredited • Vettuvankeni, Chennai</span>
           </div>
           <h1>Precision diagnostics,<br>delivered to your doorstep.</h1>
-          <p>Book blood tests, manage family health profiles, and download verified lab reports in one secure place.</p>
+          <p>Passwordless Email OTP access to book blood tests, manage isolated family health profiles, and download verified lab reports safely.</p>
+        </div>
+
+        <div class="brand-glass-card">
+          <div class="glass-row">
+            <span class="glass-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </span>
+            <div>
+              <strong>Zero-Password Security</strong>
+              <span>6-digit expiring Email OTP with isolated account sessions</span>
+            </div>
+          </div>
+          <div class="glass-row">
+            <span class="glass-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            </span>
+            <div>
+              <strong>Strict Family Privacy</strong>
+              <span>Family members see only their own profile &amp; lab history</span>
+            </div>
+          </div>
         </div>
 
         <div class="brand-metrics">
           <div class="metric-item">
             <strong>100%</strong>
-            <span>Secure Reports</span>
+            <span>Verified Reports</span>
           </div>
-          <div class="metric-divider"></div>
+          <div class="metric-divider" aria-hidden="true"></div>
           <div class="metric-item">
             <strong>5.0 ★</strong>
             <span>Google Rated</span>
           </div>
-          <div class="metric-divider"></div>
+          <div class="metric-divider" aria-hidden="true"></div>
           <div class="metric-item">
             <strong>Home</strong>
             <span>Sample Pickup</span>
@@ -66,165 +93,478 @@
       </div>
     </aside>
 
-    <!-- RIGHT: Clean Minimal Authentication Stage -->
+    <!-- RIGHT: Focused Authentication Stage -->
     <main class="auth-stage">
-      <div class="auth-box">
+      <div class="auth-box" role="region" aria-label="Authentication Portal">
 
-        <!-- Segmented Tab Switch -->
-        <div class="patient-subtabs-wrap" id="patient-subtabs-wrap" role="tablist">
-          <div class="subtab-slider" id="subtab-slider"></div>
-          <button type="button" role="tab" class="subtab-btn active" id="subtab-patient-login" onclick="LoginPage.switchPatientMode('login')">
-            Login
+        <!-- Portal Switcher: Customer vs Staff -->
+        <div class="portal-toggle" id="portal-toggle" role="tablist" aria-label="Select portal">
+          <button
+            type="button"
+            role="tab"
+            id="portal-tab-customer"
+            class="portal-pill active"
+            aria-selected="true"
+            onclick="LoginPage.switchPortal('customer')"
+          >
+            Customer
           </button>
-          <button type="button" role="tab" class="subtab-btn" id="subtab-patient-signup" onclick="LoginPage.switchPatientMode('signup')">
+          <button
+            type="button"
+            role="tab"
+            id="portal-tab-staff"
+            class="portal-pill"
+            aria-selected="false"
+            onclick="LoginPage.switchPortal('staff')"
+          >
+            Staff Portal
+          </button>
+        </div>
+
+        <!-- Customer Segmented Sub-tabs: Login vs Sign Up -->
+        <div class="patient-subtabs-wrap" id="patient-subtabs-wrap" role="tablist" aria-label="Customer authentication mode">
+          <div class="subtab-slider" id="subtab-slider" aria-hidden="true"></div>
+          <button
+            type="button"
+            role="tab"
+            class="subtab-btn active"
+            id="subtab-patient-login"
+            aria-selected="true"
+            onclick="LoginPage.switchCustomerMode('login')"
+          >
+            Email Login
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="subtab-btn"
+            id="subtab-patient-signup"
+            aria-selected="false"
+            onclick="LoginPage.switchCustomerMode('signup')"
+          >
             Sign Up
           </button>
         </div>
 
-        <!-- VIEW 1: LOGIN -->
-        <section id="view-patient-login" class="auth-panel is-active">
+        <!-- Global Status Banners (Accessible) -->
+        <div class="status-banner is-error" id="auth-error-banner" role="alert" aria-live="assertive" style="display: none;"></div>
+        <div class="status-banner is-success" id="auth-success-banner" role="status" aria-live="polite" style="display: none;"></div>
+
+        <!-- =======================================================
+             VIEW 1: CUSTOMER LOGIN (EMAIL OTP ONLY)
+             ======================================================= -->
+        <section id="view-customer-login" class="auth-panel is-active" aria-labelledby="heading-customer-login">
           <div class="panel-head">
-            <h2>Sign in to your account</h2>
-            <p>Enter your registered mobile number or staff ID</p>
+            <h2 id="heading-customer-login">Sign in with Email OTP</h2>
+            <p>Enter your registered email address. Works for main accounts and family members.</p>
+          </div>
+
+          <!-- Step 1: Registered Email -->
+          <div id="login-step-email">
+            <div class="form-group">
+              <label for="login-email-input">Registered Email Address</label>
+              <div class="field-wrap">
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                </span>
+                <input
+                  type="email"
+                  id="login-email-input"
+                  placeholder="name@example.com"
+                  autocomplete="email"
+                  inputmode="email"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  onkeydown="if(event.key==='Enter') LoginPage.handleRequestLoginOtp()"
+                >
+              </div>
+            </div>
+
+            <button type="button" class="primary-btn" id="btn-request-login-otp" onclick="LoginPage.handleRequestLoginOtp()">
+              <span>Send 6-Digit OTP</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
+          </div>
+
+          <!-- Step 2: 6-Digit OTP Verification -->
+          <div id="login-step-otp" style="display: none;">
+            <div class="otp-meta-bar">
+              <span>Code sent to <strong id="login-otp-email-display"></strong></span>
+              <button type="button" class="inline-link-btn" onclick="LoginPage.resetLoginToEmail()">Change</button>
+            </div>
+
+            <div class="form-group">
+              <label for="login-otp-input">Enter 6-Digit OTP</label>
+              <div class="otp-box-row" id="login-otp-boxes">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="OTP digit 1" data-group="login" data-index="0">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="OTP digit 2" data-group="login" data-index="1">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="OTP digit 3" data-group="login" data-index="2">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="OTP digit 4" data-group="login" data-index="3">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="OTP digit 5" data-group="login" data-index="4">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="OTP digit 6" data-group="login" data-index="5">
+              </div>
+              <input type="hidden" id="login-otp-input">
+            </div>
+
+            <button type="button" class="primary-btn" id="btn-verify-login-otp" onclick="LoginPage.handleVerifyLoginOtp()">
+              <span>Verify &amp; Sign In</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+            </button>
+
+            <div class="resend-row">
+              <span class="otp-expiry-note" id="login-otp-expiry">Expires in 05:00</span>
+              <button type="button" class="link-btn" id="btn-resend-login-otp" disabled onclick="LoginPage.handleResendLoginOtp()">
+                Resend in <span id="login-resend-timer">60</span>s
+              </button>
+            </div>
+          </div>
+
+          <p class="switch-line">
+            New to Selfcare?
+            <button type="button" class="link-btn" onclick="LoginPage.switchCustomerMode('signup')">Create an account</button>
+          </p>
+        </section>
+
+        <!-- =======================================================
+             VIEW 2: CUSTOMER SIGN UP (STRICT FIELD ORDER + OTP)
+             Name -> DOB -> Age (auto, read-only) -> Gender -> Mobile (+91) -> Email
+             ======================================================= -->
+        <section id="view-customer-signup" class="auth-panel" style="display: none;" aria-labelledby="heading-customer-signup">
+          <div class="panel-head">
+            <h2 id="heading-customer-signup">Create customer account</h2>
+            <p>All fields are mandatory. Verify your email to activate your account.</p>
+          </div>
+
+          <!-- Step 1: Mandatory Registration Details -->
+          <div id="signup-step-form">
+            <!-- 1. Name -->
+            <div class="form-group">
+              <label for="signup-name-input">Full Name <span class="req">*</span></label>
+              <div class="field-wrap">
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </span>
+                <input
+                  type="text"
+                  id="signup-name-input"
+                  placeholder="Enter your full name"
+                  autocomplete="name"
+                  required
+                >
+              </div>
+            </div>
+
+            <!-- 2. Date of Birth & 3. Age (auto-calculated, read-only) -->
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="signup-dob-input">Date of Birth <span class="req">*</span></label>
+                <div class="field-wrap">
+                  <input
+                    type="date"
+                    id="signup-dob-input"
+                    autocomplete="bday"
+                    required
+                    onchange="LoginPage.handleDobChange(this.value)"
+                    oninput="LoginPage.handleDobChange(this.value)"
+                  >
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="signup-age-input">Age <span class="auto-tag">Auto</span></label>
+                <div class="field-wrap is-readonly">
+                  <input
+                    type="text"
+                    id="signup-age-input"
+                    placeholder="—"
+                    readonly
+                    tabindex="-1"
+                    aria-readonly="true"
+                  >
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Gender -->
+            <div class="form-group">
+              <label for="signup-gender-select">Gender <span class="req">*</span></label>
+              <div class="field-wrap">
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+                </span>
+                <select id="signup-gender-select" required>
+                  <option value="" disabled selected>Select gender</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 5. Mobile Number (+91) -->
+            <div class="form-group">
+              <label for="signup-mobile-input">Mobile Number <span class="req">*</span></label>
+              <div class="field-wrap phone-wrap">
+                <span class="country-code">+91</span>
+                <input
+                  type="tel"
+                  id="signup-mobile-input"
+                  placeholder="10-digit mobile number"
+                  maxlength="10"
+                  autocomplete="tel-national"
+                  inputmode="numeric"
+                  pattern="[0-9]*"
+                  required
+                  oninput="LoginPage.validateMobileInput(this)"
+                >
+              </div>
+            </div>
+
+            <!-- 6. Email -->
+            <div class="form-group">
+              <label for="signup-email-input">Email Address <span class="req">*</span></label>
+              <div class="field-wrap">
+                <span class="field-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                </span>
+                <input
+                  type="email"
+                  id="signup-email-input"
+                  placeholder="name@example.com"
+                  autocomplete="email"
+                  inputmode="email"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  required
+                  onkeydown="if(event.key==='Enter') LoginPage.handleRequestSignupOtp()"
+                >
+              </div>
+            </div>
+
+            <button type="button" class="primary-btn" id="btn-request-signup-otp" onclick="LoginPage.handleRequestSignupOtp()">
+              <span>Send Verification OTP</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
+          </div>
+
+          <!-- Step 2: Signup Email OTP Verification -->
+          <div id="signup-step-otp" style="display: none;">
+            <div class="otp-meta-bar">
+              <span>Verify email: <strong id="signup-otp-email-display"></strong></span>
+              <button type="button" class="inline-link-btn" onclick="LoginPage.resetSignupToForm()">Edit details</button>
+            </div>
+
+            <div class="form-group">
+              <label for="signup-otp-input">Enter 6-Digit OTP</label>
+              <div class="otp-box-row" id="signup-otp-boxes">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="Signup OTP digit 1" data-group="signup" data-index="0">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="Signup OTP digit 2" data-group="signup" data-index="1">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="Signup OTP digit 3" data-group="signup" data-index="2">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="Signup OTP digit 4" data-group="signup" data-index="3">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="Signup OTP digit 5" data-group="signup" data-index="4">
+                <input type="text" class="otp-digit" inputmode="numeric" maxlength="1" pattern="[0-9]*" aria-label="Signup OTP digit 6" data-group="signup" data-index="5">
+              </div>
+              <input type="hidden" id="signup-otp-input">
+            </div>
+
+            <button type="button" class="primary-btn" id="btn-verify-signup-otp" onclick="LoginPage.handleVerifySignupOtp()">
+              <span>Verify &amp; Create Account</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+            </button>
+
+            <div class="resend-row">
+              <span class="otp-expiry-note" id="signup-otp-expiry">Expires in 05:00</span>
+              <button type="button" class="link-btn" id="btn-resend-signup-otp" disabled onclick="LoginPage.handleResendSignupOtp()">
+                Resend in <span id="signup-resend-timer">60</span>s
+              </button>
+            </div>
+          </div>
+
+          <p class="switch-line">
+            Already registered?
+            <button type="button" class="link-btn" onclick="LoginPage.switchCustomerMode('login')">Sign in here</button>
+          </p>
+        </section>
+
+        <!-- =======================================================
+             VIEW 3: STAFF LOGIN (Role + User ID + Password)
+             ======================================================= -->
+        <section id="view-staff-login" class="auth-panel" style="display: none;" aria-labelledby="heading-staff-login">
+          <div class="panel-head">
+            <h2 id="heading-staff-login">Staff Portal Sign In</h2>
+            <p>Select your role and enter your assigned credentials.</p>
           </div>
 
           <div class="form-group">
-            <label for="mobile-number-input">Mobile Number / User ID</label>
+            <label for="staff-role-select">Staff Role <span class="req">*</span></label>
             <div class="field-wrap">
               <span class="field-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </span>
+              <select id="staff-role-select" required>
+                <option value="admin">Admin (SCDADMIN)</option>
+                <option value="technician">Lab Desk Technician (SCDLAB)</option>
+                <option value="homeCollection">Home Collection Captain (SCDTECH)</option>
+                <option value="hclab">HC Lab Staff (SCDHC)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="staff-id-input">User ID <span class="req">*</span></label>
+            <div class="field-wrap">
+              <span class="field-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M15 8h2M15 12h2M7 16h10"/></svg>
               </span>
               <input
                 type="text"
-                id="mobile-number-input"
-                placeholder="10-digit mobile or ID"
+                id="staff-id-input"
+                placeholder="e.g. SCDTECH001"
                 autocomplete="username"
-                oninput="LoginPage.handleUnifiedIdInput(this)"
+                autocapitalize="characters"
+                spellcheck="false"
+                required
               >
             </div>
           </div>
 
           <div class="form-group">
-            <label for="patient-password-input">Password</label>
+            <div class="label-row">
+              <label for="staff-password-input">Password <span class="req">*</span></label>
+              <button type="button" class="inline-link-btn" onclick="LoginPage.openForgotPassword()">Forgot password?</button>
+            </div>
             <div class="field-wrap">
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               </span>
               <input
                 type="password"
-                id="patient-password-input"
-                placeholder="Enter your password"
+                id="staff-password-input"
+                placeholder="Enter staff password"
                 autocomplete="current-password"
-                onkeydown="if(event.key==='Enter') LoginPage.handleUnifiedLogin()"
+                required
+                onkeydown="if(event.key==='Enter') LoginPage.handleStaffLogin()"
               >
-              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('patient-password-input', this)">Show</button>
+              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('staff-password-input', this)">Show</button>
             </div>
-            <div class="error-banner" id="patient-login-error" style="display: none;" role="alert"></div>
           </div>
 
-          <button type="button" class="primary-btn" id="patient-login-btn" onclick="LoginPage.handleUnifiedLogin()">
-            <span>Continue</span>
+          <button type="button" class="primary-btn" id="btn-staff-login" onclick="LoginPage.handleStaffLogin()">
+            <span>Sign In to Workspace</span>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
           </button>
-
-          <p class="switch-line">
-            New to Selfcare?
-            <button type="button" class="link-btn" onclick="LoginPage.switchPatientMode('signup')">Create an account</button>
-          </p>
         </section>
 
-        <!-- VIEW 2: SIGN UP -->
-        <section id="view-patient-signup" class="auth-panel" style="display: none;">
+        <!-- =======================================================
+             VIEW 4: STAFF FORGOT PASSWORD (User ID + Email)
+             ======================================================= -->
+        <section id="view-forgot-password" class="auth-panel" style="display: none;" aria-labelledby="heading-forgot-password">
           <div class="panel-head">
-            <h2>Create customer account</h2>
-            <p>One-time setup for lifetime bookings &amp; reports</p>
+            <h2 id="heading-forgot-password">Reset staff password</h2>
+            <p>Enter your User ID and registered email to receive an expiring reset link.</p>
           </div>
 
           <div class="form-group">
-            <label for="signup-name-input">Full Name *</label>
+            <label for="forgot-id-input">Staff User ID <span class="req">*</span></label>
             <div class="field-wrap">
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               </span>
               <input
                 type="text"
-                id="signup-name-input"
-                placeholder="Enter your full name"
-                autocomplete="name"
+                id="forgot-id-input"
+                placeholder="e.g. SCDTECH001"
+                autocapitalize="characters"
+                spellcheck="false"
+                required
               >
             </div>
           </div>
 
           <div class="form-group">
-            <label for="signup-mobile-input">Mobile Number *</label>
-            <div class="field-wrap phone-wrap">
-              <span class="country-code">+91</span>
+            <label for="forgot-email-input">Registered Email <span class="req">*</span></label>
+            <div class="field-wrap">
+              <span class="field-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+              </span>
               <input
-                type="tel"
-                id="signup-mobile-input"
-                placeholder="10-digit mobile number"
-                maxlength="10"
-                autocomplete="tel"
-                inputmode="numeric"
-                pattern="[0-9]*"
-                oninput="LoginPage.validateMobileInput(this)"
+                type="email"
+                id="forgot-email-input"
+                placeholder="staff@selfcarediagnostics.in"
+                autocomplete="email"
+                inputmode="email"
+                required
+                onkeydown="if(event.key==='Enter') LoginPage.handleForgotPassword()"
               >
             </div>
           </div>
 
+          <button type="button" class="primary-btn" id="btn-forgot-password" onclick="LoginPage.handleForgotPassword()">
+            <span>Send Reset Link</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+
+          <p class="switch-line">
+            Remembered your password?
+            <button type="button" class="link-btn" onclick="LoginPage.switchPortal('staff')">Back to Staff Login</button>
+          </p>
+        </section>
+
+        <!-- =======================================================
+             VIEW 5: RESET PASSWORD (From Email Reset Link Token)
+             ======================================================= -->
+        <section id="view-reset-password" class="auth-panel" style="display: none;" aria-labelledby="heading-reset-password">
+          <div class="panel-head">
+            <h2 id="heading-reset-password">Set new password</h2>
+            <p>Create a strong new password for your staff account.</p>
+          </div>
+
           <div class="form-group">
-            <label for="signup-password-input">Create Password *</label>
+            <label for="reset-new-password">New Password <span class="req">*</span></label>
             <div class="field-wrap">
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               </span>
               <input
                 type="password"
-                id="signup-password-input"
-                placeholder="Minimum 4 characters"
+                id="reset-new-password"
+                placeholder="Minimum 6 characters"
                 autocomplete="new-password"
-                oninput="LoginPage.checkPasswordMatch()"
+                required
               >
-              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('signup-password-input', this)">Show</button>
+              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('reset-new-password', this)">Show</button>
             </div>
           </div>
 
           <div class="form-group">
-            <label for="signup-confirm-input">Confirm Password *</label>
+            <label for="reset-confirm-password">Confirm New Password <span class="req">*</span></label>
             <div class="field-wrap">
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
               </span>
               <input
                 type="password"
-                id="signup-confirm-input"
-                placeholder="Re-enter password"
+                id="reset-confirm-password"
+                placeholder="Re-enter new password"
                 autocomplete="new-password"
-                oninput="LoginPage.checkPasswordMatch()"
-                onkeydown="if(event.key==='Enter') LoginPage.handlePatientSignup()"
+                required
+                onkeydown="if(event.key==='Enter') LoginPage.handleResetPassword()"
               >
-              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('signup-confirm-input', this)">Show</button>
+              <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('reset-confirm-password', this)">Show</button>
             </div>
-            <div id="password-match-badge" class="password-match-badge" style="display: none;"></div>
-            <div class="error-banner" id="patient-signup-error" style="display: none;" role="alert"></div>
           </div>
 
-          <button type="button" class="primary-btn" id="patient-signup-btn" onclick="LoginPage.handlePatientSignup()">
-            <span>Create Account &amp; Continue</span>
+          <button type="button" class="primary-btn" id="btn-reset-password" onclick="LoginPage.handleResetPassword()">
+            <span>Update Password</span>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
           </button>
-
-          <p class="switch-line">
-            Already have an account?
-            <button type="button" class="link-btn" onclick="LoginPage.switchPatientMode('login')">Sign in here</button>
-          </p>
         </section>
 
         <!-- Minimal Trust Footer -->
         <footer class="auth-footer">
-          <span>Encrypted Connection</span>
-          <span class="dot">•</span>
-          <span>Vettuvankeni, Chennai</span>
+          <span>Encrypted Session</span>
+          <span class="dot" aria-hidden="true">•</span>
+          <span>selfcarediagnostics.in</span>
         </footer>
 
       </div>
@@ -236,10 +576,10 @@
   <script src="assets/js/config.js?v=8.4.0"></script>
   <script src="assets/js/festival-theme.js?v=2.2.0"></script>
   <script src="assets/js/utils.js?v=8.4.0"></script>
-  <script src="assets/js/api.js?v=8.4.0"></script>
+  <script src="assets/js/api.js?v=8.0.0"></script>
   <script src="assets/js/offline-db.js?v=8.4.0"></script>
   <script src="assets/js/offline-sync.js?v=8.4.0"></script>
-  <script src="assets/js/auth.js?v=3.9.6"></script>
-  <script src="assets/js/login.js?v=10.3.2"></script>
+  <script src="assets/js/auth.js?v=5.0.0"></script>
+  <script src="assets/js/login.js?v=11.0.0"></script>
 </body>
 </html>
