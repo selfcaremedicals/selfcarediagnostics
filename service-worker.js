@@ -1,12 +1,12 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v27.0.0
+ * Selfcare Diagnostics - Service Worker v27.1.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
  * - Same-house household grouping in background order polling (Primary ₹200/₹300 + Extra Patient ₹50)
  * - App Icon Badge support (UPDATE_APP_BADGE via navigator.setAppBadge)
- * - Strict Network-First (no-store) for login.html, index.html, auth.js, login.js, login.css & api.js
+ * - Strict Network-First (no-store) for login.html, index.html, profile.html, auth.js, login.js, login.css, profile.js, profile.css, api.js & config.js
  */
 
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '27.0.0';
+const CACHE_VERSION = '27.1.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -39,7 +39,6 @@ const ASSETS_TO_CACHE = [
   './refer.html',
   './reports.html',
   './bookings.html',
-  './profile.html',
   './admin.html',
   './technician.html',
   './home-collection.html',
@@ -63,7 +62,6 @@ const ASSETS_TO_CACHE = [
   './assets/css/refer.css',
   './assets/css/reports.css',
   './assets/css/bookings.css',
-  './assets/css/profile.css',
   './assets/css/admin.css',
   './assets/css/technician.css',
   './assets/css/home-collection.css',
@@ -73,7 +71,6 @@ const ASSETS_TO_CACHE = [
   './assets/css/pdf.css',
   './assets/css/membership.css',
   './assets/css/blood.css',
-  './assets/js/config.js',
   './assets/js/festival-theme.js',
   './assets/js/utils.js',
   './assets/js/ai-assistant.js',
@@ -87,7 +84,6 @@ const ASSETS_TO_CACHE = [
   './assets/js/refer.js',
   './assets/js/reports.js',
   './assets/js/bookings.js',
-  './assets/js/profile.js',
   './assets/js/admin.js',
   './assets/js/technician.js',
   './assets/js/home-collection.js',
@@ -726,19 +722,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isAuthRouteOrAsset =
+  const isAuthOrProfileRoute =
     url.pathname.endsWith('/login.html') ||
     url.pathname.endsWith('/index.html') ||
+    url.pathname.endsWith('/profile.html') ||
     url.pathname === '/' ||
     url.pathname.endsWith('/auth.js') ||
     url.pathname.endsWith('/login.js') ||
     url.pathname.endsWith('/login.css') ||
-    url.pathname.endsWith('/api.js');
+    url.pathname.endsWith('/profile.js') ||
+    url.pathname.endsWith('/profile.css') ||
+    url.pathname.endsWith('/api.js') ||
+    url.pathname.endsWith('/config.js');
 
-  if (isAuthRouteOrAsset) {
+  if (isAuthOrProfileRoute) {
     event.respondWith(
       fetch(event.request, { cache: 'no-store' }).catch(() => {
-        return new Response('Authentication requires an active network connection.', {
+        return new Response('Authentication and profile pages require an active network connection.', {
           status: 503,
           headers: { 'Content-Type': 'text/plain;charset=utf-8' }
         });
