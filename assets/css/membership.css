@@ -10,7 +10,7 @@
 
 body {
   background-color: #F8F9FA;
-  padding-bottom: 110px;
+  padding-bottom: 112px;
 }
 
 /* Header */
@@ -240,7 +240,6 @@ body {
   background: #FAF5FA;
 }
 
-/* VIP Active Card (Paid State) */
 .member-select-row.vip-active-card {
   background: #F0FDF4;
   border-color: #86EFAC;
@@ -478,7 +477,7 @@ body {
   color: #6B7280;
 }
 
-/* Global 👑 VIP Crown Badge */
+/* Global VIP Crown Badge */
 .vip-crown-badge {
   display: inline-flex;
   align-items: center;
