@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v27.1.0
+ * Selfcare Diagnostics - Service Worker v27.2.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '27.1.0';
+const CACHE_VERSION = '27.2.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -51,10 +51,10 @@ const ASSETS_TO_CACHE = [
   './membership.html',
   './blood.html',
   './manifest.json',
-  './assets/css/global.css',
-  './assets/css/components.css',
-  './assets/css/responsive.css',
-  './assets/css/festival.css',
+  './assets/css/global.css?v=8.5.0',
+  './assets/css/components.css?v=8.5.0',
+  './assets/css/responsive.css?v=8.5.0',
+  './assets/css/festival.css?v=2.3.0',
   './assets/css/customer.css',
   './assets/css/tests.css',
   './assets/css/packages.css',
@@ -71,11 +71,11 @@ const ASSETS_TO_CACHE = [
   './assets/css/pdf.css',
   './assets/css/membership.css',
   './assets/css/blood.css',
-  './assets/js/festival-theme.js',
-  './assets/js/utils.js',
+  './assets/js/festival-theme.js?v=2.3.0',
+  './assets/js/utils.js?v=8.5.0',
   './assets/js/ai-assistant.js',
-  './assets/js/offline-db.js',
-  './assets/js/offline-sync.js',
+  './assets/js/offline-db.js?v=8.5.0',
+  './assets/js/offline-sync.js?v=8.5.0',
   './assets/js/app.js',
   './assets/js/customer.js',
   './assets/js/tests.js',
@@ -722,18 +722,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const normalizedPath = url.pathname.toLowerCase();
   const isAuthOrProfileRoute =
-    url.pathname.endsWith('/login.html') ||
-    url.pathname.endsWith('/index.html') ||
-    url.pathname.endsWith('/profile.html') ||
-    url.pathname === '/' ||
-    url.pathname.endsWith('/auth.js') ||
-    url.pathname.endsWith('/login.js') ||
-    url.pathname.endsWith('/login.css') ||
-    url.pathname.endsWith('/profile.js') ||
-    url.pathname.endsWith('/profile.css') ||
-    url.pathname.endsWith('/api.js') ||
-    url.pathname.endsWith('/config.js');
+    normalizedPath.endsWith('/login.html') ||
+    normalizedPath.endsWith('/index.html') ||
+    normalizedPath.endsWith('/profile.html') ||
+    normalizedPath === '/' ||
+    normalizedPath.endsWith('/auth.js') ||
+    normalizedPath.endsWith('/login.js') ||
+    normalizedPath.endsWith('/login.css') ||
+    normalizedPath.endsWith('/profile.js') ||
+    normalizedPath.endsWith('/profile.css') ||
+    normalizedPath.endsWith('/api.js') ||
+    normalizedPath.endsWith('/config.js');
 
   if (isAuthOrProfileRoute) {
     event.respondWith(
@@ -763,7 +764,7 @@ self.addEventListener('fetch', (event) => {
 
   if (
     event.request.destination === 'document' ||
-    url.pathname.endsWith('.html')
+    normalizedPath.endsWith('.html')
   ) {
     event.respondWith(
       fetch(event.request, { cache: 'no-cache' })
