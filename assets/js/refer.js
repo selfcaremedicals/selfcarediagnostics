@@ -1,19 +1,12 @@
 /* file: assets/js/refer.js */
 /**
- * Selfcare Diagnostics - Refer & Earn Controller v16.1.1
- * Features:
- * 1. 0% Live Reset Engine: Once a discount (10% to 100%) is redeemed in Cart, activeDiscountPercent immediately resets to 0%.
- * 2. Active vs Redeemed Reward Filtering: Only un-redeemed, qualified bookings (Min ₹500 spend) calculate the active milestone gauge.
- * 3. Real-Time Cloud Sync: Syncs with Apps Script 'getReferralData' and updates 'claimReferralReward' on redemption.
- * 4. HD Branded Ad Poster Generator (1080x1080 Canvas with Official Logo & 10% Discount Highlight).
- * 5. Multi-App OS Direct Share (Instagram Stories, WhatsApp, Telegram, SMS).
- * 6. Minimum ₹500 spend eligibility & 30-day expiry engine.
+ * Selfcare Diagnostics - Refer & Earn Controller v16.2.0
  */
 
 const ReferPage = {
   currentMobile: '',
   referralCode: '',
-  MAX_DISCOUNT_CAP: 2499, // Max discount cap in INR
+  MAX_DISCOUNT_CAP: 2499,
   referralData: {
     cycle: 1,
     referredUsers: [],
@@ -29,6 +22,20 @@ const ReferPage = {
       this.generateReferralCode();
       this.loadReferralData();
       this.renderUI();
+
+      if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
+        const sess = await Auth.checkSession().catch(() => null);
+        if (sess && sess.authenticated && sess.user && sess.user.mobile) {
+          const clean = String(sess.user.mobile).replace(/\D/g, '').slice(-10);
+          if (clean && clean !== this.currentMobile) {
+            this.currentMobile = clean;
+            this.generateReferralCode();
+            this.loadReferralData();
+            this.renderUI();
+          }
+        }
+      }
+
       await this.syncWithCloud();
     } catch (err) {
       console.error('[ReferPage] Init error:', err);
@@ -59,11 +66,7 @@ const ReferPage = {
   },
 
   generateReferralCode() {
-    if (this.currentMobile) {
-      this.referralCode = `SCD${this.currentMobile.slice(-6)}`;
-    } else {
-      this.referralCode = 'SCDHEALTH';
-    }
+    this.referralCode = this.currentMobile ? `SCD${this.currentMobile.slice(-6)}` : 'SCDHEALTH';
     const codeEl = document.getElementById('my-referral-code');
     if (codeEl) codeEl.textContent = this.referralCode;
   },
@@ -74,7 +77,7 @@ const ReferPage = {
 
     if (raw) {
       try {
-        this.referralData = JSON.parse(raw);
+        this.referralData = { ...this.referralData, ...JSON.parse(raw) };
       } catch (e) {
         this.resetToDefaultData();
       }
@@ -104,15 +107,10 @@ const ReferPage = {
     localStorage.setItem('selfcare_referral_max_cap', String(this.MAX_DISCOUNT_CAP));
   },
 
-  /**
-   * RESET TO 0% LOGIC:
-   * Only counts ACTIVE referrals. If an earned reward has been used/redeemed in Cart, it is excluded,
-   * cleanly resetting active discount percent back to 0% for the next cycle.
-   */
   calculateDiscountStatus() {
     const allFriends = Array.isArray(this.referralData.referredUsers) ? this.referralData.referredUsers : [];
 
-    const activeQualifiedFriends = allFriends.filter(item => {
+    const activeQualifiedFriends = allFriends.filter((item) => {
       const spent = parseFloat(item.amount || item.bookingAmount || 0);
       const isQualified = spent >= 500;
       const isNotRedeemed = String(item.rewardStatus || 'ACTIVE').toUpperCase() !== 'REDEEMED';
@@ -129,18 +127,16 @@ const ReferPage = {
       const achievedTime = new Date(this.referralData.achieved100At).getTime();
       const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
       const expiryTime = achievedTime + thirtyDaysMs;
-      const nowTime = Date.now();
 
-      if (nowTime >= expiryTime) {
+      if (Date.now() >= expiryTime) {
         this.referralData.cycle = (this.referralData.cycle || 1) + 1;
         this.referralData.activeDiscountPercent = 0;
         this.referralData.achieved100At = null;
         this.referralData.expiredLastCycle = true;
         this.saveDataLocally();
         return;
-      } else {
-        this.referralData.activeDiscountPercent = 100;
       }
+      this.referralData.activeDiscountPercent = 100;
     } else {
       this.referralData.activeDiscountPercent = qualifiedCount * 10;
       this.referralData.achieved100At = null;
@@ -155,24 +151,18 @@ const ReferPage = {
     }
 
     const achieved = new Date(this.referralData.achieved100At);
-    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-    const expires = new Date(achieved.getTime() + thirtyDaysMs);
-    const now = new Date();
-
-    const diffMs = expires.getTime() - now.getTime();
-    const daysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-
-    const dateOptions = { day: '2-digit', month: 'short', year: 'numeric' };
+    const expires = new Date(achieved.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const daysLeft = Math.max(0, Math.ceil((expires.getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
 
     return {
-      expiryDateStr: expires.toLocaleDateString('en-GB', dateOptions),
+      expiryDateStr: expires.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
       daysLeft
     };
   },
 
   renderUI() {
     const allFriends = this.referralData.referredUsers || [];
-    const activeQualifiedFriends = allFriends.filter(item => {
+    const activeQualifiedFriends = allFriends.filter((item) => {
       const spent = parseFloat(item.amount || item.bookingAmount || 0);
       return spent >= 500 && String(item.rewardStatus || 'ACTIVE').toUpperCase() !== 'REDEEMED';
     });
@@ -208,8 +198,8 @@ const ReferPage = {
       if (expiryBanner) expiryBanner.style.display = 'block';
       if (expiryDateEl) expiryDateEl.textContent = expiryInfo.expiryDateStr;
       if (expiryDaysEl) expiryDaysEl.textContent = expiryInfo.daysLeft;
-    } else {
-      if (expiryBanner) expiryBanner.style.display = 'none';
+    } else if (expiryBanner) {
+      expiryBanner.style.display = 'none';
     }
 
     const expiredAlert = document.getElementById('cycle-expired-alert');
@@ -285,7 +275,7 @@ const ReferPage = {
         <div class="history-item-row">
           <div class="history-user-info">
             <strong>#${idx + 1} ${this.safeEscape(item.name || 'Friend')}</strong>
-            <span>${item.date || 'Recent'} • Booking: ₹${amount.toFixed(0)}</span>
+            <span>${this.safeEscape(item.date || 'Recent')} • Booking: ₹${amount.toFixed(0)}</span>
           </div>
           <div class="history-reward-flex">
             ${statusPillHtml}
@@ -296,7 +286,7 @@ const ReferPage = {
   },
 
   safeEscape(str) {
-    return String(str || '').replace(/[&<>"']/g, m => ({
+    return String(str || '').replace(/[&<>"']/g, (m) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
     }[m]));
   },
@@ -311,7 +301,7 @@ const ReferPage = {
       document.execCommand('copy');
       document.body.removeChild(textarea);
     } else {
-      navigator.clipboard.writeText(this.referralCode);
+      navigator.clipboard.writeText(this.referralCode).catch(() => {});
     }
     this.safeShowToast(`Referral Code "${this.referralCode}" copied! Share with friends.`, 'success');
   },
@@ -321,7 +311,7 @@ const ReferPage = {
     const shareText = encodeURIComponent(
       `Get Flat 10% Discount on Blood Tests at Selfcare Diagnostics! 🩸🛵\n\nUse my Referral Code *${this.referralCode}* on your booking (Min ₹500 spend).\n\nPlus, you can also refer friends to get a 100% FREE Health Checkup (Worth up to ₹2,499)!\n\nBook tests online: https://selfcarediagnostics.in/customer.html`
     );
-    window.location.href = `https://wa.me/?text=${shareText}`;
+    window.open(`https://wa.me/?text=${shareText}`, '_blank', 'noopener,noreferrer');
   },
 
   loadCanvasImage(src) {
@@ -334,10 +324,6 @@ const ReferPage = {
     });
   },
 
-  /**
-   * 🎨 HD ADVERTISEMENT POSTER GENERATOR ENGINE (1080x1080)
-   * With Official Logo + 10% Discount First + 100% Free Health Checkup Second
-   */
   async generateAdPosterBlob() {
     return new Promise(async (resolve) => {
       const canvas = document.createElement('canvas');
@@ -371,8 +357,7 @@ const ReferPage = {
         const logoHeight = 65;
         const aspect = logoImg.width / logoImg.height;
         const logoWidth = logoHeight * aspect;
-        const logoX = (1080 - logoWidth) / 2;
-        ctx.drawImage(logoImg, logoX, 55, logoWidth, logoHeight);
+        ctx.drawImage(logoImg, (1080 - logoWidth) / 2, 55, logoWidth, logoHeight);
       } else {
         ctx.fillStyle = '#10B981';
         ctx.font = '900 36px system-ui, sans-serif';
@@ -465,12 +450,8 @@ const ReferPage = {
     });
   },
 
-  /**
-   * 📲 MORE OPTIONS: NATIVE AD IMAGE SHARING TO ALL INSTALLED APPS
-   */
   async shareNative() {
     this.triggerHaptic();
-
     const btnGeneric = document.querySelector('.btn-share-generic');
     const originalText = btnGeneric ? btnGeneric.innerHTML : '📲 More Options';
 
@@ -484,21 +465,13 @@ const ReferPage = {
       const adFile = new File([adBlob], `Selfcare-Offer-${this.referralCode}.png`, { type: 'image/png' });
 
       const shareTitle = 'Get 10% Discount on Blood Tests - Selfcare Diagnostics';
-      const shareText = `Use my Referral Code *${this.referralCode}* on Selfcare Diagnostics for flat 10% discount on doorstep blood tests (Min ₹500 spend). Plus, refer your friends to get 100% FREE checkup (Up to ₹2,499)! Book online: https://selfcarediagnostics.in/customer.html`;
+      const shareText = `Use my Referral Code *${this.referralCode}* on Selfcare Diagnostics for flat 10% discount on doorstep blood tests (Min ₹500 spend). Plus, refer your friends to get a 100% FREE checkup (Up to ₹2,499)! Book online: https://selfcarediagnostics.in/customer.html`;
 
       if (navigator.canShare && navigator.canShare({ files: [adFile] })) {
-        await navigator.share({
-          files: [adFile],
-          title: shareTitle,
-          text: shareText
-        });
+        await navigator.share({ files: [adFile], title: shareTitle, text: shareText });
         this.safeShowToast('Referral invitation shared successfully!', 'success');
       } else if (navigator.share) {
-        await navigator.share({
-          title: shareTitle,
-          text: shareText,
-          url: 'https://selfcarediagnostics.in/customer.html'
-        });
+        await navigator.share({ title: shareTitle, text: shareText, url: 'https://selfcarediagnostics.in/customer.html' });
       } else {
         const downloadUrl = URL.createObjectURL(adBlob);
         const a = document.createElement('a');
@@ -506,13 +479,11 @@ const ReferPage = {
         a.download = `Selfcare-Offer-${this.referralCode}.png`;
         a.click();
         URL.revokeObjectURL(downloadUrl);
-
         this.copyReferralCode();
-        alert(`📥 Advertisement Poster downloaded!\n\nReferral code "${this.referralCode}" copied. You can now post this image to Instagram Story, Reel, SMS, or Telegram.`);
+        alert(`📥 Advertisement Poster downloaded!\n\nReferral code "${this.referralCode}" copied.`);
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
-        console.warn('[ReferPage] Share notice:', err);
         this.copyReferralCode();
       }
     } finally {
@@ -523,11 +494,6 @@ const ReferPage = {
     }
   },
 
-  /**
-   * REDEEM DISCOUNT & SYNC RESET TO 0%:
-   * Applies coupon payload to cart, attempts backend claimReferralReward sync,
-   * and updates local cycle state once confirmed (or cleanly falls back if offline).
-   */
   async redeemDiscount() {
     this.triggerHaptic();
     const discount = this.referralData.activeDiscountPercent;
@@ -539,76 +505,74 @@ const ReferPage = {
 
     const expiryInfo = this.getExpiryInfo();
     const expiryText = expiryInfo ? `\n(⚠️ Notice: This 100% discount expires in ${expiryInfo.daysLeft} days).` : '';
-    const capNotice = (discount === 100)
-      ? `\n\n🛡️ Maximum Discount Cap: Up to ₹${this.MAX_DISCOUNT_CAP} FREE!\n(Cart value up to ₹2,499 is completely free. Any amount exceeding this can be paid at checkout).`
+    const capNotice = discount === 100
+      ? `\n\n🛡️ Maximum Discount Cap: Up to ₹${this.MAX_DISCOUNT_CAP} FREE!`
       : '';
 
     const confirmed = confirm(
-      `🎉 You have ${discount}% referral discount available!${expiryText}${capNotice}\n\nApply this discount to your Cart checkout now?\n\n(Note: Applying will use this reward and reset your active milestone back to 0% for fresh referrals).`
+      `🎉 You have ${discount}% referral discount available!${expiryText}${capNotice}\n\nApply this discount to your Cart checkout now?`
     );
 
-    if (confirmed) {
-      const discountPayload = {
-        code: `REFER_${this.referralCode}`,
-        percent: discount,
-        maxDiscountCap: this.MAX_DISCOUNT_CAP,
-        cycle: this.referralData.cycle,
-        appliedAt: new Date().toISOString()
-      };
-      localStorage.setItem('selfcare_applied_referral_coupon', JSON.stringify(discountPayload));
+    if (!confirmed) return;
 
-      let cloudClaimed = false;
-      if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function' && this.currentMobile) {
-        try {
-          const claimRes = await Api.request('claimReferralReward', { mobile: this.currentMobile }, false);
-          cloudClaimed = Boolean(claimRes && (claimRes.status === 'success' || claimRes.success === true));
-        } catch (err) {
-          console.warn('[ReferPage] Claim sync notice:', err);
-        }
+    const discountPayload = {
+      code: `REFER_${this.referralCode}`,
+      percent: discount,
+      maxDiscountCap: this.MAX_DISCOUNT_CAP,
+      cycle: this.referralData.cycle,
+      appliedAt: new Date().toISOString()
+    };
+    localStorage.setItem('selfcare_applied_referral_coupon', JSON.stringify(discountPayload));
+
+    let cloudClaimed = false;
+    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function' && this.currentMobile) {
+      try {
+        const claimRes = await Api.request('claimReferralReward', { mobile: this.currentMobile }, false);
+        cloudClaimed = Boolean(claimRes && (claimRes.status === 'success' || claimRes.success === true));
+      } catch (err) {
+        console.warn('[ReferPage] Claim sync notice:', err);
       }
-
-      if (cloudClaimed || !navigator.onLine) {
-        this.referralData.cycle = (this.referralData.cycle || 1) + 1;
-        this.referralData.totalRewardsUsedCount = (this.referralData.totalRewardsUsedCount || 0) + 1;
-        this.referralData.activeDiscountPercent = 0;
-        this.referralData.achieved100At = null;
-        this.referralData.expiredLastCycle = false;
-
-        if (Array.isArray(this.referralData.referredUsers)) {
-          this.referralData.referredUsers.forEach(u => {
-            if (parseFloat(u.amount || u.bookingAmount || 0) >= 500) {
-              u.rewardStatus = 'REDEEMED';
-            }
-          });
-        }
-        this.saveDataLocally();
-        this.renderUI();
-      } else {
-        await this.syncWithCloud();
-      }
-
-      this.safeShowToast(`${discount}% discount applied (Max ₹${this.MAX_DISCOUNT_CAP})! Redirecting to Cart...`, 'success');
-      setTimeout(() => {
-        window.location.href = 'cart.html';
-      }, 700);
     }
+
+    if (cloudClaimed || !navigator.onLine) {
+      this.referralData.cycle = (this.referralData.cycle || 1) + 1;
+      this.referralData.totalRewardsUsedCount = (this.referralData.totalRewardsUsedCount || 0) + 1;
+      this.referralData.activeDiscountPercent = 0;
+      this.referralData.achieved100At = null;
+      this.referralData.expiredLastCycle = false;
+
+      if (Array.isArray(this.referralData.referredUsers)) {
+        this.referralData.referredUsers.forEach((u) => {
+          if (parseFloat(u.amount || u.bookingAmount || 0) >= 500) {
+            u.rewardStatus = 'REDEEMED';
+          }
+        });
+      }
+      this.saveDataLocally();
+      this.renderUI();
+    } else {
+      await this.syncWithCloud();
+    }
+
+    this.safeShowToast(`${discount}% discount applied (Max ₹${this.MAX_DISCOUNT_CAP})! Redirecting to Cart...`, 'success');
+    setTimeout(() => {
+      window.location.href = 'cart.html';
+    }, 700);
   },
 
   async syncWithCloud() {
     if (!navigator.onLine || typeof Api === 'undefined' || typeof Api.request !== 'function' || !this.currentMobile) return;
 
     try {
-      const res = await Api.request('getReferralData', { mobile: this.currentMobile }, false).catch(() => null);
-      if (res && res.status === 'success' && res.data) {
-        if (Array.isArray(res.data.referredUsers)) {
-          this.referralData.referredUsers = res.data.referredUsers;
-        }
-        if (res.data.cycle) {
-          this.referralData.cycle = res.data.cycle;
-        }
-        if (res.data.achieved100At) {
-          this.referralData.achieved100At = res.data.achieved100At;
-        }
+      const rawRes = await Api.request('getReferralData', { mobile: this.currentMobile }, false).catch(() => null);
+      const payload = (rawRes && rawRes.data && typeof rawRes.data === 'object' && !Array.isArray(rawRes.data))
+        ? rawRes.data
+        : rawRes;
+
+      if (payload && Array.isArray(payload.referredUsers)) {
+        this.referralData.referredUsers = payload.referredUsers;
+        if (payload.cycle) this.referralData.cycle = Number(payload.cycle) || this.referralData.cycle;
+        if (payload.achieved100At) this.referralData.achieved100At = payload.achieved100At;
         this.calculateDiscountStatus();
         this.renderUI();
       }
