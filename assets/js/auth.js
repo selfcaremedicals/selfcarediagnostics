@@ -1,6 +1,6 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Backend-Verified Session & Route Guard v5.0.0
+ * Selfcare Diagnostics - Backend-Verified Session & Route Guard v5.1.0
  * - Zero localStorage PII / passwords / credentials (opaque sessionToken only)
  * - In-memory user profile hydration via backend checkSession()
  * - Lifetime backend sessions until manual logout revokes SessionToken
@@ -152,6 +152,14 @@ const Auth = {
     }
   },
 
+  setMemoryUser(userProfile = null) {
+    if (!userProfile || typeof userProfile !== 'object') return;
+    this._memoryUser = { ...(this._memoryUser || {}), ...userProfile };
+    if (this._memorySession && this._memorySession.authenticated) {
+      this._memorySession = { ...this._memorySession, user: this._memoryUser };
+    }
+  },
+
   clearLocalAuth() {
     this._memorySession = null;
     this._memoryUser = null;
@@ -202,10 +210,6 @@ const Auth = {
     return json.data !== undefined ? json.data : json;
   },
 
-  /**
-   * Verifies the opaque SessionToken with the backend Sessions sheet.
-   * Populates in-memory user profile strictly isolated to MAIN / FAMILY / STAFF.
-   */
   async checkSession(forceRefresh = false) {
     const token = this.getSessionToken();
     if (!token) {
@@ -234,7 +238,8 @@ const Auth = {
         const role = String(res.role || (accountType === 'STAFF' ? 'technician' : 'customer')).toLowerCase();
         const scope = String(res.scope || (res.activeId && String(res.activeId).startsWith('FAM_') ? 'FAMILY' : (accountType === 'STAFF' ? 'STAFF' : 'MAIN'))).toUpperCase();
 
-        this._memoryUser = res.user || res.profile || null;
+        const rawUser = res.user || res.profile || null;
+        this._memoryUser = rawUser ? { ...(this._memoryUser || {}), ...rawUser } : this._memoryUser;
         this._memorySession = {
           authenticated: true,
           token,
@@ -251,8 +256,6 @@ const Auth = {
 
         return this._memorySession;
       } catch (err) {
-        // Offline / transient network error: do NOT silently grant unverified PII;
-        // keep token so user can retry when back online.
         return { authenticated: false, offline: true, error: err?.message || '' };
       } finally {
         this._sessionPromise = null;
@@ -290,9 +293,6 @@ const Auth = {
     );
   },
 
-  /**
-   * Returns in-memory profile only (never reads PII from localStorage).
-   */
   getUser() {
     return this._memoryUser || null;
   },
@@ -337,7 +337,6 @@ const Auth = {
       return;
     }
 
-    // Hide body subtly only if not yet verified to prevent protected route flash
     await this.requireAuth('login.html');
   },
 

@@ -1,6 +1,6 @@
 /* file: assets/js/profile.js */
 /**
- * Selfcare Diagnostics - My Account Controller v19.6.0
+ * Selfcare Diagnostics - My Account Controller v19.7.0
  * Features:
  * - Strict 1-Mobile / 1-Email / 1-UserID Role Rule: Existing Customers & active FamilyMembers cannot be duplicated
  * - Keeps Add Member visible across accounts while strictly blocking existing UserID, mobile & email conflicts
@@ -18,6 +18,7 @@ const ProfilePage = {
   membershipInfo: null,
   _isSavingMember: false,
   _isSavingProfile: false,
+  _hydratedFromBackend: false,
 
   formatConflictMessage(name) {
     const cleanName = String(name || 'Existing User').trim();
@@ -97,10 +98,6 @@ const ProfilePage = {
     } catch (e) {}
   },
 
-  /**
-   * Strict 3-field conflict check (UserID, Mobile, Email).
-   * When online, backend checkMobileConflict is the source of truth.
-   */
   async findMobileConflict(mobile, options = {}) {
     const target = this.normalizeMobile(mobile);
     const targetEmail = this.normalizeEmail(options.email || '');
@@ -160,7 +157,6 @@ const ProfilePage = {
       } catch (e) {}
     }
 
-    // Offline fallback only
     if (Array.isArray(this.familyMembers)) {
       const dupMember = this.familyMembers.find((m) => {
         if (!m) return false;
@@ -188,58 +184,6 @@ const ProfilePage = {
       }
     }
 
-    try {
-      const creds = JSON.parse(localStorage.getItem('selfcare_patient_credentials') || '{}');
-      if (creds && typeof creds === 'object') {
-        if (hasValidMobile && Object.prototype.hasOwnProperty.call(creds, target)) {
-          if (!(allowOwnSelf && target === excludeSelfMobile)) {
-            const name = creds[target]?.name || 'Main User';
-            return { type: 'individual', field: 'mobile', name, message: this.formatConflictMessage(name) };
-          }
-        }
-        const credEntries = Object.entries(creds);
-        for (let i = 0; i < credEntries.length; i++) {
-          const [mobKey, row] = credEntries[i];
-          const cleanKey = this.normalizeMobile(mobKey);
-          if (allowOwnSelf && cleanKey === excludeSelfMobile) continue;
-          const rowEmail = this.normalizeEmail(row && row.email);
-          const rowUserId = String((row && (row.userId || row.UserID)) || (cleanKey ? `SCD_${cleanKey}` : '')).trim().toUpperCase();
-          if (targetEmail && rowEmail && rowEmail === targetEmail && targetEmail !== excludeEmail) {
-            const name = row?.name || 'Main User';
-            return { type: 'individual', field: 'email', name, message: `This email already exists in ${name}. Please add another email.` };
-          }
-          if (targetUserId && rowUserId && rowUserId === targetUserId && cleanKey !== excludeSelfMobile) {
-            const name = row?.name || 'Main User';
-            return { type: 'individual', field: 'userId', name, message: `This User ID already exists in ${name}. Please add another member.` };
-          }
-        }
-      }
-
-      const usersDb = JSON.parse(localStorage.getItem('selfcare_users_db') || '[]');
-      if (Array.isArray(usersDb)) {
-        for (let i = 0; i < usersDb.length; i++) {
-          const row = usersDb[i];
-          if (!row) continue;
-          const rowMobile = this.normalizeMobile(row.mobile || row.phone);
-          const rowEmail = this.normalizeEmail(row.email);
-          const rowUserId = String(row.userId || row.UserID || (rowMobile ? `SCD_${rowMobile}` : '')).trim().toUpperCase();
-          if (allowOwnSelf && rowMobile === excludeSelfMobile) continue;
-          if (hasValidMobile && rowMobile === target && target !== excludeSelfMobile) {
-            const name = row.name || 'Main User';
-            return { type: 'individual', field: 'mobile', name, message: this.formatConflictMessage(name) };
-          }
-          if (targetEmail && rowEmail && rowEmail === targetEmail && targetEmail !== excludeEmail) {
-            const name = row.name || 'Main User';
-            return { type: 'individual', field: 'email', name, message: `This email already exists in ${name}. Please add another email.` };
-          }
-          if (targetUserId && rowUserId && rowUserId === targetUserId && rowMobile !== excludeSelfMobile) {
-            const name = row.name || 'Main User';
-            return { type: 'individual', field: 'userId', name, message: `This User ID already exists in ${name}. Please add another member.` };
-          }
-        }
-      }
-    } catch (e) {}
-
     return null;
   },
 
@@ -257,13 +201,7 @@ const ProfilePage = {
 
     if (typeof localStorage !== 'undefined') {
       candidates.push(localStorage.getItem('selfcare_active_user'));
-
-      const storageKeys = [
-        'selfcare_permanent_user',
-        'selfcare_customer_profile',
-        'selfcare_user',
-        'user'
-      ];
+      const storageKeys = ['selfcare_permanent_user', 'selfcare_customer_profile', 'selfcare_user', 'user'];
       for (const key of storageKeys) {
         try {
           const raw = localStorage.getItem(key);
@@ -300,13 +238,13 @@ const ProfilePage = {
       const loader = document.getElementById('profile-loading-overlay') || document.getElementById('page-loader');
       if (loader) loader.style.display = 'none';
 
-      // Hydrate from backend session first so zero-PII auth.js never leaves a blank profile
       if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
         const sess = await Auth.checkSession().catch(() => null);
         if (sess && sess.authenticated && sess.user) {
           const u = sess.user;
           const dob = this.normalizeDobInput(u.dob || u.DOB || '');
           const age = this.calculateAge(dob || u.age || u.Age);
+          const memStatus = u.membership || u.Membership || this.currentUser?.membership || 'Regular';
           this.currentUser = {
             ...this.currentUser,
             userId: u.userId || u.UserID || sess.activeId || this.currentUser?.userId || '',
@@ -319,10 +257,22 @@ const ProfilePage = {
             bloodGroup: u.bloodGroup || u.BloodGroup || this.currentUser?.bloodGroup || 'O+',
             address: u.address || u.Address || this.currentUser?.address || '',
             location: u.location || u.Location || this.currentUser?.location || '',
-            membership: u.membership || u.Membership || this.currentUser?.membership || 'Regular',
+            membership: memStatus,
+            membershipPlan: u.membershipPlan || u.MembershipPlan || this.currentUser?.membershipPlan || '',
             membershipExpiry: u.membershipExpiry || u.MembershipExpiry || this.currentUser?.membershipExpiry || ''
           };
+          if (this.isActiveMembershipStatus(memStatus)) {
+            this.membershipInfo = {
+              ...(this.membershipInfo || {}),
+              status: 'Membership',
+              isPrimaryVip: true,
+              planName: this.currentUser.membershipPlan || this.membershipInfo?.planName || 'CarePass VIP',
+              expiryDate: this.currentUser.membershipExpiry || this.membershipInfo?.expiryDate || ''
+            };
+          }
+          this._hydratedFromBackend = true;
           this.renderSelfProfile();
+          this.renderMembershipSummary();
           this.populateFormInputs();
         }
       }
@@ -366,25 +316,16 @@ const ProfilePage = {
 
     const ymdMatch = cleanStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
     if (ymdMatch) {
-      const y = ymdMatch[1];
-      const m = String(Number(ymdMatch[2])).padStart(2, '0');
-      const d = String(Number(ymdMatch[3])).padStart(2, '0');
-      return `${y}-${m}-${d}`;
+      return `${ymdMatch[1]}-${String(Number(ymdMatch[2])).padStart(2, '0')}-${String(Number(ymdMatch[3])).padStart(2, '0')}`;
     }
 
     const dmyMatch = cleanStr.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
     if (dmyMatch) {
-      const d = String(Number(dmyMatch[1])).padStart(2, '0');
-      const m = String(Number(dmyMatch[2])).padStart(2, '0');
-      const y = dmyMatch[3];
-      return `${y}-${m}-${d}`;
+      return `${dmyMatch[3]}-${String(Number(dmyMatch[2])).padStart(2, '0')}-${String(Number(dmyMatch[1])).padStart(2, '0')}`;
     }
 
     const parsed = new Date(cleanStr);
-    if (!isNaN(parsed.getTime())) {
-      return this.getLocalIsoDate(parsed);
-    }
-
+    if (!isNaN(parsed.getTime())) return this.getLocalIsoDate(parsed);
     return '';
   },
 
@@ -416,9 +357,7 @@ const ProfilePage = {
 
     let age = today.getFullYear() - birthDate.getFullYear();
     const m = today.getMonth() - birthDate.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
-      age--;
-    }
+    if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) age--;
     return (age >= 0 && age < 125) ? String(age) : '';
   },
 
@@ -430,24 +369,14 @@ const ProfilePage = {
       if (birthDate <= today) {
         let years = today.getFullYear() - birthDate.getFullYear();
         let months = today.getMonth() - birthDate.getMonth();
-        if (today.getDate() < birthDate.getDate()) {
-          months--;
-        }
-        if (months < 0) {
-          years--;
-          months += 12;
-        }
-        if (years >= 1) {
-          return `${years} ${years === 1 ? 'Yr' : 'Yrs'}`;
-        }
-        if (months >= 1) {
-          return `${months} ${months === 1 ? 'Month' : 'Months'}`;
-        }
+        if (today.getDate() < birthDate.getDate()) months--;
+        if (months < 0) { years--; months += 12; }
+        if (years >= 1) return `${years} ${years === 1 ? 'Yr' : 'Yrs'}`;
+        if (months >= 1) return `${months} ${months === 1 ? 'Month' : 'Months'}`;
         const diffDays = Math.max(1, Math.floor((today - birthDate) / (1000 * 60 * 60 * 24)));
         return `${diffDays} ${diffDays === 1 ? 'Day' : 'Days'}`;
       }
     }
-
     const numericAge = this.calculateAge(fallbackAge);
     return numericAge ? `${numericAge} Yrs` : '';
   },
@@ -456,36 +385,21 @@ const ProfilePage = {
     const dobEl = document.getElementById(dobInputId);
     const ageEl = document.getElementById(ageInputId);
     if (!dobEl || !ageEl) return;
-
-    const dobVal = dobEl.value;
-    if (!dobVal) {
-      ageEl.value = '';
-      return;
-    }
-
-    const displayLabel = this.formatAgeDisplay(dobVal, '');
-    ageEl.value = displayLabel || '';
+    ageEl.value = dobEl.value ? (this.formatAgeDisplay(dobEl.value, '') || '') : '';
   },
 
   onSalutationChange(salutationSelectId, genderSelectId) {
     const salEl = document.getElementById(salutationSelectId);
     const genEl = document.getElementById(genderSelectId);
     if (!salEl || !genEl) return;
-
-    const sal = salEl.value;
-    if (sal === 'Mr.' || sal === 'Master') {
-      genEl.value = 'Male';
-    } else if (sal === 'Mrs.' || sal === 'Ms.') {
-      genEl.value = 'Female';
-    }
+    if (salEl.value === 'Mr.' || salEl.value === 'Master') genEl.value = 'Male';
+    else if (salEl.value === 'Mrs.' || salEl.value === 'Ms.') genEl.value = 'Female';
   },
 
   inferDefaultSalutation(gender, age) {
     const g = String(gender || '').toLowerCase();
     const numAge = Number(age);
-    if (!isNaN(numAge) && numAge > 0 && numAge < 12) {
-      return g === 'male' ? 'Master' : 'Baby';
-    }
+    if (!isNaN(numAge) && numAge > 0 && numAge < 12) return g === 'male' ? 'Master' : 'Baby';
     if (g === 'female') return 'Ms.';
     return 'Mr.';
   },
@@ -494,10 +408,7 @@ const ProfilePage = {
     const cleanName = String(name || '').trim();
     const cleanSal = String(salutation || '').trim();
     if (!cleanName) return 'Customer Account';
-    if (!cleanSal) return cleanName;
-    if (cleanName.toLowerCase().startsWith(cleanSal.toLowerCase())) {
-      return cleanName;
-    }
+    if (!cleanSal || cleanName.toLowerCase().startsWith(cleanSal.toLowerCase())) return cleanName;
     return `${cleanSal} ${cleanName}`;
   },
 
@@ -545,23 +456,14 @@ const ProfilePage = {
 
     try {
       const rawMem = (resolvedMobile && localStorage.getItem(`selfcare_membership_${resolvedMobile}`)) || localStorage.getItem('selfcare_membership');
-      if (rawMem) {
-        this.membershipInfo = JSON.parse(rawMem);
-      }
+      if (rawMem) this.membershipInfo = JSON.parse(rawMem);
     } catch (e) {}
 
     try {
-      let savedFam = null;
-      if (resolvedMobile) {
-        savedFam = localStorage.getItem(`selfcare_family_${resolvedMobile}`);
-      }
-      if (!savedFam) {
-        savedFam = localStorage.getItem('selfcare_family_members');
-      }
+      let savedFam = resolvedMobile ? localStorage.getItem(`selfcare_family_${resolvedMobile}`) : null;
+      if (!savedFam) savedFam = localStorage.getItem('selfcare_family_members');
       const parsedFam = savedFam ? JSON.parse(savedFam) : [];
-      if (Array.isArray(parsedFam)) {
-        this.hydrateFamilyMembers(parsedFam, resolvedMobile, false);
-      }
+      if (Array.isArray(parsedFam)) this.hydrateFamilyMembers(parsedFam, resolvedMobile, false);
     } catch (e) {
       this.familyMembers = [];
     }
@@ -624,6 +526,10 @@ const ProfilePage = {
           membershipExpiry: incomingMemExpiry || ''
         };
 
+        if (typeof Auth !== 'undefined' && typeof Auth.setMemoryUser === 'function') {
+          Auth.setMemoryUser(this.currentUser);
+        }
+
         if (resolvedMobile) {
           const serialized = JSON.stringify(this.currentUser);
           localStorage.setItem('selfcare_active_user', resolvedMobile);
@@ -642,15 +548,14 @@ const ProfilePage = {
           }
         }
 
+        this._hydratedFromBackend = true;
         this.renderSelfProfile();
         this.renderMembershipSummary();
         this.populateFormInputs();
       }
 
       const incomingFam = res.familyMembers || res.members || res.family;
-      if (Array.isArray(incomingFam)) {
-        this.hydrateFamilyMembers(incomingFam, activeMobile, true);
-      }
+      if (Array.isArray(incomingFam)) this.hydrateFamilyMembers(incomingFam, activeMobile, true);
     } catch (err) {
       console.warn('[Profile] Background profile sync notice:', err);
     }
@@ -659,7 +564,6 @@ const ProfilePage = {
   async syncLiveCloudMembership() {
     const activeMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
     if (!navigator.onLine || typeof Api === 'undefined' || !activeMobile) return;
-
     const userId = (this.currentUser && this.currentUser.userId) || ('SCD_' + activeMobile);
 
     try {
@@ -668,7 +572,7 @@ const ProfilePage = {
         rawRes = await Api.request('getMembershipStatus', {
           mobile: activeMobile,
           primaryMobile: activeMobile,
-          userId: userId,
+          userId,
           primaryUserId: userId
         }, false);
       } else if (typeof Api.getMembership === 'function') {
@@ -685,6 +589,7 @@ const ProfilePage = {
         this.hydrateFamilyMembers(memObj.familyMembers, activeMobile, true);
       }
 
+      this._hydratedFromBackend = true;
       this.renderSelfProfile();
       this.renderMembershipSummary();
       this.renderFamilyCards();
@@ -695,7 +600,6 @@ const ProfilePage = {
 
   applyMembershipPayload(raw, activeMobile) {
     if (!raw || typeof raw !== 'object') return;
-
     const explicitStatus = raw.membership || raw.Membership || raw.membershipStatus || raw.MembershipStatus || '';
     const boolVip = (raw.isPrimaryVip === true || raw.isMember === true);
     const status = explicitStatus || (boolVip ? 'Membership' : 'Regular');
@@ -735,7 +639,6 @@ const ProfilePage = {
   async syncLiveCloudFamilyMembers() {
     const activeMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
     if (!navigator.onLine || typeof Api === 'undefined' || !activeMobile) return;
-
     const userId = (this.currentUser && this.currentUser.userId) || ('SCD_' + activeMobile);
 
     try {
@@ -744,26 +647,20 @@ const ProfilePage = {
         rawRes = await Api.request('getFamilyMembers', {
           mobile: activeMobile,
           primaryMobile: activeMobile,
-          userId: userId,
+          userId,
           primaryUserId: userId
         }, false);
       }
-
       const res = this.unwrapResponse(rawRes);
       let incomingList = this.extractArrayFromResponse(res);
 
       if ((!incomingList || incomingList.length === 0) && typeof Api.getFamilyMembers === 'function') {
         const fallbackRaw = await Api.getFamilyMembers(activeMobile).catch(() => null);
-        const fallbackRes = this.unwrapResponse(fallbackRaw);
-        const fallbackList = this.extractArrayFromResponse(fallbackRes);
-        if (fallbackList && fallbackList.length > 0) {
-          incomingList = fallbackList;
-        }
+        const fallbackList = this.extractArrayFromResponse(this.unwrapResponse(fallbackRaw));
+        if (fallbackList && fallbackList.length > 0) incomingList = fallbackList;
       }
 
-      if (Array.isArray(incomingList)) {
-        this.hydrateFamilyMembers(incomingList, activeMobile, true);
-      }
+      if (Array.isArray(incomingList)) this.hydrateFamilyMembers(incomingList, activeMobile, true);
     } catch (err) {
       console.warn('[Profile] Background family sync notice:', err);
     }
@@ -773,19 +670,15 @@ const ProfilePage = {
     if (!res) return null;
     if (Array.isArray(res)) return res;
     if (typeof res === 'object') {
-      if (Array.isArray(res.familyMembers)) return res.familyMembers;
-      if (Array.isArray(res.members)) return res.members;
-      if (Array.isArray(res.family)) return res.family;
-      if (Array.isArray(res.records)) return res.records;
-      if (Array.isArray(res.rows)) return res.rows;
-      if (Array.isArray(res.data)) return res.data;
+      for (const k of ['familyMembers', 'members', 'family', 'records', 'rows', 'data']) {
+        if (Array.isArray(res[k])) return res[k];
+      }
     }
     return null;
   },
 
   hydrateFamilyMembers(list, activeMobile, persist = true) {
     if (!Array.isArray(list)) return;
-
     const baseTs = Date.now();
     this.familyMembers = list.map((m, idx) => {
       const dob = this.normalizeDobInput(m.dob ?? m.DOB ?? m.dateOfBirth ?? m.DateOfBirth ?? '');
@@ -816,9 +709,7 @@ const ProfilePage = {
     if (persist) {
       const serialized = JSON.stringify(this.familyMembers);
       localStorage.setItem('selfcare_family_members', serialized);
-      if (activeMobile) {
-        localStorage.setItem(`selfcare_family_${activeMobile}`, serialized);
-      }
+      if (activeMobile) localStorage.setItem(`selfcare_family_${activeMobile}`, serialized);
     }
 
     this.renderFamilyCards();
@@ -832,17 +723,12 @@ const ProfilePage = {
 
     if (pillEl) {
       pillEl.textContent = String(count);
-      if (count > 0) {
-        pillEl.classList.add('pill-active');
-      } else {
-        pillEl.classList.remove('pill-active');
-      }
+      pillEl.classList.toggle('pill-active', count > 0);
     }
 
     if (subEl) {
-      if (count === 0) {
-        subEl.textContent = 'Add family members for quick booking';
-      } else {
+      if (count === 0) subEl.textContent = 'Add family members for quick booking';
+      else {
         const names = this.familyMembers.slice(0, 2).map(m => this.formatFullName(m.salutation, m.name)).join(', ');
         subEl.textContent = count > 2 ? `${names} +${count - 2} more` : names;
       }
@@ -850,9 +736,7 @@ const ProfilePage = {
   },
 
   isSelfVIP() {
-    const utilVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function')
-      ? Utils.isPatientVIP('SELF')
-      : false;
+    const utilVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') ? Utils.isPatientVIP('SELF') : false;
     const userMemVip = this.currentUser && this.isActiveMembershipStatus(this.currentUser.membership);
     const infoMemVip = this.membershipInfo && (this.membershipInfo.isPrimaryVip === true || this.isActiveMembershipStatus(this.membershipInfo.status));
     return Boolean(utilVip || userMemVip || infoMemVip);
@@ -860,13 +744,9 @@ const ProfilePage = {
 
   isMemberVIP(member) {
     if (!member) return false;
-    const utilVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function')
-      ? Utils.isPatientVIP(member.id)
-      : false;
+    const utilVip = (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') ? Utils.isPatientVIP(member.id) : false;
     const directVip = this.isActiveMembershipStatus(member.membership);
-    const coveredList = (this.membershipInfo && Array.isArray(this.membershipInfo.coveredMembers))
-      ? this.membershipInfo.coveredMembers
-      : [];
+    const coveredList = (this.membershipInfo && Array.isArray(this.membershipInfo.coveredMembers)) ? this.membershipInfo.coveredMembers : [];
     const inCovered = coveredList.some(c => {
       if (typeof c === 'string') return c === member.id || c.toLowerCase() === (member.name || '').toLowerCase();
       if (c && typeof c === 'object') return (c.id || c.memberId || c.MemberID) === member.id;
@@ -878,12 +758,9 @@ const ProfilePage = {
   formatDisplayDate(dateStr) {
     if (!dateStr) return '';
     const localDt = this.parseLocalDate(dateStr);
-    if (localDt) {
-      return localDt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-    }
+    if (localDt) return localDt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
     const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return String(dateStr);
-    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    return isNaN(d.getTime()) ? String(dateStr) : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
   },
 
   renderMembershipSummary() {
@@ -901,28 +778,18 @@ const ProfilePage = {
     const expiry = this.formatDisplayDate(rawExpiry);
 
     if (pillEl) {
-      pillEl.textContent = isVip ? 'ACTIVE' : 'Regular';
-      if (isVip) {
-        pillEl.classList.add('pill-active');
-      } else {
-        pillEl.classList.remove('pill-active');
-      }
+      pillEl.textContent = isVip ? 'ACTIVE' : (this._hydratedFromBackend ? 'Regular' : 'Checking…');
+      pillEl.classList.toggle('pill-active', isVip);
     }
 
     if (subEl) {
-      if (isVip) {
-        subEl.textContent = expiry ? `${planName} • Valid till ${expiry}` : `${planName} • Active Member`;
-      } else {
-        subEl.textContent = 'Standard Plan • Tap to view benefits';
-      }
+      if (isVip) subEl.textContent = expiry ? `${planName} • Valid till ${expiry}` : `${planName} • Active Member`;
+      else subEl.textContent = 'Standard Plan • Tap to view benefits';
     }
 
     if (viewRowEl) {
-      if (isVip) {
-        viewRowEl.textContent = expiry ? `${planName} (Valid till ${expiry})` : `${planName} (Active)`;
-      } else {
-        viewRowEl.textContent = 'Regular (No active plan)';
-      }
+      if (isVip) viewRowEl.textContent = expiry ? `${planName} (Valid till ${expiry})` : `${planName} (Active)`;
+      else viewRowEl.textContent = this._hydratedFromBackend ? 'Regular (No active plan)' : 'Checking…';
     }
   },
 
@@ -962,19 +829,10 @@ const ProfilePage = {
     if (nameEl) nameEl.innerHTML = isSelfVip ? `${safeName} 👑` : safeName;
     if (avatarEl) avatarEl.textContent = (rawName || displayName).charAt(0).toUpperCase();
 
-    if (bannerTitleEl) bannerTitleEl.textContent = rawName ? displayName : 'My Account';
+    if (bannerTitleEl) bannerTitleEl.textContent = rawName ? displayName : (this._hydratedFromBackend ? 'My Account' : 'Loading account…');
     if (bannerCrownEl) bannerCrownEl.style.display = isSelfVip ? 'inline-flex' : 'none';
-    if (bannerSubEl) {
-      bannerSubEl.textContent = isSelfVip
-        ? 'VIP Member • Manage family & membership'
-        : 'Manage family & membership';
-    }
-
-    if (relationSubEl) {
-      relationSubEl.textContent = isSelfVip
-        ? 'Account Primary (Self) • Active VIP Member'
-        : 'Account Primary (Self)';
-    }
+    if (bannerSubEl) bannerSubEl.textContent = isSelfVip ? 'VIP Member • Manage family & membership' : 'Manage family & membership';
+    if (relationSubEl) relationSubEl.textContent = isSelfVip ? 'Account Primary (Self) • Active VIP Member' : 'Account Primary (Self)';
 
     const formattedAge = this.formatAgeDisplay(u.dob, u.age);
 
@@ -1019,13 +877,11 @@ const ProfilePage = {
     const editMode = document.getElementById('profile-edit-mode');
     if (viewMode) viewMode.style.display = isEdit ? 'none' : 'block';
     if (editMode) editMode.style.display = isEdit ? 'block' : 'none';
-
     if (isEdit) this.populateFormInputs();
   },
 
   async saveSelfDetails() {
     if (this._isSavingProfile) return;
-
     const saveBtn = document.getElementById('self-edit-save-btn');
     const originalText = saveBtn ? saveBtn.textContent : 'Save Profile Details';
 
@@ -1044,7 +900,6 @@ const ProfilePage = {
       document.getElementById('self-edit-name').focus();
       return;
     }
-
     if (!dob) {
       this.safeShowToast('Please select your Date of Birth', 'error');
       document.getElementById('self-edit-dob').focus();
@@ -1053,10 +908,7 @@ const ProfilePage = {
 
     try {
       this._isSavingProfile = true;
-      if (saveBtn) {
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Saving...';
-      }
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving...'; }
 
       const previousMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
       const previousEmail = this.normalizeEmail(this.currentUser && this.currentUser.email);
@@ -1076,8 +928,6 @@ const ProfilePage = {
         }
       }
 
-      const calculatedAge = this.calculateAge(dob);
-
       this.currentUser = {
         ...this.currentUser,
         userId: (this.currentUser && this.currentUser.userId) || ('SCD_' + activeMobile),
@@ -1086,22 +936,22 @@ const ProfilePage = {
         mobile: activeMobile,
         bloodGroup,
         dob,
-        age: calculatedAge,
+        age: this.calculateAge(dob),
         gender,
         email,
         address,
         location
       };
 
+      if (typeof Auth !== 'undefined' && typeof Auth.setMemoryUser === 'function') {
+        Auth.setMemoryUser(this.currentUser);
+      }
+
       const serialized = JSON.stringify(this.currentUser);
       localStorage.setItem('selfcare_active_user', activeMobile);
       localStorage.setItem(`selfcare_profile_${activeMobile}`, serialized);
       localStorage.setItem('selfcare_customer_profile', serialized);
       localStorage.setItem('selfcare_permanent_user', serialized);
-
-      if (typeof Auth !== 'undefined' && Auth.savePermanentSession) {
-        Auth.savePermanentSession(this.currentUser);
-      }
 
       if (navigator.onLine && typeof Api !== 'undefined') {
         const cloudPayload = {
@@ -1117,12 +967,8 @@ const ProfilePage = {
           address: this.currentUser.address,
           location: this.currentUser.location
         };
-
-        if (typeof Api.updateProfile === 'function') {
-          await Api.updateProfile(cloudPayload);
-        } else if (typeof Api.request === 'function') {
-          await Api.request('updateProfile', cloudPayload, false);
-        }
+        if (typeof Api.updateProfile === 'function') await Api.updateProfile(cloudPayload);
+        else if (typeof Api.request === 'function') await Api.request('updateProfile', cloudPayload, false);
       }
 
       this.renderSelfProfile();
@@ -1134,22 +980,15 @@ const ProfilePage = {
       this.toggleSelfEditMode(false);
     } finally {
       this._isSavingProfile = false;
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.textContent = originalText;
-      }
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = originalText; }
     }
   },
 
-  /* ================= FAMILY DIRECTORY ================= */
   openFamilyMembersModal() {
     this.renderFamilyCards();
     this.closeMemberForm();
     this.openModal('modal-family-members');
-
-    if (navigator.onLine) {
-      this.syncLiveCloudFamilyMembers().catch(e => console.warn('[Profile] Modal open sync notice:', e));
-    }
+    if (navigator.onLine) this.syncLiveCloudFamilyMembers().catch(() => {});
   },
 
   renderFamilyCards() {
@@ -1234,7 +1073,6 @@ const ProfilePage = {
     const listView = document.getElementById('family-list-view');
     const formView = document.getElementById('family-form-view');
     const formTitle = document.getElementById('member-form-title');
-
     if (listView) listView.style.display = 'none';
     if (formView) formView.style.display = 'block';
 
@@ -1291,7 +1129,6 @@ const ProfilePage = {
 
   async saveFamilyMember() {
     if (this._isSavingMember) return;
-
     const saveBtn = document.getElementById('family-save-btn');
     const originalText = saveBtn ? saveBtn.textContent : 'Save Member';
 
@@ -1307,34 +1144,16 @@ const ProfilePage = {
     const address = document.getElementById('family-address-input').value.trim();
     const location = document.getElementById('family-location-input').value.trim();
 
-    if (!name) {
-      this.safeShowToast('Please enter member name', 'error');
-      return;
-    }
-
-    if (!dob) {
-      this.safeShowToast('Please select Date of Birth', 'error');
-      document.getElementById('family-dob-input').focus();
-      return;
-    }
-
-    if (!mobile || mobile.length !== 10) {
-      this.safeShowToast('Please enter a valid 10-digit mobile number for this member', 'error');
-      return;
-    }
+    if (!name) { this.safeShowToast('Please enter member name', 'error'); return; }
+    if (!dob) { this.safeShowToast('Please select Date of Birth', 'error'); document.getElementById('family-dob-input').focus(); return; }
+    if (!mobile || mobile.length !== 10) { this.safeShowToast('Please enter a valid 10-digit mobile number for this member', 'error'); return; }
 
     try {
       this._isSavingMember = true;
-      if (saveBtn) {
-        saveBtn.disabled = true;
-        saveBtn.textContent = 'Checking...';
-      }
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Checking...'; }
 
       const activeMobile = this.normalizeMobile((this.currentUser && this.currentUser.mobile) || this.resolveSessionMobile());
-      if (!activeMobile) {
-        this.safeShowToast('User session expired. Please re-login.', 'error');
-        return;
-      }
+      if (!activeMobile) { this.safeShowToast('User session expired. Please re-login.', 'error'); return; }
 
       const conflict = await this.findMobileConflict(mobile, {
         email,
@@ -1344,28 +1163,18 @@ const ProfilePage = {
         excludeMemberId: editId,
         allowOwnSelf: false
       });
+      if (conflict) { this.safeShowToast(conflict.message || this.formatConflictMessage(conflict.name), 'error'); return; }
 
-      if (conflict) {
-        this.safeShowToast(conflict.message || this.formatConflictMessage(conflict.name), 'error');
-        return;
-      }
-
-      if (saveBtn) {
-        saveBtn.textContent = 'Saving...';
-      }
+      if (saveBtn) saveBtn.textContent = 'Saving...';
 
       const activeName = (this.currentUser && this.currentUser.name && this.currentUser.name.trim()) ? this.currentUser.name : 'Customer Account';
       const activeUserId = (this.currentUser && this.currentUser.userId) || ('SCD_' + activeMobile);
-
       const finalMemberId = editId || `FAM_${Date.now()}`;
-      const calculatedAge = this.calculateAge(dob);
 
       let existingMembership = 'Regular';
       if (editId) {
         const existingTarget = this.familyMembers.find(m => m.id === editId);
-        if (existingTarget && existingTarget.membership) {
-          existingMembership = existingTarget.membership;
-        }
+        if (existingTarget && existingTarget.membership) existingMembership = existingTarget.membership;
       }
 
       const memberPayload = {
@@ -1383,7 +1192,7 @@ const ProfilePage = {
         relation,
         bloodGroup,
         dob,
-        age: calculatedAge,
+        age: this.calculateAge(dob),
         gender,
         mobile,
         email,
@@ -1393,22 +1202,15 @@ const ProfilePage = {
         updatedAt: new Date().toISOString()
       };
 
-      if (editId) {
-        this.familyMembers = this.familyMembers.map(m => (m.id === editId ? memberPayload : m));
-      } else {
-        this.familyMembers.push(memberPayload);
-      }
+      if (editId) this.familyMembers = this.familyMembers.map(m => (m.id === editId ? memberPayload : m));
+      else this.familyMembers.push(memberPayload);
 
       const serialized = JSON.stringify(this.familyMembers);
       localStorage.setItem('selfcare_family_members', serialized);
       localStorage.setItem(`selfcare_family_${activeMobile}`, serialized);
 
       if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
-        try {
-          await Api.request('saveFamilyMember', memberPayload, false);
-        } catch (err) {
-          console.warn('[Family] Sheet save warning:', err);
-        }
+        try { await Api.request('saveFamilyMember', memberPayload, false); } catch (err) {}
       }
 
       this.renderFamilyCards();
@@ -1416,17 +1218,13 @@ const ProfilePage = {
       this.safeShowToast(`${this.formatFullName(salutation, name)} details saved successfully!`, 'success');
     } finally {
       this._isSavingMember = false;
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.textContent = originalText;
-      }
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = originalText; }
     }
   },
 
   async deleteFamilyMember(id) {
     const target = this.familyMembers.find(m => m.id === id);
     const memberName = target ? this.formatFullName(target.salutation, target.name) : 'Member';
-
     if (!confirm(`Are you sure you want to remove ${memberName}?`)) return;
 
     this.familyMembers = this.familyMembers.filter(m => m.id !== id);
@@ -1453,19 +1251,12 @@ const ProfilePage = {
 
   handleLogout() {
     if (confirm('Are you sure you want to log out?')) {
-      if (typeof Auth !== 'undefined' && Auth.logout) {
-        Auth.logout();
-      } else {
+      if (typeof Auth !== 'undefined' && Auth.logout) Auth.logout();
+      else {
         [
-          'selfcare_active_user',
-          'selfcare_customer_profile',
-          'selfcare_auth_token',
-          'selfcare_user_role',
-          'selfcare_permanent_user',
-          'selfcare_user_session',
-          'selfcare_cart',
-          'cart',
-          'selfcare_family_members'
+          'selfcare_active_user', 'selfcare_customer_profile', 'selfcare_auth_token',
+          'selfcare_user_role', 'selfcare_permanent_user', 'selfcare_user_session',
+          'selfcare_cart', 'cart', 'selfcare_family_members'
         ].forEach(k => localStorage.removeItem(k));
         window.location.replace('login.html?logout=true');
       }
@@ -1517,70 +1308,53 @@ const ProfilePage = {
     } catch (e) {}
 
     badges.forEach(b => {
-      if (count > 0) {
-        b.textContent = count;
-        b.style.display = 'inline-block';
-      } else {
-        b.textContent = '0';
-        b.style.display = 'none';
-      }
+      if (count > 0) { b.textContent = count; b.style.display = 'inline-block'; }
+      else { b.textContent = '0'; b.style.display = 'none'; }
     });
   },
 
   renderBloodConnectBadges() {
     try {
-      const storedReq = localStorage.getItem('selfcare_blood_requests');
-      const storedDonors = localStorage.getItem('selfcare_blood_donors');
-
-      const requests = storedReq ? JSON.parse(storedReq) : [];
-      const donors = storedDonors ? JSON.parse(storedDonors) : [];
-
-      const activeSosList = requests.filter(r => (parseInt(r.unitsNeeded || 1, 10) - (r.unitsDonated || 0)) > 0);
-      const sosCount = activeSosList.length;
-      const donorCount = donors.length;
+      const requests = JSON.parse(localStorage.getItem('selfcare_blood_requests') || '[]');
+      const donors = JSON.parse(localStorage.getItem('selfcare_blood_donors') || '[]');
+      const sosCount = requests.filter(r => (parseInt(r.unitsNeeded || 1, 10) - (r.unitsDonated || 0)) > 0).length;
 
       const sosChip = document.getElementById('chip-active-sos');
       const donorChip = document.getElementById('chip-total-donors');
       const urgentPill = document.getElementById('urgent-live-pill');
 
-      if (sosChip) {
-        sosChip.textContent = sosCount > 0 ? `${sosCount} Active SOS` : `0 Urgent SOS`;
-      }
-
-      if (donorChip) {
-        donorChip.textContent = `${donorCount} Donors`;
-      }
-
-      if (urgentPill) {
-        urgentPill.style.display = sosCount > 0 ? 'inline-block' : 'none';
-      }
-    } catch (e) {
-      console.warn('[Profile] Blood badge error:', e);
-    }
+      if (sosChip) sosChip.textContent = sosCount > 0 ? `${sosCount} Active SOS` : '0 Urgent SOS';
+      if (donorChip) donorChip.textContent = `${donors.length} Donors`;
+      if (urgentPill) urgentPill.style.display = sosCount > 0 ? 'inline-block' : 'none';
+    } catch (e) {}
   },
 
   async syncBloodConnectLive() {
     if (!navigator.onLine || typeof Api === 'undefined' || typeof Api.request !== 'function') return;
     try {
-      const rawRes = await Api.request('getBloodData', {}, false).catch(() => null);
-      const res = this.unwrapResponse(rawRes);
+      const res = this.unwrapResponse(await Api.request('getBloodData', {}, false).catch(() => null));
       if (res && res.status === 'success') {
-        if (Array.isArray(res.requests)) {
-          localStorage.setItem('selfcare_blood_requests', JSON.stringify(res.requests));
-        }
-        if (Array.isArray(res.donors)) {
-          localStorage.setItem('selfcare_blood_donors', JSON.stringify(res.donors));
-        }
+        if (Array.isArray(res.requests)) localStorage.setItem('selfcare_blood_requests', JSON.stringify(res.requests));
+        if (Array.isArray(res.donors)) localStorage.setItem('selfcare_blood_donors', JSON.stringify(res.donors));
         this.renderBloodConnectBadges();
       }
-    } catch (e) {
-      console.warn('[Profile] Blood live sync error:', e);
-    }
+    } catch (e) {}
   }
 };
 
 document.addEventListener('DOMContentLoaded', () => {
   ProfilePage.init();
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && typeof ProfilePage !== 'undefined') {
+    ProfilePage.renderSelfProfile();
+    ProfilePage.renderMembershipSummary();
+    if (navigator.onLine) {
+      ProfilePage.syncLiveCloudProfile().catch(() => {});
+      ProfilePage.syncLiveCloudMembership().catch(() => {});
+    }
+  }
 });
 
 if (typeof window !== 'undefined') window.ProfilePage = ProfilePage;
