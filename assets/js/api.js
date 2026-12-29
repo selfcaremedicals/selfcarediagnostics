@@ -1,6 +1,6 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v8.0.0
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v8.1.0
  * - Attaches opaque sessionToken automatically (zero localStorage PII/credentials)
  * - Handles UNAUTHORIZED session revocation cleanly
  * - Preserves booking, report, family, wallet, and sample photo APIs
@@ -15,6 +15,7 @@ const Api = {
     getReferralData: 30000,
     getFamilyMembers: 45000,
     getProfile: 45000,
+    getMembershipStatus: 30000,
     getTests: 180000,
     getPackages: 180000,
     defaultRead: 30000
@@ -188,6 +189,7 @@ const Api = {
   },
 
   async logoutSession(sessionToken) {
+    this.responseCache.clear();
     return this.request('logoutSession', { sessionToken }, false);
   },
 
@@ -196,6 +198,7 @@ const Api = {
   },
 
   async verifyEmailLoginOtp(email, challengeId, otp) {
+    this.responseCache.clear();
     return this.request('verifyEmailLoginOtp', { email, challengeId, otp }, false);
   },
 
@@ -204,10 +207,12 @@ const Api = {
   },
 
   async verifySignupEmailOtp(payload) {
+    this.responseCache.clear();
     return this.request('verifySignupEmailOtp', payload, false);
   },
 
   async staffLogin(role, userId, password) {
+    this.responseCache.clear();
     return this.request('staffLogin', { role, userId, id: userId, password }, false);
   },
 
@@ -275,6 +280,7 @@ const Api = {
 
   async updateProfile(profileData) {
     this.invalidateCache('getProfile');
+    this.invalidateCache('getMembershipStatus');
     return this.request('updateProfile', profileData, false);
   },
 
@@ -296,12 +302,14 @@ const Api = {
   async saveFamilyMember(memberPayload) {
     this.invalidateCache('getFamilyMembers');
     this.invalidateCache('getProfile');
+    this.invalidateCache('getMembershipStatus');
     return this.request('saveFamilyMember', memberPayload, false);
   },
 
   async deleteFamilyMember(payload) {
     this.invalidateCache('getFamilyMembers');
     this.invalidateCache('getProfile');
+    this.invalidateCache('getMembershipStatus');
     return this.request('deleteFamilyMember', payload, false);
   },
 
