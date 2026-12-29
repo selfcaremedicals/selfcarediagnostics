@@ -13,10 +13,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
   <!-- Stylesheets -->
-  <link rel="stylesheet" href="assets/css/global.css?v=6.0.0">
-  <link rel="stylesheet" href="assets/css/profile.css?v=6.3.0">
-  <link rel="stylesheet" href="assets/css/membership.css?v=2.0.0">
-  <link rel="stylesheet" href="assets/css/festival.css?v=1.0.0">
+  <link rel="stylesheet" href="assets/css/global.css?v=16.1.0">
+  <link rel="stylesheet" href="assets/css/profile.css?v=19.1.0">
+  <link rel="stylesheet" href="assets/css/membership.css?v=2.1.0">
+  <link rel="stylesheet" href="assets/css/festival.css?v=2.3.0">
 
   <!-- Razorpay Checkout SDK -->
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
@@ -37,8 +37,8 @@
       <div class="crown-glow-badge">👑</div>
       <h1 class="vip-title">Selfcare CarePass VIP</h1>
       <p class="vip-sub">Valid for 1 Full Year • Premium Health Privileges</p>
-      
-      <div class="vip-badge-pill">Annual Pass • ₹49 / person</div>
+
+      <div class="vip-badge-pill">Annual Pass • ₹99 / person</div>
 
       <!-- Verified Perks Grid -->
       <div class="vip-perks-grid">
@@ -46,13 +46,13 @@
           <span class="perk-icon">🏷️</span>
           <div>
             <strong>Flat 10% OFF</strong>
-            <small>On every blood test & health package</small>
+            <small>On every blood test &amp; health package</small>
           </div>
         </div>
         <div class="perk-chip">
           <span class="perk-icon">💳</span>
           <div>
-            <strong>Online & Cash</strong>
+            <strong>Online &amp; Cash</strong>
             <small>10% discount on both payment modes</small>
           </div>
         </div>
@@ -89,11 +89,11 @@
     <section class="selection-card">
       <div class="section-title-row">
         <h3>Select Members</h3>
-        <span class="price-pill-tag">₹49 / year per person</span>
+        <span class="price-pill-tag">₹99 / year per person</span>
       </div>
       <p class="section-hint">Choose who you want to include under this VIP membership:</p>
 
-      <!-- Primary User Container (Dynamic: Paid Status OR Optional Checkbox) -->
+      <!-- Primary User Container -->
       <div id="primary-user-container"></div>
 
       <!-- Family Members Checkbox List from Profile -->
@@ -109,7 +109,7 @@
     <section class="bill-summary-card">
       <div class="bill-row" id="bill-primary-row" style="display: none;">
         <span>Primary Account Holder:</span>
-        <span id="bill-primary-amount">₹49</span>
+        <span id="bill-primary-amount">₹99</span>
       </div>
       <div class="bill-row" id="bill-family-row" style="display: none;">
         <span>Family Members (<span id="bill-family-count">0</span>):</span>
@@ -182,7 +182,7 @@
           <input type="tel" id="quick-mobile" maxlength="10" placeholder="10-digit mobile">
         </div>
         <button type="button" class="modal-action-btn" onclick="MembershipPage.handleSaveQuickMember()">
-          Save & Add to Pass (+₹49) ✓
+          Save &amp; Add to Pass (+₹99) ✓
         </button>
       </div>
     </div>
@@ -213,11 +213,12 @@
   </nav>
 
   <!-- Scripts -->
-  <script src="assets/js/config.js?v=6.0.0"></script>
-  <script src="assets/js/festival-theme.js?v=1.2.0"></script>
-  <script src="assets/js/utils.js?v=6.0.0"></script>
-  <script src="assets/js/api.js?v=6.0.0"></script>
-  <script src="assets/js/app.js?v=4.3.0"></script>
-  <script src="assets/js/membership.js?v=2.0.0"></script>
+  <script src="assets/js/config.js?v=16.1.0"></script>
+  <script src="assets/js/festival-theme.js?v=2.3.0"></script>
+  <script src="assets/js/utils.js?v=16.1.0"></script>
+  <script src="assets/js/api.js?v=8.1.0"></script>
+  <script src="assets/js/auth.js?v=5.1.0"></script>
+  <script src="assets/js/app.js?v=4.8.0"></script>
+  <script src="assets/js/membership.js?v=2.2.0"></script>
 </body>
 </html>

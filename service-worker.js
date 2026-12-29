@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v27.3.0
+ * Selfcare Diagnostics - Service Worker v27.4.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '27.3.0';
+const CACHE_VERSION = '27.4.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -59,7 +59,7 @@ const ASSETS_TO_CACHE = [
   './assets/css/tests.css',
   './assets/css/packages.css',
   './assets/css/cart.css',
-  './assets/css/refer.css',
+  './assets/css/refer.css?v=16.2.0',
   './assets/css/reports.css',
   './assets/css/bookings.css',
   './assets/css/admin.css',
@@ -69,7 +69,7 @@ const ASSETS_TO_CACHE = [
   './assets/css/ild.css',
   './assets/css/newbookings.css',
   './assets/css/pdf.css',
-  './assets/css/membership.css',
+  './assets/css/membership.css?v=2.1.0',
   './assets/css/blood.css',
   './assets/js/festival-theme.js?v=2.3.0',
   './assets/js/utils.js?v=16.1.0',
@@ -81,7 +81,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/tests.js',
   './assets/js/packages.js',
   './assets/js/cart.js',
-  './assets/js/refer.js',
+  './assets/js/refer.js?v=16.2.0',
   './assets/js/reports.js',
   './assets/js/bookings.js',
   './assets/js/admin.js',
@@ -92,7 +92,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/ild.js',
   './assets/js/newbookings.js',
   './assets/js/pdf.js',
-  './assets/js/membership.js',
+  './assets/js/membership.js?v=2.2.0',
   './assets/js/blood.js',
   './assets/images/logo.png',
   './assets/images/icon-192.png',
