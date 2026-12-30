@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v27.5.0
+ * Selfcare Diagnostics - Service Worker v27.6.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '27.5.0';
+const CACHE_VERSION = '27.6.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -62,7 +62,7 @@ const ASSETS_TO_CACHE = [
   './assets/css/refer.css?v=16.2.0',
   './assets/css/reports.css',
   './assets/css/bookings.css',
-  './assets/css/admin.css',
+  './assets/css/admin.css?v=10.0.0',
   './assets/css/technician.css',
   './assets/css/home-collection.css',
   './assets/css/wallet.css',
@@ -84,9 +84,9 @@ const ASSETS_TO_CACHE = [
   './assets/js/refer.js?v=16.2.1',
   './assets/js/reports.js?v=7.0.2',
   './assets/js/bookings.js?v=9.3.3',
-  './assets/js/admin.js',
-  './assets/js/technician.js',
-  './assets/js/home-collection.js',
+  './assets/js/admin.js?v=10.2.4',
+  './assets/js/technician.js?v=8.0.5',
+  './assets/js/home-collection.js?v=6.5.3',
   './assets/js/hclab.js',
   './assets/js/wallet.js',
   './assets/js/ild.js',

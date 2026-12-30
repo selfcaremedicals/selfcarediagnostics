@@ -316,7 +316,7 @@
         <button class="back-pill-btn" onclick="AdminApp.switchTab('tab-home')">← Home</button>
         <div>
           <h2>Staffs & Captain IDs</h2>
-          <p>Manage Technician & Home Collection login IDs</p>
+          <p>Select role first to auto-generate Staff ID</p>
         </div>
       </div>
 
@@ -324,17 +324,17 @@
         <h3 style="font-size:14px; margin-bottom:10px;">➕ Add New Technician / Captain</h3>
         <form id="tech-create-form" onsubmit="AdminApp.handleCreateTechnician(event)">
           <div class="form-group">
-            <label>Technician / Captain ID *</label>
-            <input type="text" id="tech-id-input" placeholder="e.g. CAP01 or TECH01" required>
+            <label>1. Staff Role * (Select First)</label>
+            <select id="tech-role-select" onchange="AdminApp.handleStaffRoleChange(this.value)" required>
+              <option value="homecollection">Home Collection (SCDTECH001...)</option>
+              <option value="technician">Lab Desk (SCDLAB001...)</option>
+              <option value="hclab">Clinics & Small Labs (SCDHCLAB001...)</option>
+              <option value="admin">Admin (SCDADMIN001...)</option>
+            </select>
           </div>
           <div class="form-group">
-            <label>Staff Role *</label>
-            <select id="tech-role-select" required>
-              <option value="homecollection">Home Collection Captain</option>
-              <option value="technician">Lab Technician (Billing Desk)</option>
-              <option value="hclab">HC Lab</option>
-              <option value="admin">Admin</option>
-            </select>
+            <label>2. Auto Staff ID *</label>
+            <input type="text" id="tech-id-input" placeholder="Auto-filled on role select" required>
           </div>
           <div class="form-group">
             <label>Login Password *</label>
