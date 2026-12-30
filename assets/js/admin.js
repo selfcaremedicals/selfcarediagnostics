@@ -1,12 +1,12 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.3
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.4
  * Features:
  * 1. Today Collections (Automatic Technician Assign + Live Notifications)
  * 2. Technician Details (Area, Role, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
  * 3. B2B & Profit (Customer-wise & Total across Today / Weekly / Monthly / Yearly)
  * 4. Most Booked Tests & Health Packages
- * 5. Complete Backend Lab Catalog, Staffs/Captains & Customer Lifetime Financial Profile
+ * 5. Complete Backend Lab Catalog, Staffs/Captains (Auto-generated Role IDs) & Customer Lifetime Financial Profile
  */
 
 const AdminApp = {
@@ -15,6 +15,7 @@ const AdminApp = {
   currentFinancialPeriod: 'today',
   currentPackageMappingId: null,
   unreadNotificationsCount: 0,
+  _staffIdRequestSeq: 0,
 
   getLocalYmd(dateObj = new Date()) {
     const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
@@ -29,9 +30,70 @@ const AdminApp = {
     if (explicit) return explicit;
     const idUpper = String(staffObj?.id || staffObj?.captainId || '').trim().toUpperCase();
     if (idUpper.startsWith('SCDADMIN')) return 'admin';
-    if (idUpper.startsWith('SCDHC')) return 'hclab';
+    if (idUpper.startsWith('SCDHCLAB') || idUpper.startsWith('SCDHC')) return 'hclab';
     if (idUpper.startsWith('SCDLAB')) return 'technician';
     return 'homecollection';
+  },
+
+  getStaffPrefixForRole(role) {
+    const r = String(role || '').trim().toLowerCase();
+    if (r === 'admin') return 'SCDADMIN';
+    if (r === 'hclab' || r === 'clinic' || r === 'small_lab') return 'SCDHCLAB';
+    if (r === 'technician' || r === 'lab' || r === 'lab_desk') return 'SCDLAB';
+    return 'SCDTECH';
+  },
+
+  getLocalNextStaffId(role) {
+    const prefix = this.getStaffPrefixForRole(role);
+    let maxNum = 0;
+    const used = new Set();
+
+    const pools = [
+      JSON.parse(localStorage.getItem('selfcare_technicians') || '[]'),
+      JSON.parse(localStorage.getItem('selfcare_admin_captains') || '[]')
+    ];
+
+    pools.forEach(list => {
+      if (!Array.isArray(list)) return;
+      list.forEach(t => {
+        const id = String(t?.id || t?.captainId || '').trim().toUpperCase();
+        if (!id) return;
+        used.add(id);
+        if (id.startsWith(prefix)) {
+          const digits = id.slice(prefix.length).replace(/\D/g, '');
+          const num = parseInt(digits, 10);
+          if (!isNaN(num) && num > maxNum) maxNum = num;
+        }
+      });
+    });
+
+    let nextNum = maxNum + 1;
+    let candidate = `${prefix}${String(nextNum).padStart(3, '0')}`;
+    while (used.has(candidate)) {
+      nextNum++;
+      candidate = `${prefix}${String(nextNum).padStart(3, '0')}`;
+    }
+    return candidate;
+  },
+
+  async handleStaffRoleChange(role) {
+    const cleanRole = String(role || document.getElementById('tech-role-select')?.value || 'homecollection').trim().toLowerCase();
+    const idInput = document.getElementById('tech-id-input');
+    if (!idInput) return;
+
+    const localCandidate = this.getLocalNextStaffId(cleanRole);
+    idInput.value = localCandidate;
+
+    const seq = ++this._staffIdRequestSeq;
+    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
+      try {
+        const res = await Api.request('getNextStaffId', { role: cleanRole }, false);
+        const nextId = String(res?.nextId || res?.data?.nextId || '').trim().toUpperCase();
+        if (seq === this._staffIdRequestSeq && nextId) {
+          idInput.value = nextId;
+        }
+      } catch (e) {}
+    }
   },
 
   async init() {
@@ -39,9 +101,11 @@ const AdminApp = {
     this.initCurrentDateLabel();
 
     this.refreshAllViews();
+    this.handleStaffRoleChange(document.getElementById('tech-role-select')?.value || 'homecollection');
 
     await this.syncEverythingFromBackend();
     this.refreshAllViews();
+    this.handleStaffRoleChange(document.getElementById('tech-role-select')?.value || 'homecollection');
   },
 
   initCurrentDateLabel() {
@@ -1034,8 +1098,9 @@ const AdminApp = {
 
   async handleCreateTechnician(e) {
     e.preventDefault();
-    const id = document.getElementById('tech-id-input').value.trim();
     const role = (document.getElementById('tech-role-select')?.value || 'homecollection').trim().toLowerCase();
+    const idInput = document.getElementById('tech-id-input');
+    const id = String(idInput?.value || '').trim().toUpperCase() || this.getLocalNextStaffId(role);
     const pass = document.getElementById('tech-pass-input').value.trim();
     const name = document.getElementById('tech-name-input').value.trim();
     const phone = document.getElementById('tech-phone-input').value.trim();
@@ -1044,7 +1109,7 @@ const AdminApp = {
     const status = document.getElementById('tech-status-select').value;
 
     let techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-    if (techs.some(t => t.id.toLowerCase() === id.toLowerCase())) {
+    if (techs.some(t => String(t.id || '').toLowerCase() === id.toLowerCase())) {
       this.showToast('ID already exists!');
       return;
     }
@@ -1058,8 +1123,12 @@ const AdminApp = {
     }
 
     document.getElementById('tech-create-form').reset();
+    if (document.getElementById('tech-role-select')) {
+      document.getElementById('tech-role-select').value = role;
+    }
     this.showToast(`Created Staff ID "${id}" (${role}) ✓`);
     this.refreshAllViews();
+    this.handleStaffRoleChange(role);
   },
 
   openEditTechModal(idx) {
