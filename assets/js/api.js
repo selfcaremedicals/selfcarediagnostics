@@ -1,9 +1,9 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v8.1.0
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v8.1.1
  * - Attaches opaque sessionToken automatically (zero localStorage PII/credentials)
  * - Handles UNAUTHORIZED session revocation cleanly
- * - Preserves booking, report, family, wallet, and sample photo APIs
+ * - Preserves booking, report, family, wallet, staff IDs, and sample photo APIs
  */
 
 const Api = {
@@ -44,10 +44,12 @@ const Api = {
       'getCaptainProfileAndRatings',
       'getPaymentStatus',
       'getBookingReport',
+      'getTechnicians',
+      'getNextStaffId',
       'aiSearch'
     ];
 
-    if (fastReadActions.includes(action)) return 12000;
+    if (fastReadActions.includes(action)) return 15000;
     if (
       action === 'requestEmailLoginOtp' ||
       action === 'verifyEmailLoginOtp' ||
@@ -57,7 +59,10 @@ const Api = {
       action === 'requestStaffPasswordReset' ||
       action === 'resetStaffPassword' ||
       action === 'checkMobileConflict' ||
-      action === 'checkFamilyMemberConflict'
+      action === 'checkFamilyMemberConflict' ||
+      action === 'saveTechnician' ||
+      action === 'createTechnician' ||
+      action === 'deleteTechnician'
     ) return 18000;
     if (action === 'validateReferralCode' || action === 'claimReferralReward' || action === 'getReferralData') return 35000;
     if (action === 'processPrescriptionOCR' || action === 'uploadPrescription') return 90000;
@@ -87,7 +92,7 @@ const Api = {
   async request(action, params = {}, allowCache = false, customTimeout = null) {
     const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
       ? Auth.getSessionToken()
-      : '';
+      : String(localStorage.getItem('scd_session_token') || '').trim();
 
     const payloadData = {
       action: action,
@@ -214,6 +219,24 @@ const Api = {
   async staffLogin(role, userId, password) {
     this.responseCache.clear();
     return this.request('staffLogin', { role, userId, id: userId, password }, false);
+  },
+
+  async getNextStaffId(role) {
+    return this.request('getNextStaffId', { role }, false);
+  },
+
+  async getTechnicians() {
+    return this.request('getTechnicians', {}, false);
+  },
+
+  async saveTechnician(staffPayload) {
+    this.invalidateCache('getTechnicians');
+    return this.request('saveTechnician', staffPayload, false);
+  },
+
+  async deleteTechnician(id) {
+    this.invalidateCache('getTechnicians');
+    return this.request('deleteTechnician', { id, techId: id }, false);
   },
 
   async requestStaffPasswordReset(userId, email) {
