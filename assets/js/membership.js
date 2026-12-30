@@ -1,8 +1,10 @@
 /* file: assets/js/membership.js */
 /**
- * Selfcare Diagnostics - VIP Membership & Razorpay Controller v2.2.0
+ * Selfcare Diagnostics - VIP Membership & Razorpay Controller v2.3.0
  * - Annual CarePass VIP price: ₹99 / person / year
- * - Hydrates from Auth session & backend API first, with safe cache fallback
+ * - Robust session & mobile resolution (matches profile.js)
+ * - Hydrates name, mobile & membership from Auth session + getProfile + getMembershipStatus
+ * - Supports active VIP status even if MembershipExpiry is blank (legacy/manual rows)
  */
 
 const MembershipPage = {
@@ -15,7 +17,65 @@ const MembershipPage = {
   primaryExpiry: null,
 
   cleanMobile(mobile) {
-    return String(mobile || '').replace(/\D/g, '').slice(-10);
+    if (!mobile) return '';
+    const digits = String(mobile).replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  },
+
+  isActiveMembershipStatus(status) {
+    if (!status) return false;
+    const s = String(status).trim().toLowerCase();
+    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none') return false;
+    return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
+  },
+
+  resolveSessionMobile() {
+    const candidates = [];
+
+    if (typeof Auth !== 'undefined' && typeof Auth.getUser === 'function') {
+      try {
+        const authUser = Auth.getUser();
+        if (authUser && typeof authUser === 'object') {
+          candidates.push(authUser.mobile, authUser.Mobile, authUser.phone, authUser.Phone, authUser.userId, authUser.UserID);
+        }
+      } catch (e) {}
+    }
+
+    if (typeof localStorage !== 'undefined') {
+      candidates.push(localStorage.getItem('selfcare_active_user'));
+      const storageKeys = ['selfcare_permanent_user', 'selfcare_customer_profile', 'selfcare_user', 'user'];
+      for (const key of storageKeys) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              candidates.push(parsed.mobile, parsed.Mobile, parsed.phone, parsed.Phone, parsed.userId, parsed.UserID);
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    for (const item of candidates) {
+      const mob = this.cleanMobile(item);
+      if (mob && mob.length === 10) {
+        if (typeof localStorage !== 'undefined' && !localStorage.getItem('selfcare_active_user')) {
+          localStorage.setItem('selfcare_active_user', mob);
+        }
+        return mob;
+      }
+    }
+    return '';
+  },
+
+  isMemberVipActive(member) {
+    if (!member) return false;
+    if (!this.isActiveMembershipStatus(member.membership)) return false;
+    const expStr = member.expiryDate || member.MembershipExpiry || '';
+    if (!expStr) return true;
+    const exp = new Date(expStr);
+    return !isNaN(exp.getTime()) && exp > new Date();
   },
 
   async init() {
@@ -32,44 +92,66 @@ const MembershipPage = {
           this.familyMembers = [];
         }
         if (sess.user) {
+          const u = sess.user;
+          const resolvedMob = this.cleanMobile(u.mobile || u.Mobile || u.phone || u.userId) || this.currentUser.mobile;
           this.currentUser = {
             ...this.currentUser,
-            name: sess.user.name || this.currentUser.name,
-            mobile: this.cleanMobile(sess.user.mobile) || this.currentUser.mobile,
-            email: sess.user.email || this.currentUser.email,
-            userId: sess.user.userId || this.currentUser.userId,
-            membership: sess.user.membership || this.currentUser.membership
+            name: (u.name || u.Name || '').trim() || this.currentUser.name,
+            mobile: resolvedMob,
+            email: u.email || u.Email || this.currentUser.email,
+            userId: u.userId || u.UserID || this.currentUser.userId || (resolvedMob ? 'SCD_' + resolvedMob : ''),
+            membership: u.membership || u.Membership || this.currentUser.membership,
+            membershipExpiry: u.membershipExpiry || u.MembershipExpiry || this.currentUser.membershipExpiry || ''
           };
+          if (this.isActiveMembershipStatus(this.currentUser.membership)) {
+            this.applyPrimaryVipState(this.currentUser.membershipExpiry);
+          }
+          this.renderPrimaryUser();
+          this.calculateTotal();
         }
       }
     }
 
+    await this.syncProfileFromBackend();
     await this.syncMembershipFromBackend();
   },
 
   loadUserData() {
     const authUser = (typeof Auth !== 'undefined' && typeof Auth.getUser === 'function') ? Auth.getUser() : null;
-    const rawActive = (authUser && authUser.mobile) || localStorage.getItem('selfcare_active_user') || '';
-    const activeMobile = this.cleanMobile(rawActive);
+    const activeMobile = this.resolveSessionMobile();
 
     let storedUser = authUser || null;
-    if (!storedUser) {
-      try {
-        const rawUser = localStorage.getItem(`selfcare_profile_${activeMobile}`)
-          || localStorage.getItem('selfcare_permanent_user')
-          || localStorage.getItem(`selfcare_profile_${rawActive}`);
-        if (rawUser) storedUser = JSON.parse(rawUser);
-      } catch (e) {}
+    if (!storedUser || !storedUser.name) {
+      const keys = [
+        activeMobile ? `selfcare_profile_${activeMobile}` : null,
+        'selfcare_customer_profile',
+        'selfcare_permanent_user',
+        'selfcare_user'
+      ].filter(Boolean);
+
+      for (const k of keys) {
+        try {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              storedUser = { ...(parsed || {}), ...(storedUser || {}) };
+              if (storedUser.name && this.cleanMobile(storedUser.mobile)) break;
+            }
+          }
+        } catch (e) {}
+      }
     }
 
-    const userMobile = activeMobile || this.cleanMobile(storedUser && storedUser.mobile);
+    const userMobile = activeMobile || this.cleanMobile(storedUser && (storedUser.mobile || storedUser.Mobile || storedUser.phone));
 
     this.currentUser = {
-      name: (storedUser && storedUser.name) || 'Valued Customer',
+      name: (storedUser && (storedUser.name || storedUser.Name) || '').trim() || 'Valued Customer',
       mobile: userMobile,
-      email: (storedUser && storedUser.email) || '',
-      userId: (storedUser && storedUser.userId) || ('SCD_' + userMobile),
-      membership: (storedUser && storedUser.membership) || 'Regular'
+      email: (storedUser && (storedUser.email || storedUser.Email)) || '',
+      userId: (storedUser && (storedUser.userId || storedUser.UserID)) || (userMobile ? 'SCD_' + userMobile : ''),
+      membership: (storedUser && (storedUser.membership || storedUser.Membership)) || 'Regular',
+      membershipExpiry: (storedUser && (storedUser.membershipExpiry || storedUser.MembershipExpiry || storedUser.vipExpiry)) || ''
     };
 
     try {
@@ -80,40 +162,105 @@ const MembershipPage = {
         this.familyMembers = [];
         return;
       }
-      const rawFam = localStorage.getItem(`selfcare_family_${userMobile}`)
-        || localStorage.getItem(`selfcare_family_${rawActive}`)
+      const rawFam = (userMobile && localStorage.getItem(`selfcare_family_${userMobile}`))
         || localStorage.getItem('selfcare_family_members');
       const parsed = rawFam ? JSON.parse(rawFam) : [];
       this.familyMembers = Array.isArray(parsed)
-        ? parsed.filter((m) => String(m && m.status || '').toLowerCase() !== 'migrated')
+        ? parsed.filter((m) => String((m && m.status) || '').toLowerCase() !== 'migrated')
         : [];
     } catch (e) {
       this.familyMembers = [];
     }
   },
 
+  applyPrimaryVipState(expiryStr) {
+    let validExp = null;
+    if (expiryStr) {
+      const exp = new Date(expiryStr);
+      if (!isNaN(exp.getTime())) {
+        if (exp <= new Date()) return false;
+        validExp = exp;
+      }
+    }
+
+    this.isPrimaryVip = true;
+    this.primaryExpiry = validExp;
+    this.currentUser.membership = 'Membership';
+    this.isPrimarySelected = false;
+
+    const banner = document.getElementById('already-member-banner');
+    const validText = document.getElementById('membership-validity-text');
+    if (banner) banner.style.display = 'flex';
+    if (validText) {
+      validText.textContent = validExp ? `Valid until: ${this.formatDateTime(validExp)}` : 'Active VIP Member';
+    }
+    return true;
+  },
+
   checkExistingMembership() {
     const activeMobile = this.currentUser.mobile;
-    if (!activeMobile) return;
+    if (activeMobile) {
+      const raw = localStorage.getItem(`selfcare_membership_${activeMobile}`) || localStorage.getItem('selfcare_membership');
+      if (raw) {
+        try {
+          const mem = JSON.parse(raw);
+          const status = mem && (mem.status || mem.membership || mem.Membership);
+          if (mem && (this.isActiveMembershipStatus(status) || mem.isPrimaryVip === true)) {
+            this.applyPrimaryVipState(mem.expiryDate || mem.vipExpiry || mem.primaryExpiry || '');
+            return;
+          }
+        } catch (e) {}
+      }
+    }
 
-    const raw = localStorage.getItem(`selfcare_membership_${activeMobile}`);
-    if (!raw) return;
+    if (this.isActiveMembershipStatus(this.currentUser.membership)) {
+      this.applyPrimaryVipState(this.currentUser.membershipExpiry || '');
+    }
+  },
+
+  async syncProfileFromBackend() {
+    if (!navigator.onLine || typeof Api === 'undefined' || typeof Api.request !== 'function') return;
+    const activeMobile = this.currentUser.mobile;
+    const activeUserId = this.currentUser.userId || (activeMobile ? 'SCD_' + activeMobile : '');
 
     try {
-      const mem = JSON.parse(raw);
-      if (mem && (mem.status === 'Membership' || mem.membership === 'Membership')) {
-        const exp = new Date(mem.expiryDate || mem.vipExpiry);
-        if (!isNaN(exp.getTime()) && exp > new Date()) {
-          this.isPrimaryVip = true;
-          this.primaryExpiry = exp;
+      const res = await Api.request('getProfile', { userId: activeUserId, mobile: activeMobile }, false);
+      const data = (res && res.data && typeof res.data === 'object') ? { ...res, ...res.data } : res;
+      const p = (data && data.profile && typeof data.profile === 'object') ? data.profile : null;
+      if (!p) return;
 
-          const banner = document.getElementById('already-member-banner');
-          const validText = document.getElementById('membership-validity-text');
-          if (banner) banner.style.display = 'flex';
-          if (validText) validText.textContent = `Valid until: ${this.formatDateTime(exp)}`;
-        }
+      const resolvedMob = this.cleanMobile(p.mobile || p.Mobile || activeMobile);
+      const resolvedName = (p.name || p.Name || '').trim();
+      const resolvedMem = p.membership || p.Membership || this.currentUser.membership;
+      const resolvedExp = p.membershipExpiry || p.MembershipExpiry || this.currentUser.membershipExpiry || '';
+
+      this.currentUser = {
+        ...this.currentUser,
+        userId: p.userId || p.UserID || activeUserId || (resolvedMob ? 'SCD_' + resolvedMob : ''),
+        name: resolvedName || this.currentUser.name,
+        mobile: resolvedMob || this.currentUser.mobile,
+        email: p.email || p.Email || this.currentUser.email,
+        membership: resolvedMem,
+        membershipExpiry: resolvedExp
+      };
+
+      if (this.isActiveMembershipStatus(resolvedMem)) {
+        this.applyPrimaryVipState(resolvedExp);
       }
-    } catch (e) {}
+
+      if (resolvedMob) {
+        const serialized = JSON.stringify(this.currentUser);
+        localStorage.setItem('selfcare_active_user', resolvedMob);
+        localStorage.setItem(`selfcare_profile_${resolvedMob}`, serialized);
+        localStorage.setItem('selfcare_customer_profile', serialized);
+        localStorage.setItem('selfcare_permanent_user', serialized);
+      }
+
+      this.renderPrimaryUser();
+      this.calculateTotal();
+    } catch (err) {
+      console.warn('Membership profile sync warning:', err);
+    }
   },
 
   async syncMembershipFromBackend() {
@@ -122,37 +269,31 @@ const MembershipPage = {
 
     if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
       try {
-        const res = await Api.request('getMembershipStatus', { mobile: activeMobile }, false);
-        const data = (res && res.data) ? res.data : res;
+        const res = await Api.request('getMembershipStatus', {
+          mobile: activeMobile,
+          primaryMobile: activeMobile,
+          userId: this.currentUser.userId || ('SCD_' + activeMobile)
+        }, false);
+        const data = (res && res.data && typeof res.data === 'object') ? { ...res, ...res.data } : res;
 
         if (data && (data.status === 'success' || data.success === true || data.isMember !== undefined)) {
           let updated = false;
 
-          const isVip = data.isPrimaryVip || data.isMember;
-          const expiryStr = data.primaryExpiry || data.expiryDate;
+          const isVip = Boolean(
+            data.isPrimaryVip ||
+            data.isMember ||
+            this.isActiveMembershipStatus(data.membership)
+          );
+          const expiryStr = data.primaryExpiry || data.expiryDate || '';
 
-          if (isVip && expiryStr) {
-            const exp = new Date(expiryStr);
-            if (!isNaN(exp.getTime()) && exp > new Date()) {
-              this.isPrimaryVip = true;
-              this.primaryExpiry = exp;
-              this.currentUser.membership = 'Membership';
-              this.isPrimarySelected = false;
-
-              localStorage.setItem(`selfcare_membership_${activeMobile}`, JSON.stringify({
-                status: 'Membership',
-                membership: 'Membership',
-                expiryDate: exp.toISOString()
-              }));
-              localStorage.setItem('selfcare_is_vip_member', 'true');
-
-              const banner = document.getElementById('already-member-banner');
-              const validText = document.getElementById('membership-validity-text');
-              if (banner) banner.style.display = 'flex';
-              if (validText) validText.textContent = `Valid until: ${this.formatDateTime(exp)}`;
-
-              updated = true;
-            }
+          if (isVip && this.applyPrimaryVipState(expiryStr)) {
+            localStorage.setItem(`selfcare_membership_${activeMobile}`, JSON.stringify({
+              status: 'Membership',
+              membership: 'Membership',
+              expiryDate: this.primaryExpiry ? this.primaryExpiry.toISOString() : ''
+            }));
+            localStorage.setItem('selfcare_is_vip_member', 'true');
+            updated = true;
           }
 
           const paidIds = data.paidFamilyMemberIds || [];
@@ -214,6 +355,9 @@ const MembershipPage = {
     const displayMobile = this.currentUser.mobile ? '+91 ' + this.currentUser.mobile : 'Active Account';
 
     if (this.isPrimaryVip) {
+      const validLine = this.primaryExpiry
+        ? `✔ Active • Valid till: ${this.formatDateTime(this.primaryExpiry)}`
+        : '✔ Active VIP Member';
       container.innerHTML = `
         <div class="member-select-row vip-active-card">
           <div class="vip-badge-icon">👑</div>
@@ -223,7 +367,7 @@ const MembershipPage = {
               <span class="relation-tag vip-tag">PRIMARY (YOU) • VIP</span>
             </div>
             <span class="member-sub">${displayMobile}</span>
-            <span class="validity-time-green">✔ Active • Valid till: ${this.formatDateTime(this.primaryExpiry)}</span>
+            <span class="validity-time-green">${validLine}</span>
           </div>
           <div class="paid-status-text">PAID</div>
         </div>
@@ -269,13 +413,16 @@ const MembershipPage = {
     }
 
     container.innerHTML = this.familyMembers.map((m) => {
-      const isVip = m.membership === 'Membership' && m.expiryDate && new Date(m.expiryDate) > new Date();
+      const isVip = this.isMemberVipActive(m);
       const isSelected = this.selectedMemberIds.has(m.id);
       const safeName = (typeof Utils !== 'undefined' && Utils.escapeHtml) ? Utils.escapeHtml(m.name) : m.name;
       const relationUpper = String(m.relation || 'Member').toUpperCase();
       const memberSub = `${m.age ? m.age + ' Yrs • ' : ''}${m.mobile ? '+91 ' + m.mobile : 'Same address'}`;
 
       if (isVip) {
+        const validLine = m.expiryDate
+          ? `✔ Active • Valid till: ${this.formatDateTime(m.expiryDate)}`
+          : '✔ Active VIP Member';
         return `
           <div class="member-select-row vip-active-card">
             <div class="vip-badge-icon">👑</div>
@@ -285,7 +432,7 @@ const MembershipPage = {
                 <span class="relation-tag vip-tag">${relationUpper} • VIP</span>
               </div>
               <span class="member-sub">${memberSub}</span>
-              <span class="validity-time-green">✔ Active • Valid till: ${this.formatDateTime(m.expiryDate)}</span>
+              <span class="validity-time-green">${validLine}</span>
             </div>
             <div class="paid-status-text">PAID</div>
           </div>
@@ -313,7 +460,7 @@ const MembershipPage = {
 
   toggleFamilySelect(memberId) {
     const member = this.familyMembers.find((m) => m.id === memberId);
-    if (member && member.membership === 'Membership' && member.expiryDate && new Date(member.expiryDate) > new Date()) {
+    if (member && this.isMemberVipActive(member)) {
       return;
     }
 
