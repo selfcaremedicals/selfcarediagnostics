@@ -1,6 +1,6 @@
 /* file: assets/js/utils.js */
 /**
- * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.2
+ * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.3
  * Verified against live database:
  * - VIP Membership Expiry Engine & Independent Per-Person Crown (👑) Validator
  * - Allows family member VIP status even if primary user is regular
@@ -75,6 +75,13 @@ const Utils = {
     return typeof navigator !== 'undefined' ? navigator.onLine : true;
   },
 
+  isActiveMembershipStatus(status) {
+    if (!status) return false;
+    const s = String(status).trim().toLowerCase();
+    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none') return false;
+    return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
+  },
+
   // ==========================================================
   // VIP MEMBERSHIP STRICT VALIDITY & EXPIRY CHECKER
   // ==========================================================
@@ -85,9 +92,11 @@ const Utils = {
 
       if (typeof patientIdOrObj === 'object' && patientIdOrObj !== null) {
         if (patientIdOrObj.isVip === true) return true;
-        if (patientIdOrObj.membership === 'Membership') {
-          if (!patientIdOrObj.expiryDate) return true;
-          const objExp = new Date(patientIdOrObj.expiryDate).getTime();
+        const objStatus = patientIdOrObj.membership || patientIdOrObj.Membership || patientIdOrObj.status;
+        if (this.isActiveMembershipStatus(objStatus)) {
+          const objExpRaw = patientIdOrObj.expiryDate || patientIdOrObj.membershipExpiry || patientIdOrObj.vipExpiry;
+          if (!objExpRaw) return true;
+          const objExp = new Date(objExpRaw).getTime();
           if (!isNaN(objExp) && objExp > now) return true;
         }
       }
@@ -105,26 +114,39 @@ const Utils = {
       if (isPrimary) {
         let isPrimaryVip = false;
         if (activeMobile) {
-          const raw = localStorage.getItem(`selfcare_membership_${activeMobile}`);
+          const raw = localStorage.getItem(`selfcare_membership_${activeMobile}`) || localStorage.getItem('selfcare_membership');
           if (raw) {
             try {
               const mem = JSON.parse(raw);
-              if (mem && (mem.status === 'Membership' || mem.isMember) && mem.expiryDate) {
-                const exp = new Date(mem.expiryDate).getTime();
-                if (!isNaN(exp) && exp > now) isPrimaryVip = true;
+              const memStatus = mem && (mem.status || mem.membership || mem.Membership);
+              const expRaw = mem && (mem.expiryDate || mem.primaryExpiry || mem.vipExpiry);
+              if (mem && (mem.isPrimaryVip === true || mem.isMember === true || this.isActiveMembershipStatus(memStatus))) {
+                if (!expRaw) {
+                  isPrimaryVip = true;
+                } else {
+                  const exp = new Date(expRaw).getTime();
+                  if (!isNaN(exp) && exp > now) isPrimaryVip = true;
+                }
               }
             } catch (e) {}
           }
 
           if (!isPrimaryVip) {
             try {
-              const pRaw = localStorage.getItem(`selfcare_profile_${activeMobile}`) || localStorage.getItem('selfcare_customer_profile');
+              const pRaw = localStorage.getItem(`selfcare_profile_${activeMobile}`)
+                || localStorage.getItem('selfcare_permanent_user')
+                || localStorage.getItem('selfcare_customer_profile');
               if (pRaw) {
                 const p = JSON.parse(pRaw);
                 const expStr = p.membershipExpiry || p.vipExpiry;
-                if (p.membership === 'Membership' && expStr) {
-                  const exp = new Date(expStr).getTime();
-                  if (!isNaN(exp) && exp > now) isPrimaryVip = true;
+                const pStatus = p.membership || p.Membership;
+                if (this.isActiveMembershipStatus(pStatus)) {
+                  if (!expStr) {
+                    isPrimaryVip = true;
+                  } else {
+                    const exp = new Date(expStr).getTime();
+                    if (!isNaN(exp) && exp > now) isPrimaryVip = true;
+                  }
                 }
               }
             } catch (e) {}
@@ -135,15 +157,18 @@ const Utils = {
 
       let famList = [];
       try {
-        const famRaw = localStorage.getItem(`selfcare_family_${activeMobile}`) || localStorage.getItem('selfcare_family_members');
+        const famRaw = (activeMobile && localStorage.getItem(`selfcare_family_${activeMobile}`))
+          || localStorage.getItem('selfcare_family_members');
         if (famRaw) famList = JSON.parse(famRaw);
       } catch (e) {}
 
       const matchedMember = famList.find(m => String(m.id || m.MemberID).trim().toUpperCase() === cleanId);
       if (matchedMember) {
-        if (matchedMember.membership === 'Membership') {
-          if (!matchedMember.expiryDate) return true;
-          const fExp = new Date(matchedMember.expiryDate).getTime();
+        const mStatus = matchedMember.membership || matchedMember.Membership;
+        const mExpRaw = matchedMember.expiryDate || matchedMember.MembershipExpiry;
+        if (this.isActiveMembershipStatus(mStatus)) {
+          if (!mExpRaw) return true;
+          const fExp = new Date(mExpRaw).getTime();
           if (!isNaN(fExp) && fExp > now) return true;
         }
       }
@@ -153,9 +178,11 @@ const Utils = {
         if (rawMem) {
           try {
             const memData = JSON.parse(rawMem);
-            if (memData && Array.isArray(memData.coveredFamilyIds)) {
-              const isCovered = memData.coveredFamilyIds.some(id => String(id).trim().toUpperCase() === cleanId);
-              if (isCovered && memData.expiryDate) {
+            const covered = memData && (memData.coveredFamilyIds || memData.paidFamilyMemberIds);
+            if (Array.isArray(covered)) {
+              const isCovered = covered.some(id => String(id).trim().toUpperCase() === cleanId);
+              if (isCovered) {
+                if (!memData.expiryDate) return true;
                 const exp = new Date(memData.expiryDate).getTime();
                 if (!isNaN(exp) && exp > now) return true;
               }

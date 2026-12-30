@@ -1,6 +1,6 @@
 /* file: assets/js/reports.js */
 /**
- * Selfcare Diagnostics - Real Health Records Engine v7.0.1
+ * Selfcare Diagnostics - Real Health Records Engine v7.0.2
  * Features:
  * 1. STRICT STAGE 5 FILTER: Reports show ONLY when status is Report Ready / Completed.
  * 2. STRICT BRANDED REPORT ONLY: Filters out "no branded" / "non-branded" / "unbranded" reports.
@@ -12,6 +12,13 @@
 const ReportsPage = {
   patientsList: [],
   selectedPatientIndex: 0,
+
+  isActiveMembershipStatus(status) {
+    if (!status) return false;
+    const s = String(status).trim().toLowerCase();
+    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none') return false;
+    return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
+  },
 
   async init() {
     try {
@@ -39,15 +46,12 @@ const ReportsPage = {
       return App.isVipActive(patient);
     }
     if (patient.isVip) return true;
-    if (patient.membership === 'Membership') {
+    if (this.isActiveMembershipStatus(patient.membership)) {
       return !patient.expiryDate || new Date(patient.expiryDate) > new Date();
     }
     return false;
   },
 
-  /**
-   * Determines if a text value indicates a NON-branded report
-   */
   isNonBrandedMarker(val) {
     const s = String(val || '').toLowerCase().trim();
     if (!s) return false;
@@ -62,14 +66,9 @@ const ReportsPage = {
     );
   },
 
-  /**
-   * Extracts ONLY the Branded Report URL from a booking/health record object.
-   * Returns empty string if only a non-branded report exists.
-   */
   getBrandedReportUrl(record) {
     if (!record) return '';
 
-    // 1. Direct explicit branded fields (highest priority)
     const explicitBranded =
       record.brandedReportUrl ||
       record.branded_report_url ||
@@ -81,7 +80,6 @@ const ReportsPage = {
       return String(explicitBranded).trim();
     }
 
-    // 2. Check nested healthRecords / reports array if present
     const nestedList = record.healthRecords || record.reportsList || record.reportFiles;
     if (Array.isArray(nestedList)) {
       const brandedEntry = nestedList.find(item => {
@@ -97,7 +95,6 @@ const ReportsPage = {
       }
     }
 
-    // 3. Fallback to generic reportUrl ONLY if it is NOT marked as non-branded
     const typeFlag = String(
       record.reportType ||
       record.brandType ||
@@ -120,9 +117,6 @@ const ReportsPage = {
     return fallbackUrl;
   },
 
-  /**
-   * Determines if a booking has reached Report Ready AND has a valid Branded Report
-   */
   isReportCertifiedReady(booking) {
     if (!booking) return false;
 
@@ -157,22 +151,34 @@ const ReportsPage = {
       currentMobile = storedUser.mobile || storedUser.phone || '';
       selfMembership = storedUser.membership || 'Regular';
       selfExpiry = storedUser.vipExpiry || storedUser.membershipExpiry || null;
-    } else {
-      try {
-        const p = localStorage.getItem('selfcare_customer_profile');
-        if (p) {
-          const parsed = JSON.parse(p);
-          if (parsed.name || parsed.FullName) selfName = parsed.name || parsed.FullName;
-          if (parsed.gender || parsed.Gender) selfGender = parsed.gender || parsed.Gender;
-          currentMobile = parsed.mobile || '';
-          selfMembership = parsed.membership || 'Regular';
-          selfExpiry = parsed.vipExpiry || parsed.membershipExpiry || null;
-        }
-      } catch (e) {}
     }
 
     if (!currentMobile) {
       currentMobile = localStorage.getItem('selfcare_active_user') || '';
+    }
+    const cleanMobile = String(currentMobile || '').replace(/\D/g, '').slice(-10);
+
+    if (!storedUser || !storedUser.name) {
+      const profileKeys = [
+        cleanMobile ? `selfcare_profile_${cleanMobile}` : null,
+        'selfcare_customer_profile',
+        'selfcare_permanent_user'
+      ].filter(Boolean);
+
+      for (const k of profileKeys) {
+        try {
+          const p = localStorage.getItem(k);
+          if (!p) continue;
+          const parsed = JSON.parse(p);
+          if (parsed && typeof parsed === 'object') {
+            if (parsed.name || parsed.FullName) selfName = parsed.name || parsed.FullName;
+            if (parsed.gender || parsed.Gender) selfGender = parsed.gender || parsed.Gender;
+            if (parsed.membership || parsed.Membership) selfMembership = parsed.membership || parsed.Membership;
+            if (parsed.vipExpiry || parsed.membershipExpiry) selfExpiry = parsed.vipExpiry || parsed.membershipExpiry;
+            if (selfName && selfName !== 'Customer (Self)') break;
+          }
+        } catch (e) {}
+      }
     }
 
     let isPrimaryVip = false;
@@ -180,15 +186,19 @@ const ReportsPage = {
       isPrimaryVip = App.isVipActive();
     } else {
       const isFlag = localStorage.getItem('selfcare_is_vip_member') === 'true';
-      const rawMem = currentMobile ? localStorage.getItem(`selfcare_membership_${currentMobile}`) : null;
+      const rawMem = cleanMobile
+        ? (localStorage.getItem(`selfcare_membership_${cleanMobile}`) || localStorage.getItem('selfcare_membership'))
+        : localStorage.getItem('selfcare_membership');
       if (rawMem) {
         try {
           const m = JSON.parse(rawMem);
-          isPrimaryVip = m && m.status === 'Membership' && (!m.expiryDate || new Date(m.expiryDate) > new Date());
-          if (m && m.expiryDate) selfExpiry = m.expiryDate;
+          const status = m && (m.status || m.membership || m.Membership);
+          const expStr = m && (m.expiryDate || m.vipExpiry || m.primaryExpiry || '');
+          isPrimaryVip = Boolean(m && (m.isPrimaryVip === true || m.isMember === true || this.isActiveMembershipStatus(status)) && (!expStr || new Date(expStr) > new Date()));
+          if (expStr) selfExpiry = expStr;
         } catch (e) {}
       } else {
-        isPrimaryVip = isFlag || (selfMembership === 'Membership');
+        isPrimaryVip = isFlag || this.isActiveMembershipStatus(selfMembership);
       }
     }
 
@@ -206,7 +216,7 @@ const ReportsPage = {
     ];
 
     try {
-      let famStored = currentMobile ? localStorage.getItem(`selfcare_family_${currentMobile}`) : null;
+      let famStored = cleanMobile ? localStorage.getItem(`selfcare_family_${cleanMobile}`) : null;
       if (!famStored) famStored = localStorage.getItem('selfcare_family_members');
 
       if (famStored) {
@@ -214,14 +224,16 @@ const ReportsPage = {
         if (Array.isArray(famList)) {
           famList.forEach((fm, idx) => {
             if (fm && fm.name) {
-              const isFamVip = fm.membership === 'Membership' && (!fm.expiryDate || new Date(fm.expiryDate) > new Date());
+              const fmMem = fm.membership || fm.Membership;
+              const fmExp = fm.expiryDate || fm.MembershipExpiry || null;
+              const isFamVip = this.isActiveMembershipStatus(fmMem) && (!fmExp || new Date(fmExp) > new Date());
               realPatients.push({
                 id: fm.id || `fam_${idx}`,
                 name: fm.name,
                 relation: fm.relation || 'Family',
                 gender: fm.gender || 'Not Specified',
-                membership: fm.membership || 'Regular',
-                expiryDate: fm.expiryDate || null,
+                membership: fmMem || 'Regular',
+                expiryDate: fmExp,
                 isVip: Boolean(isFamVip),
                 reports: []
               });
@@ -231,10 +243,9 @@ const ReportsPage = {
       }
     } catch (e) {}
 
-    // Collect bookings from booking page storage (including selfcare_bookings_db)
     let allStoredBookings = [];
     const storageKeys = [
-      currentMobile ? `selfcare_bookings_${currentMobile}` : null,
+      cleanMobile ? `selfcare_bookings_${cleanMobile}` : null,
       'selfcare_bookings_db',
       'selfcare_recent_bookings',
       'selfcare_all_bookings',
@@ -252,7 +263,6 @@ const ReportsPage = {
       } catch (e) {}
     });
 
-    // Deduplicate by bookingId (preferring records that contain a branded URL)
     const uniqueBookingsMap = new Map();
     allStoredBookings.forEach(item => {
       if (!item || !item.bookingId) return;
@@ -272,7 +282,6 @@ const ReportsPage = {
 
     const uniqueBookings = Array.from(uniqueBookingsMap.values());
 
-    // Attach ONLY Branded Reports that are ready
     uniqueBookings.forEach(booking => {
       if (!this.isReportCertifiedReady(booking)) return;
 
@@ -704,9 +713,6 @@ const ReportsPage = {
     if (modal) modal.style.display = 'flex';
   },
 
-  /**
-   * Direct redirect to pdf.html for Branded Report download
-   */
   downloadPdf(title, bookingId, reportUrl = '', patientName = '') {
     if (!reportUrl || this.isNonBrandedMarker(reportUrl)) {
       if (typeof Utils !== 'undefined' && Utils.showToast) {

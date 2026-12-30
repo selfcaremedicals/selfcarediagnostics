@@ -1,6 +1,6 @@
 /* file: assets/js/refer.js */
 /**
- * Selfcare Diagnostics - Refer & Earn Controller v16.2.0
+ * Selfcare Diagnostics - Refer & Earn Controller v16.2.1
  */
 
 const ReferPage = {
@@ -16,6 +16,12 @@ const ReferPage = {
     expiredLastCycle: false
   },
 
+  cleanMobile(raw) {
+    if (!raw) return '';
+    const digits = String(raw).replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  },
+
   async init() {
     try {
       this.loadUserSession();
@@ -26,9 +32,10 @@ const ReferPage = {
       if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
         const sess = await Auth.checkSession().catch(() => null);
         if (sess && sess.authenticated && sess.user && sess.user.mobile) {
-          const clean = String(sess.user.mobile).replace(/\D/g, '').slice(-10);
+          const clean = this.cleanMobile(sess.user.mobile);
           if (clean && clean !== this.currentMobile) {
             this.currentMobile = clean;
+            localStorage.setItem('selfcare_active_user', clean);
             this.generateReferralCode();
             this.loadReferralData();
             this.renderUI();
@@ -57,12 +64,37 @@ const ReferPage = {
   },
 
   loadUserSession() {
-    let ph = '';
+    const candidates = [];
     try {
-      const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
-      ph = user.mobile || localStorage.getItem('selfcare_active_user') || '';
+      const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || null;
+      if (user) candidates.push(user.mobile, user.Mobile, user.phone, user.Phone, user.userId);
     } catch (e) {}
-    this.currentMobile = String(ph || '').replace(/\D/g, '').slice(-10);
+
+    candidates.push(localStorage.getItem('selfcare_active_user'));
+
+    ['selfcare_permanent_user', 'selfcare_customer_profile', 'selfcare_user', 'user'].forEach((k) => {
+      try {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            candidates.push(parsed.mobile, parsed.Mobile, parsed.phone, parsed.Phone, parsed.userId);
+          }
+        }
+      } catch (e) {}
+    });
+
+    for (const c of candidates) {
+      const clean = this.cleanMobile(c);
+      if (clean && clean.length === 10) {
+        this.currentMobile = clean;
+        if (!localStorage.getItem('selfcare_active_user')) {
+          localStorage.setItem('selfcare_active_user', clean);
+        }
+        return;
+      }
+    }
+    this.currentMobile = '';
   },
 
   generateReferralCode() {

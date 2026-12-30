@@ -1,6 +1,6 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.2
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.3
  */
 
 const BookingsPage = {
@@ -14,6 +14,13 @@ const BookingsPage = {
   backendFamilyRoster: [],
 
   ADD_TESTS_WINDOW_HOURS: 3,
+
+  isActiveMembershipStatus(status) {
+    if (!status) return false;
+    const s = String(status).trim().toLowerCase();
+    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none') return false;
+    return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
+  },
 
   isStaffSessionActive() {
     try {
@@ -545,7 +552,7 @@ const BookingsPage = {
           return App.isVipActive(patient);
         }
         if (patient.isVip) return true;
-        if (patient.membership === 'Membership') {
+        if (this.isActiveMembershipStatus(patient.membership)) {
           return !patient.expiryDate || new Date(patient.expiryDate) > new Date();
         }
         return false;
@@ -558,16 +565,18 @@ const BookingsPage = {
       const activeMobile = localStorage.getItem('selfcare_active_user') || '';
       if (!activeMobile) return false;
 
-      const rawMem = localStorage.getItem(`selfcare_membership_${activeMobile}`);
+      const rawMem = localStorage.getItem(`selfcare_membership_${activeMobile}`) || localStorage.getItem('selfcare_membership');
       if (rawMem) {
         const mem = JSON.parse(rawMem);
-        if (mem && mem.status === 'Membership') {
-          return !mem.expiryDate || new Date(mem.expiryDate) > new Date();
+        const status = mem && (mem.status || mem.membership || mem.Membership);
+        if (mem && (mem.isPrimaryVip === true || mem.isMember === true || this.isActiveMembershipStatus(status))) {
+          const expStr = mem.expiryDate || mem.vipExpiry || mem.primaryExpiry || '';
+          return !expStr || new Date(expStr) > new Date();
         }
       }
 
       const user = (typeof Auth !== 'undefined' && Auth.getUser) ? Auth.getUser() : null;
-      if (user && (user.membership === 'Membership' || user.isMember)) return true;
+      if (user && (this.isActiveMembershipStatus(user.membership) || user.isMember)) return true;
 
       return localStorage.getItem('selfcare_is_vip_member') === 'true';
     } catch (e) {}
@@ -836,17 +845,6 @@ const BookingsPage = {
       currentMobile = storedUser.mobile || storedUser.phone || '';
       selfMembership = storedUser.membership || 'Regular';
       selfExpiry = storedUser.vipExpiry || storedUser.membershipExpiry || null;
-    } else {
-      try {
-        const selfProfile = localStorage.getItem('selfcare_customer_profile');
-        if (selfProfile) {
-          const parsed = JSON.parse(selfProfile);
-          if (parsed && (parsed.name || parsed.FullName)) selfName = parsed.name || parsed.FullName;
-          if (parsed && (parsed.mobile || parsed.phone)) currentMobile = parsed.mobile || parsed.phone;
-          selfMembership = parsed.membership || 'Regular';
-          selfExpiry = parsed.vipExpiry || parsed.membershipExpiry || null;
-        }
-      } catch (e) {}
     }
 
     if (!currentMobile) {
@@ -855,12 +853,34 @@ const BookingsPage = {
 
     const cleanMobile = currentMobile ? String(currentMobile).replace(/\D/g, '').slice(-10) : '';
 
+    if (!selfName || selfName === 'Customer (Self)' || !selfMembership || selfMembership === 'Regular') {
+      const profileKeys = [
+        cleanMobile ? `selfcare_profile_${cleanMobile}` : null,
+        'selfcare_customer_profile',
+        'selfcare_permanent_user'
+      ].filter(Boolean);
+      for (const k of profileKeys) {
+        try {
+          const raw = localStorage.getItem(k);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            if (parsed.name || parsed.FullName) selfName = parsed.name || parsed.FullName;
+            if (parsed.membership || parsed.Membership) selfMembership = parsed.membership || parsed.Membership;
+            if (parsed.vipExpiry || parsed.membershipExpiry) selfExpiry = parsed.vipExpiry || parsed.membershipExpiry;
+            if (selfName && selfName !== 'Customer (Self)') break;
+          }
+        } catch (e) {}
+      }
+    }
+
     let familyMembers = [];
     if (this.backendFamilySynced) {
       familyMembers = Array.isArray(this.backendFamilyRoster) ? this.backendFamilyRoster : [];
     } else {
       try {
-        const famStored = cleanMobile ? localStorage.getItem(`selfcare_family_${cleanMobile}`) : null;
+        const famStored = (cleanMobile && localStorage.getItem(`selfcare_family_${cleanMobile}`))
+          || localStorage.getItem('selfcare_family_members');
         if (famStored) {
           const parsedFam = JSON.parse(famStored);
           if (Array.isArray(parsedFam)) familyMembers = parsedFam;
@@ -927,13 +947,15 @@ const BookingsPage = {
       if (!fm) return;
       if (isSelfIdentifier(fm.id || fm.MemberID, fm.name || fm.Name, fm.relation || fm.Relation)) return;
       const key = this.normalizeName(fm.name || fm.Name) || this.normalizeId(fm.id || fm.MemberID) || `fam_${idx}`;
-      const isFamVip = !this.isStaffSessionActive() && fm.membership === 'Membership' && (!fm.expiryDate || new Date(fm.expiryDate) > new Date());
+      const isFamVip = !this.isStaffSessionActive()
+        && this.isActiveMembershipStatus(fm.membership || fm.Membership)
+        && (!fm.expiryDate || new Date(fm.expiryDate) > new Date());
       if (!patientMap.has(key)) {
         patientMap.set(key, {
           id: String(fm.id || fm.MemberID || key).trim(),
           name: fm.name || fm.Name || `Member ${idx + 1}`,
           relation: fm.relation || fm.Relation || 'Family',
-          membership: fm.membership || 'Regular',
+          membership: fm.membership || fm.Membership || 'Regular',
           expiryDate: fm.expiryDate || null,
           isVip: Boolean(isFamVip),
           isSelf: false
@@ -1142,7 +1164,6 @@ const BookingsPage = {
       const bId = String(this.getBaseBookingId(b.bookingId) || '').trim().toLowerCase();
       const isSubBooking = /-\d+$/.test(bId);
 
-      // 1. Exact patientId match (e.g. fam_1792657207023)
       if (!isSelf && bPatientId && pId && bPatientId === pId) {
         return true;
       }
@@ -1177,10 +1198,6 @@ const BookingsPage = {
 
       return false;
     });
-
-    if (filtered.length === 0 && !isSelf) {
-      console.warn('[Bookings] No bookings matched family member:', { patient, totalBookings: this.allBookings.length });
-    }
 
     return filtered.sort((a, b) => {
       const diff = this.getBookingSortTimestamp(b) - this.getBookingSortTimestamp(a);

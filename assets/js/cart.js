@@ -1,6 +1,6 @@
 /* file: assets/js/cart.js */
 /**
- * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.1
+ * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.2
  * Features:
  * 1. Persistent Patient Selection: Restores selected patients across tests.html/packages.html round-trips.
  * 2. Instruction-Only When Unassigned: Shows "Select Patient" prompt only when no patient is selected/assigned.
@@ -76,7 +76,7 @@ const CartPage = {
     }
     return String(str || '').replace(/[&<>"']/g, m => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
-    })[m]);
+    }[m]));
   },
 
   getPrimaryUserMobile() {
@@ -94,10 +94,17 @@ const CartPage = {
     if (typeof Utils !== 'undefined' && typeof Utils.isPatientVIP === 'function') {
       if (Utils.isPatientVIP(memberObj || patientId)) return true;
     }
-    if (memberObj && String(memberObj.membership || '').toLowerCase() === 'membership') return true;
+    if (memberObj && String(memberObj.membership || '').toLowerCase() === 'membership') {
+      if (!memberObj.expiryDate) return true;
+      return new Date(memberObj.expiryDate) > new Date();
+    }
     const pid = String(patientId || '').toUpperCase();
     const found = (this.familyMembers || []).find(m => m && String(m.id).toUpperCase() === pid);
-    return Boolean(found && String(found.membership || '').toLowerCase() === 'membership');
+    if (found && String(found.membership || '').toLowerCase() === 'membership') {
+      if (!found.expiryDate) return true;
+      return new Date(found.expiryDate) > new Date();
+    }
+    return false;
   },
 
   hasAnyVipSelected() {
@@ -1400,6 +1407,8 @@ const CartPage = {
       if (!user || Object.keys(user).length === 0 || !user.name) {
         const storedUser = localStorage.getItem(`selfcare_profile_${primaryMobile}`) ||
                            localStorage.getItem(`selfcare_user_${primaryMobile}`) ||
+                           localStorage.getItem('selfcare_permanent_user') ||
+                           localStorage.getItem('selfcare_customer_profile') ||
                            localStorage.getItem('selfcare_profile') ||
                            localStorage.getItem('selfcare_user') ||
                            localStorage.getItem('user');
@@ -1408,7 +1417,7 @@ const CartPage = {
         }
       }
 
-      const primaryName = user.name || user.fullName || user.userName || 'Valued Customer';
+      const primaryName = user.name || user.fullName || user.userName || 'Customer (Self)';
       const primaryEmail = user.email || '';
       const selfAgeRaw = user.age || user.Age || user.dob || user.DOB || user.dateOfBirth || user.DateOfBirth || user.birthDate || '';
       const calculatedSelfAge = this.calculateAge(selfAgeRaw);
@@ -1423,7 +1432,8 @@ const CartPage = {
         gender: user.gender || user.Gender || 'Male',
         address: user.address || user.Address || 'Chennai, Tamil Nadu',
         location: user.location || user.Location || 'Not set',
-        membership: user.membership || user.Membership || 'Regular'
+        membership: user.membership || user.Membership || 'Regular',
+        expiryDate: user.membershipExpiry || user.vipExpiry || null
       };
 
       let famList = [];
@@ -1451,7 +1461,8 @@ const CartPage = {
             gender: m.gender || m.Gender || '',
             address: m.address || m.Address || '',
             location: m.location || m.Location || '',
-            membership: m.membership || m.Membership || 'Regular'
+            membership: m.membership || m.Membership || 'Regular',
+            expiryDate: m.expiryDate || m.MembershipExpiry || null
           };
         })
       ];
@@ -1723,7 +1734,7 @@ const CartPage = {
       bookingId: baseBookingId,
       baseBookingId: baseBookingId,
       patientId: this.isAddonMode ? this.selectedPatientId : (this.selectedPatientIds[0] || 'SELF'),
-      patientName: this.selectedPatientName || 'Valued Customer',
+      patientName: this.selectedPatientName || 'Customer (Self)',
       patientAge: this.selectedPatientAge || '',
       patientGender: this.selectedPatientGender || '',
       patientPhone: this.selectedPatientPhone,
