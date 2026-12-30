@@ -1,6 +1,6 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.4
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.5
  * Features:
  * 1. Pure Lab Desk Billing ONLY (Isolated from Customer & Home Collection navigation).
  * 2. Multi-Patient Collapsible Dropdown Queue + Per-Patient Select Checkbox + Select-to-Print.
@@ -8,6 +8,7 @@
  * 4. Post-Bill Print Report Popup ("Print with Logo" / "Print without Logo") synced with Health Records.
  * 5. B2B + 20% Required Wallet Calculation & Full Deduction + Recharge.
  * 6. Strictly Local DOB & Date parsing + Live Age without DOB on Bill/PDF + Family History Picker.
+ * 7. Backend Auth.checkSession() bridge for persistent staff sessions.
  */
 
 const TechnicianApp = {
@@ -20,11 +21,9 @@ const TechnicianApp = {
   isSyncingCatalogue: false,
   walletBalance: 0,
 
-  // Multi-Patient Queue State (Saved patients waiting in collapsible dropdowns)
   queuedPatients: [],
   expandedQueuedIndex: null,
 
-  // Active Patient Lab Cart & Membership State
   inPageCart: [],
   selectedCustomer: null,
   activeMembership: null,
@@ -36,11 +35,9 @@ const TechnicianApp = {
   lastGeneratedBatchIds: [],
   activePrintReportTarget: null,
 
-  // Family Picker Single-Trigger State
   lookupMembersList: [],
   familyPopupShownForMobile: '',
 
-  // 5-Minute Direct Razorpay Payment Link State
   activePaymentLinkId: null,
   activePaymentShortUrl: '',
   linkExpiryTimestamp: null,
@@ -81,9 +78,43 @@ const TechnicianApp = {
     } catch (e) {}
   },
 
+  async hydrateStaffSessionFromAuth() {
+    if (typeof Auth === 'undefined' || typeof Auth.checkSession !== 'function') return null;
+    try {
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(null), 4000));
+      const sess = await Promise.race([Auth.checkSession().catch(() => null), timeoutPromise]);
+      if (!sess || !sess.authenticated || String(sess.accountType || '').toUpperCase() !== 'STAFF') {
+        return null;
+      }
+      const role = String(sess.role || 'technician').toLowerCase();
+      if (role === 'homecollection' || role === 'captain') {
+        window.location.replace('home-collection.html');
+        return null;
+      }
+      const staffObj = {
+        id: sess.activeId || sess.user?.staffId || sess.user?.userId || 'SCDLAB001',
+        staffId: sess.activeId || sess.user?.staffId || sess.user?.userId || 'SCDLAB001',
+        name: sess.user?.name || 'Mohamed Adamkani',
+        technicianName: sess.user?.name || 'Mohamed Adamkani',
+        zone: sess.user?.zone || 'Vettuvankeni Branch',
+        branchName: sess.user?.zone || 'Vettuvankeni Branch'
+      };
+      localStorage.setItem('selfcare_active_tech', JSON.stringify(staffObj));
+      localStorage.setItem('selfcare_user_role', role);
+      return staffObj;
+    } catch (e) {
+      return null;
+    }
+  },
+
   async init() {
     this.installStandaloneNavigationGuard();
-    if (!this.checkSessionAndAuth()) return;
+    if (!this.checkSessionAndAuth()) {
+      const hydrated = await this.hydrateStaffSessionFromAuth();
+      if (!hydrated || !this.checkSessionAndAuth()) return;
+    } else {
+      this.hydrateStaffSessionFromAuth().catch(() => {});
+    }
     this.clearCustomerSessionArtifacts();
     this.injectSelectToPrintButton();
     this.loadWalletBalance();
@@ -104,9 +135,6 @@ const TechnicianApp = {
     });
   },
 
-  /* =========================================================
-     0A. STANDALONE TECHNICIAN PAGE GUARD (NO CUSTOMER/HC REDIRECT)
-     ========================================================= */
   installStandaloneNavigationGuard() {
     try {
       if (window.history && typeof window.history.pushState === 'function') {
@@ -144,9 +172,6 @@ const TechnicianApp = {
     return `${y}-${m}-${d}`;
   },
 
-  /* =========================================================
-     0B. HEALTH RECORDS SYNC FOR WITH-LOGO & WITHOUT-LOGO REPORTS
-     ========================================================= */
   resolveHealthRecordReportUrls(billRecord) {
     let withLogoUrl =
       billRecord?.brandedReportUrl ||
@@ -379,9 +404,6 @@ const TechnicianApp = {
     requestAnimationFrame(() => window.print());
   },
 
-  /* =========================================================
-     0C. MULTI-PATIENT QUEUE, DROPDOWN & SELECT-TO-PRINT
-     ========================================================= */
   captureCurrentPatientDraft() {
     const mobile = String(document.getElementById('cust-mobile-input')?.value || '').trim();
     const salutation = document.getElementById('cust-salutation-select')?.value || 'Mr.';
@@ -723,9 +745,6 @@ const TechnicianApp = {
     await this.openPrintReportPopup(this.lastGeneratedBooking);
   },
 
-  /* =========================================================
-     1. LAB WALLET (B2B + 20% FULL DEDUCTION & RECHARGE)
-     ========================================================= */
   getWalletStorageKey() {
     const staffKey = String(this.currentTech?.staffId || this.currentTech?.id || 'DEFAULT').trim();
     return `${this.WALLET_STORAGE_PREFIX}${staffKey}`;
@@ -948,27 +967,32 @@ const TechnicianApp = {
     Utils.showToast('Payment gateway unavailable right now. Please try again.', 'error');
   },
 
-  /* =========================================================
-     2. SESSION-PROTECTED STAFF AUTHENTICATION
-     ========================================================= */
   checkSessionAndAuth() {
     let rawTech =
       localStorage.getItem('selfcare_active_tech') ||
       localStorage.getItem('selfcare_active_technician') ||
       localStorage.getItem('selfcare_captain_session');
 
-    if (!rawTech) {
-      window.location.replace('login.html');
-      return false;
+    let parsed = null;
+    if (rawTech) {
+      try { parsed = JSON.parse(rawTech); } catch (e) { parsed = null; }
     }
 
-    let parsed = null;
-    try { parsed = JSON.parse(rawTech); } catch (e) { parsed = null; }
-
-    const staffIdCandidate = parsed?.staffId || parsed?.id || parsed?.captainId || parsed?.UserID || '';
+    let staffIdCandidate = parsed?.staffId || parsed?.id || parsed?.captainId || parsed?.UserID || '';
     if (!staffIdCandidate) {
-      window.location.replace('login.html');
-      return false;
+      const token = localStorage.getItem('scd_session_token') || '';
+      let hint = null;
+      try { hint = JSON.parse(localStorage.getItem('scd_session_hint') || 'null'); } catch (e) {}
+      if (!token || String(hint?.accountType || '').toUpperCase() !== 'STAFF') {
+        return false;
+      }
+      const role = String(hint?.role || '').toLowerCase();
+      if (role === 'homecollection' || role === 'captain') {
+        window.location.replace('home-collection.html');
+        return false;
+      }
+      staffIdCandidate = role === 'admin' ? 'SCDADMIN001' : 'SCDLAB001';
+      parsed = { id: staffIdCandidate, staffId: staffIdCandidate, name: 'Mohamed Adamkani' };
     }
 
     try {
@@ -1072,6 +1096,10 @@ const TechnicianApp = {
 
   logout() {
     if (confirm('Are you sure you want to log out from Lab Desk?')) {
+      if (typeof Auth !== 'undefined' && typeof Auth.logout === 'function') {
+        Auth.logout({ redirect: true });
+        return;
+      }
       const activeMobile = localStorage.getItem('selfcare_active_user') || '';
       if (activeMobile) {
         localStorage.removeItem(`selfcare_membership_${activeMobile}`);
@@ -1087,15 +1115,14 @@ const TechnicianApp = {
         'selfcare_customer_profile',
         'selfcare_permanent_user',
         'selfcare_user_session',
-        'selfcare_is_vip_member'
+        'selfcare_is_vip_member',
+        'scd_session_token',
+        'scd_session_hint'
       ].forEach(k => localStorage.removeItem(k));
       window.location.replace('login.html?logout=true');
     }
   },
 
-  /* =========================================================
-     3. SALUTATION -> GENDER AUTO-SELECTION RULE
-     ========================================================= */
   handleSalutationChange(salutation) {
     const genderSelect = document.getElementById('cust-gender-select');
     if (!genderSelect) return;
@@ -1108,9 +1135,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     4. STRICT LOCAL DOB NORMALIZER & AGE AUTO-CALCULATION
-     ========================================================= */
   normalizeDobForDateInput(rawDob) {
     if (!rawDob) return '';
     if (rawDob instanceof Date && !isNaN(rawDob.getTime())) {
@@ -1166,9 +1190,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     5. SEARCH ENGINE
-     ========================================================= */
   escapeRegExp(str) {
     return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   },
@@ -1285,9 +1306,6 @@ const TechnicianApp = {
     if (clearBtn) clearBtn.style.display = 'none';
   },
 
-  /* =========================================================
-     6. BACKEND & CACHE SYNC
-     ========================================================= */
   async loadCatalogueData() {
     try {
       let cachedTests = [];
@@ -1385,9 +1403,6 @@ const TechnicianApp = {
     Utils.showToast(`Updated! ${this.catalogueList.length} items ready.`, 'success');
   },
 
-  /* =========================================================
-     7. CART, CONFLICT VALIDATOR, COUPON/REFERRAL & VIP DISCOUNT
-     ========================================================= */
   checkCartConflict(newItem) {
     const alertBox = document.getElementById('cart-conflict-alert-box');
 
@@ -1607,9 +1622,6 @@ const TechnicianApp = {
     this.renderWalletAndCheckoutState();
   },
 
-  /* =========================================================
-     8. SINGLE-TRIGGER CUSTOMER + FAMILY MEMBERS & HISTORY POPUP
-     ========================================================= */
   injectFamilyPickerModal() {
     if (document.getElementById('family-member-picker-modal')) return;
     const modalHtml = `
@@ -2046,9 +2058,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     9. REFERRING DOCTOR DIRECTORY & PRESETS
-     ========================================================= */
   loadDoctorDirectory() {
     try {
       const stored = JSON.parse(localStorage.getItem('selfcare_doctor_directory') || '[]');
@@ -2111,9 +2120,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     10. PAYMENT MODE & CASH RECONCILIATION
-     ========================================================= */
   handlePaymentModeChange(mode) {
     this.currentPaymentMode = mode;
     document.getElementById('pay-mode-lbl-cash')?.classList.toggle('active', mode === 'CASH');
@@ -2152,9 +2158,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     11. CHECKOUT ENGINE (MULTI-PATIENT SEPARATE BILLS)
-     ========================================================= */
   handleCheckoutClick() {
     const patientsToBill = this.collectSelectedPatientsForBilling(false);
     if (!patientsToBill) return;
@@ -2273,9 +2276,6 @@ const TechnicianApp = {
     });
   },
 
-  /* =========================================================
-     12. DIRECT RAZORPAY PAYMENT LINK (GPAY / PHONEPE / CARD / EMI)
-     ========================================================= */
   buildPaymentLinkWhatsAppMessage(data, payUrl) {
     const branchName = data.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
     const branchAddress = data.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
@@ -2502,9 +2502,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     13. CUSTOMER/FAMILY SYNC, FINALIZE BILL & ROUTE TO pdf.html
-     ========================================================= */
   syncCustomerAndFamilyLocalCache(data) {
     const mobile = String(data.mobile || '').replace(/\D/g, '').slice(-10);
     if (mobile.length !== 10) return { targetSheet: 'customers', memberId: '' };
@@ -2788,9 +2785,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     14. COMPACT 1-PAGE A4 VECTOR PDF & PRINT (NO DOB ON BILL)
-     ========================================================= */
   getInvoiceFileName(b) {
     const rawName = String(b?.patientName || 'Customer')
       .trim()
@@ -3379,9 +3373,6 @@ const TechnicianApp = {
     }
   },
 
-  /* =========================================================
-     15. DATE-TO-DATE FILTER, TOTAL BILLED & LAB BILLS HISTORY
-     ========================================================= */
   initHistoryDateFilter() {
     const today = this.getLocalYmd(new Date());
     const fromInput = document.getElementById('history-from-date');

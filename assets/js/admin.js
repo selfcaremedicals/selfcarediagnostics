@@ -1,9 +1,9 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.2
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.3
  * Features:
  * 1. Today Collections (Automatic Technician Assign + Live Notifications)
- * 2. Technician Details (Area, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
+ * 2. Technician Details (Area, Role, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
  * 3. B2B & Profit (Customer-wise & Total across Today / Weekly / Monthly / Yearly)
  * 4. Most Booked Tests & Health Packages
  * 5. Complete Backend Lab Catalog, Staffs/Captains & Customer Lifetime Financial Profile
@@ -22,6 +22,16 @@ const AdminApp = {
     const m = String(dt.getMonth() + 1).padStart(2, '0');
     const d = String(dt.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
+  },
+
+  inferStaffRole(staffObj) {
+    const explicit = String(staffObj?.role || staffObj?.Role || '').trim().toLowerCase();
+    if (explicit) return explicit;
+    const idUpper = String(staffObj?.id || staffObj?.captainId || '').trim().toUpperCase();
+    if (idUpper.startsWith('SCDADMIN')) return 'admin';
+    if (idUpper.startsWith('SCDHC')) return 'hclab';
+    if (idUpper.startsWith('SCDLAB')) return 'technician';
+    return 'homecollection';
   },
 
   async init() {
@@ -49,6 +59,7 @@ const AdminApp = {
         {
           id: 'SCDTECH001',
           captainId: 'SCDTECH001',
+          role: 'homecollection',
           name: 'Mohamed Adamkani',
           phone: '7010174890',
           mobile: '7010174890',
@@ -71,6 +82,7 @@ const AdminApp = {
 
     const normalized = (staffList || []).map(t => {
       const id = String(t.id || t.captainId || '').trim();
+      const role = this.inferStaffRole(t);
       const cloudSettled = Number(t.cashSettledTotal || 0);
       const localEntry = localSettlementMap[id];
       const effectiveSettled = (localEntry && Number(localEntry.cashSettledTotal || 0) > cloudSettled)
@@ -80,6 +92,7 @@ const AdminApp = {
       return {
         id,
         captainId: id,
+        role,
         name: String(t.name || t.captainName || '').trim(),
         phone: String(t.phone || t.mobile || '').trim(),
         mobile: String(t.phone || t.mobile || '').trim(),
@@ -580,7 +593,7 @@ const AdminApp = {
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
               <div>
                 <strong style="font-size:14px; color:#033F33;">🧑‍⚕️ ${t.name}</strong>
-                <span style="font-size:10.5px; color:#64748B; display:block;">ID: ${t.id} • 📱 ${t.phone || '—'}</span>
+                <span style="font-size:10.5px; color:#64748B; display:block;">ID: ${t.id} • Role: ${this.inferStaffRole(t)} • 📱 ${t.phone || '—'}</span>
               </div>
               <span class="status-pill ${isSettled ? 'status-assigned' : 'status-pending'}">
                 ${isSettled ? '✅ Cash Settled' : '⏳ Cash Pending'}
@@ -998,27 +1011,31 @@ const AdminApp = {
     if (!container) return;
 
     const techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-    container.innerHTML = techs.map((t, idx) => `
-      <div class="item-mobile-card">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong>${t.name}</strong>
-          <span class="status-pill status-assigned">${t.status}</span>
+    container.innerHTML = techs.map((t, idx) => {
+      const role = this.inferStaffRole(t);
+      return `
+        <div class="item-mobile-card">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong>${t.name}</strong>
+            <span class="status-pill status-assigned">${role} • ${t.status}</span>
+          </div>
+          <div style="font-size:11.5px; margin:4px 0;">
+            ID: <code>${t.id}</code> • Pass: <code style="background:#FEF3C7; padding:1px 5px; border-radius:4px;">${t.pass}</code>
+          </div>
+          <div style="font-size:11px; color:#078866; font-weight:700;">📍 ${t.zone} • 📱 ${t.phone}</div>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button class="btn-cancel" style="flex:1;" onclick="AdminApp.openEditTechModal(${idx})">✏️ Edit</button>
+            <button class="btn-cancel" style="color:#DC2626;" onclick="AdminApp.deleteTechnician(${idx})">🗑️</button>
+          </div>
         </div>
-        <div style="font-size:11.5px; margin:4px 0;">
-          ID: <code>${t.id}</code> • Pass: <code style="background:#FEF3C7; padding:1px 5px; border-radius:4px;">${t.pass}</code>
-        </div>
-        <div style="font-size:11px; color:#078866; font-weight:700;">📍 ${t.zone} • 📱 ${t.phone}</div>
-        <div style="display:flex; gap:8px; margin-top:8px;">
-          <button class="btn-cancel" style="flex:1;" onclick="AdminApp.openEditTechModal(${idx})">✏️ Edit</button>
-          <button class="btn-cancel" style="color:#DC2626;" onclick="AdminApp.deleteTechnician(${idx})">🗑️</button>
-        </div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
   },
 
   async handleCreateTechnician(e) {
     e.preventDefault();
     const id = document.getElementById('tech-id-input').value.trim();
+    const role = (document.getElementById('tech-role-select')?.value || 'homecollection').trim().toLowerCase();
     const pass = document.getElementById('tech-pass-input').value.trim();
     const name = document.getElementById('tech-name-input').value.trim();
     const phone = document.getElementById('tech-phone-input').value.trim();
@@ -1032,7 +1049,7 @@ const AdminApp = {
       return;
     }
 
-    const staffObj = { id, captainId: id, name, phone, mobile: phone, zone, pass, password: pass, upiId, status, active: status === 'Active', cashSettledTotal: 0 };
+    const staffObj = { id, captainId: id, role, name, phone, mobile: phone, zone, pass, password: pass, upiId, status, active: status === 'Active', cashSettledTotal: 0 };
     techs.push(staffObj);
     this.syncDualStaffStorage(techs);
 
@@ -1041,7 +1058,7 @@ const AdminApp = {
     }
 
     document.getElementById('tech-create-form').reset();
-    this.showToast(`Created Staff ID "${id}" ✓`);
+    this.showToast(`Created Staff ID "${id}" (${role}) ✓`);
     this.refreshAllViews();
   },
 
@@ -1051,6 +1068,8 @@ const AdminApp = {
     if (!t) return;
     document.getElementById('edit-tech-index').value = idx;
     document.getElementById('edit-tech-id').value = t.id;
+    const roleEl = document.getElementById('edit-tech-role');
+    if (roleEl) roleEl.value = this.inferStaffRole(t);
     document.getElementById('edit-tech-pass').value = t.pass || '';
     document.getElementById('edit-tech-name').value = t.name;
     document.getElementById('edit-tech-phone').value = t.phone;
@@ -1066,8 +1085,10 @@ const AdminApp = {
     let techs = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
     if (!techs[idx]) return;
 
+    const role = (document.getElementById('edit-tech-role')?.value || this.inferStaffRole(techs[idx])).trim().toLowerCase();
     const updated = {
       ...techs[idx],
+      role,
       pass: document.getElementById('edit-tech-pass').value.trim(),
       password: document.getElementById('edit-tech-pass').value.trim(),
       name: document.getElementById('edit-tech-name').value.trim(),
@@ -1087,7 +1108,7 @@ const AdminApp = {
 
     this.closeModal('edit-tech-modal');
     this.refreshAllViews();
-    this.showToast('Staff details updated ✓');
+    this.showToast('Staff details & role updated ✓');
   },
 
   async deleteTechnician(idx) {

@@ -1,8 +1,9 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v6.5.2
+ * Selfcare Diagnostics - Home Collection Captain Portal v6.5.3
  * Full Build (Zero lines omitted):
  * - Staff-session isolation & customer VIP/profile artifact cleanup on entry/popstate/logout
+ * - Backend Auth.checkSession() bridge for persistent staff sessions
  * - Clean login.html redirect & scd_guard_loop clear on valid session / logout (prevents redirect loops)
  * - From Lab: SELFCARE DIAGNOSTICS | Delivery Lab: Dr. Remedies Lab (Maps Link)
  * - 100m Geofence lock removed
@@ -123,12 +124,46 @@ const HomeCollectionApp = {
     } catch (e) {}
   },
 
-  init() {
+  async hydrateCaptainFromAuth() {
+    if (typeof Auth === 'undefined' || typeof Auth.checkSession !== 'function') return null;
+    try {
+      const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(null), 4000));
+      const sess = await Promise.race([Auth.checkSession().catch(() => null), timeoutPromise]);
+      if (!sess || !sess.authenticated || String(sess.accountType || '').toUpperCase() !== 'STAFF') {
+        return null;
+      }
+      const role = String(sess.role || 'homecollection').toLowerCase();
+      if (role === 'technician' || role === 'lab') {
+        window.location.replace('technician.html');
+        return null;
+      }
+      const capObj = {
+        id: sess.activeId || sess.user?.staffId || sess.user?.userId || 'SCDTECH001',
+        name: sess.user?.name || 'Selfcare Captain',
+        address: sess.user?.zone || 'Chennai Zone',
+        rating: 4.9,
+        ratingCount: 0
+      };
+      localStorage.setItem('selfcare_captain_session', JSON.stringify(capObj));
+      localStorage.setItem('selfcare_user_role', 'captain');
+      return capObj;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async init() {
     this.lockHardwareBackNavigation();
     this.registerServiceWorkerNotifications();
     this.ensureMissedOrderToastExists();
 
-    const session = this.getSavedCaptainSession();
+    let session = this.getSavedCaptainSession();
+    if (!session) {
+      session = await this.hydrateCaptainFromAuth();
+    } else {
+      this.hydrateCaptainFromAuth().catch(() => {});
+    }
+
     if (!session) {
       window.location.replace('login.html');
       return;
@@ -469,24 +504,33 @@ const HomeCollectionApp = {
     this.syncDutyStatusToBackend(false);
     this.updateAppBadge(0);
 
+    if (typeof Auth !== 'undefined' && typeof Auth.logout === 'function') {
+      Auth.logout({ redirect: true });
+      return;
+    }
+
     const activeMobile = localStorage.getItem('selfcare_active_user') || '';
     if (activeMobile) {
       localStorage.removeItem(`selfcare_membership_${activeMobile}`);
     }
 
-    localStorage.removeItem('selfcare_captain_session');
-    localStorage.removeItem('selfcare_staff_session');
-    localStorage.removeItem('selfcare_active_tech');
-    localStorage.removeItem('selfcare_active_technician');
-    localStorage.removeItem('selfcare_active_hclab');
-    localStorage.removeItem('selfcare_active_user');
-    localStorage.removeItem('selfcare_user_role');
-    localStorage.removeItem('selfcare_tech_workspace');
-    localStorage.removeItem('selfcare_auth_token');
-    localStorage.removeItem('selfcare_customer_profile');
-    localStorage.removeItem('selfcare_permanent_user');
-    localStorage.removeItem('selfcare_user_session');
-    localStorage.removeItem('selfcare_is_vip_member');
+    [
+      'selfcare_captain_session',
+      'selfcare_staff_session',
+      'selfcare_active_tech',
+      'selfcare_active_technician',
+      'selfcare_active_hclab',
+      'selfcare_active_user',
+      'selfcare_user_role',
+      'selfcare_tech_workspace',
+      'selfcare_auth_token',
+      'selfcare_customer_profile',
+      'selfcare_permanent_user',
+      'selfcare_user_session',
+      'selfcare_is_vip_member',
+      'scd_session_token',
+      'scd_session_hint'
+    ].forEach(k => localStorage.removeItem(k));
     try { sessionStorage.removeItem('scd_guard_loop'); } catch (e) {}
     window.location.replace('login.html?logout=true');
   },

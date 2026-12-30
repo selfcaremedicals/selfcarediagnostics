@@ -1,16 +1,18 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Healthcare Authentication Controller v11.1.0
+ * Selfcare Diagnostics - Healthcare Authentication Controller v11.1.1
  * - Customer Login: Email OTP only (6-digit, single-use, expiring, 60s resend cooldown)
  * - Customer Sign Up: Strict order (Name, DOB, auto Age, Gender, +91 Mobile, Email) + Email OTP
  * - Surfaces automatic FamilyMember -> Customer upgrade & history migration feedback
  * - Staff Login: Role + User ID + Password + Forgot/Reset Password link flow
  * - Zero localStorage PII/password/credential storage (opaque session token only)
+ * - Fail-safe session check timeout so curtain never hangs on cold start
  */
 
 const LoginPage = {
   OTP_EXPIRY_SECONDS: 300,
   RESEND_COOLDOWN_SECONDS: 60,
+  SESSION_CHECK_TIMEOUT_MS: 4000,
 
   state: {
     portal: 'customer', // 'customer' | 'staff'
@@ -32,17 +34,27 @@ const LoginPage = {
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('logout') === 'true') {
-      await this.performManualLogout(false);
+      await this.performManualLogout(false).catch(() => {});
       this.cleanUrlQuery();
       this.revealAuthShell();
       return;
     }
 
-    const session = await this.verifyExistingSession();
-    if (session && session.authenticated) {
-      const target = this.resolveRedirectForSession(session);
-      this.safeReplace(target);
-      return;
+    try {
+      const hasToken = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+        ? Boolean(Auth.getSessionToken())
+        : Boolean(localStorage.getItem('scd_session_token'));
+
+      if (hasToken) {
+        const session = await this.verifyExistingSession();
+        if (session && session.authenticated) {
+          const target = this.resolveRedirectForSession(session);
+          this.safeReplace(target);
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn('[LoginPage] Session check notice:', e);
     }
 
     if ((params.get('portal') || '').toLowerCase() === 'staff') {
@@ -64,6 +76,7 @@ const LoginPage = {
     if (shell) shell.style.visibility = 'visible';
     if (curtain) {
       curtain.classList.add('is-hidden');
+      curtain.style.display = 'none';
       curtain.setAttribute('aria-busy', 'false');
     }
   },
@@ -80,7 +93,13 @@ const LoginPage = {
   async verifyExistingSession() {
     try {
       if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
-        const res = await Auth.checkSession();
+        const timeoutPromise = new Promise((resolve) => {
+          setTimeout(() => resolve(null), this.SESSION_CHECK_TIMEOUT_MS);
+        });
+        const res = await Promise.race([
+          Auth.checkSession().catch(() => null),
+          timeoutPromise
+        ]);
         if (res && res.authenticated) return res;
       }
     } catch (e) {}
@@ -141,6 +160,7 @@ const LoginPage = {
       const now = Date.now();
       const prev = JSON.parse(sessionStorage.getItem(key) || 'null');
       if (prev && prev.target === target && now - prev.ts < 3000 && prev.count >= 2) {
+        this.revealAuthShell();
         return;
       }
       const count = prev && prev.target === target && now - prev.ts < 3000 ? prev.count + 1 : 1;
@@ -544,9 +564,6 @@ const LoginPage = {
     return json.data !== undefined ? json.data : json;
   },
 
-  // =======================================================
-  // 1. CUSTOMER LOGIN (EMAIL OTP ONLY)
-  // =======================================================
   async handleRequestLoginOtp() {
     this.clearBanners();
     const input = document.getElementById('login-email-input');
@@ -655,9 +672,6 @@ const LoginPage = {
     }
   },
 
-  // =======================================================
-  // 2. CUSTOMER SIGN UP (STRICT FIELD ORDER + EMAIL OTP)
-  // =======================================================
   async handleRequestSignupOtp() {
     this.clearBanners();
 
@@ -787,9 +801,6 @@ const LoginPage = {
     }
   },
 
-  // =======================================================
-  // 3. STAFF LOGIN, FORGOT PASSWORD & RESET PASSWORD
-  // =======================================================
   async handleStaffLogin() {
     this.clearBanners();
     const role = String(document.getElementById('staff-role-select')?.value || '').trim();
