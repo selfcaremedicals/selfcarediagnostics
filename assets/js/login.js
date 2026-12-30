@@ -1,6 +1,6 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Healthcare Authentication Controller v11.1.1
+ * Selfcare Diagnostics - Healthcare Authentication Controller v11.1.2
  * - Customer Login: Email OTP only (6-digit, single-use, expiring, 60s resend cooldown)
  * - Customer Sign Up: Strict order (Name, DOB, auto Age, Gender, +91 Mobile, Email) + Email OTP
  * - Surfaces automatic FamilyMember -> Customer upgrade & history migration feedback
@@ -113,7 +113,7 @@ const LoginPage = {
     let defaultPage = 'customer.html';
     if (accountType === 'STAFF') {
       if (role === 'admin') defaultPage = 'admin.html';
-      else if (role === 'homecollection' || role === 'captain' || role === 'technician') defaultPage = 'home-collection.html';
+      else if (role === 'homecollection' || role === 'home_collection' || role === 'captain') defaultPage = 'home-collection.html';
       else if (role === 'hclab') defaultPage = 'hclab.html';
       else defaultPage = 'technician.html';
     }
@@ -146,7 +146,9 @@ const LoginPage = {
     if (!lower || lower === 'login.html' || lower === 'index.html') return false;
     if (accountType === 'STAFF') {
       if (role === 'admin') return true;
-      if (role === 'homecollection') return ['home-collection.html', 'newbookings.html', 'wallet.html', 'ild.html', 'pdf.html', 'upi-pay.html'].includes(lower);
+      if (role === 'homecollection' || role === 'home_collection' || role === 'captain') {
+        return ['home-collection.html', 'newbookings.html', 'wallet.html', 'ild.html', 'pdf.html', 'upi-pay.html'].includes(lower);
+      }
       if (role === 'hclab') return ['hclab.html', 'pdf.html'].includes(lower);
       return ['technician.html', 'pdf.html'].includes(lower);
     }
