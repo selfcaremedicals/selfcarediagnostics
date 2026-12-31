@@ -1,6 +1,6 @@
 /* file: assets/js/home-collection.js */
 /**
- * Selfcare Diagnostics - Home Collection Captain Portal v6.5.3
+ * Selfcare Diagnostics - Home Collection Captain Portal v6.7.3
  * Full Build (Zero lines omitted):
  * - Staff-session isolation & customer VIP/profile artifact cleanup on entry/popstate/logout
  * - Backend Auth.checkSession() bridge for persistent staff sessions
@@ -11,20 +11,7 @@
  * - Bold & highlighted Distance, Payment, Address, Single/Multiple Visit, Patient Count, Tests & Detailed Tube Types
  * - Same-house multiple booking grouping into ONE box before accept (with total patients & combined earning)
  * - Splits into individual active trips after accept with Primary (₹200/₹300) + Extra Patient (₹50) allocation
- * - 2-Cycle FBS + PPBS flow:
- *     1) Reached Customer Doorstep (Fasting)
- *     2) OTP Verify & Collect Fasting Sample
- *     3) Fast compressed Photo Upload (Fasting)
- *     4) Reached Customer Doorstep (PP • No OTP)
- *     5) Collect PP Sample (No OTP)
- *     6) Fast compressed Photo Upload (PP)
- *     7) Drop at Dr. Remedies Lab
- * - App icon badge (setAppBadge) + top notification based on customer count
- * - Fast client-side image compression before Drive upload
- * - Strict deduplication so accepted bookings never repeat
- * - Pre-sample cancel -> penalty + re-broadcast to other active technicians
- * - Fasting collected & PPBS cancelled / Change Technician -> ₹300 ref shown, ₹100 credited to current tech,
- *   re-dispatches PPBS-only (₹200) to other techs with NO OTP required
+ * - 2-Cycle FBS + PPBS flow + App icon badge + Fast compressed Drive photo upload + Redispatch logic
  */
 
 const HomeCollectionApp = {
@@ -105,11 +92,32 @@ const HomeCollectionApp = {
     ledger: []
   },
 
+  safeJsonParse(raw, fallback) {
+    if (!raw) return fallback;
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      return fallback;
+    }
+  },
+
+  getAdminWhatsAppNumber() {
+    const raw = (typeof Config !== 'undefined' && (Config.SUPPORT_WHATSAPP || Config.WHATSAPP_NUMBER || Config.ADMIN_WHATSAPP)) || this.ADMIN_WHATSAPP_NUMBER;
+    return String(raw).replace(/\D/g, '') || this.ADMIN_WHATSAPP_NUMBER;
+  },
+
+  getSampleDriveFolderId() {
+    const cfgFolder = (typeof Config !== 'undefined' && Config.SAMPLE_DRIVE_FOLDER_ID) || this.SAMPLE_DRIVE_FOLDER_ID;
+    return String(cfgFolder || '').trim() || this.SAMPLE_DRIVE_FOLDER_ID;
+  },
+
   clearCustomerSessionArtifacts() {
     try {
       const activeMobile = localStorage.getItem('selfcare_active_user') || '';
       if (activeMobile) {
         localStorage.removeItem(`selfcare_membership_${activeMobile}`);
+        localStorage.removeItem(`selfcare_profile_${activeMobile}`);
+        localStorage.removeItem(`selfcare_family_${activeMobile}`);
       }
       [
         'selfcare_active_user',
@@ -117,7 +125,9 @@ const HomeCollectionApp = {
         'selfcare_permanent_user',
         'selfcare_user_session',
         'selfcare_is_vip_member',
-        'selfcare_auth_token'
+        'selfcare_auth_token',
+        'selfcare_family_members',
+        'selfcare_membership'
       ].forEach(k => localStorage.removeItem(k));
       localStorage.setItem('selfcare_user_role', 'captain');
       localStorage.setItem('selfcare_tech_workspace', 'home-collection.html');
@@ -438,6 +448,7 @@ const HomeCollectionApp = {
         const currentFile = (window.location.pathname.split('/').pop() || '').toLowerCase();
         if (currentFile === 'home-collection.html' || currentFile === '') {
           this.clearCustomerSessionArtifacts();
+          this.updateCashSettlementLockBanner();
           window.history.pushState({ hcLocked: true }, '', window.location.href);
         }
       });
@@ -445,48 +456,41 @@ const HomeCollectionApp = {
   },
 
   getSavedCaptainSession() {
-    try {
-      const raw =
-        localStorage.getItem('selfcare_captain_session') ||
-        localStorage.getItem('selfcare_active_tech') ||
-        localStorage.getItem('selfcare_active_technician');
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      const staffId = parsed?.id || parsed?.staffId || parsed?.captainId;
-      if (!staffId) return null;
+    const raw =
+      localStorage.getItem('selfcare_captain_session') ||
+      localStorage.getItem('selfcare_active_tech') ||
+      localStorage.getItem('selfcare_active_technician');
+    const parsed = this.safeJsonParse(raw, null);
+    const staffId = parsed?.id || parsed?.staffId || parsed?.captainId;
+    if (!staffId) return null;
 
-      const savedProfile = JSON.parse(localStorage.getItem(`selfcare_hc_profile_${staffId}`) || '{}');
-      return {
-        id: staffId,
-        name: savedProfile.name || parsed.name || parsed.technicianName || parsed.captainName || 'Selfcare Captain',
-        age: savedProfile.age || parsed.age || '',
-        gender: savedProfile.gender || parsed.gender || 'Male',
-        mobile: savedProfile.mobile || parsed.mobile || (parsed.branchPhone ? String(parsed.branchPhone).replace(/\D/g, '').slice(-10) : ''),
-        address: savedProfile.address || parsed.address || parsed.zone || '',
-        lat: Number(savedProfile.lat || parsed.lat || 0) || null,
-        lng: Number(savedProfile.lng || parsed.lng || 0) || null,
-        locationText: savedProfile.locationText || parsed.locationText || '',
-        upiId: savedProfile.upiId || parsed.upiId || '',
-        upiHolderName: savedProfile.upiHolderName || parsed.upiHolderName || parsed.name || '',
-        accountNo: savedProfile.accountNo || parsed.accountNo || '',
-        ifsc: savedProfile.ifsc || parsed.ifsc || '',
-        rating: Number(parsed.rating || 4.9),
-        ratingCount: Number(parsed.ratingCount || 0)
-      };
-    } catch (e) {
-      return null;
-    }
+    const savedProfile = this.safeJsonParse(localStorage.getItem(`selfcare_hc_profile_${staffId}`), {});
+    return {
+      id: staffId,
+      name: savedProfile.name || parsed.name || parsed.technicianName || parsed.captainName || 'Selfcare Captain',
+      age: savedProfile.age || parsed.age || '',
+      gender: savedProfile.gender || parsed.gender || 'Male',
+      mobile: savedProfile.mobile || parsed.mobile || (parsed.branchPhone ? String(parsed.branchPhone).replace(/\D/g, '').slice(-10) : ''),
+      address: savedProfile.address || parsed.address || parsed.zone || '',
+      lat: Number(savedProfile.lat || parsed.lat || 0) || null,
+      lng: Number(savedProfile.lng || parsed.lng || 0) || null,
+      locationText: savedProfile.locationText || parsed.locationText || '',
+      upiId: savedProfile.upiId || parsed.upiId || '',
+      upiHolderName: savedProfile.upiHolderName || parsed.upiHolderName || parsed.name || '',
+      accountNo: savedProfile.accountNo || parsed.accountNo || '',
+      ifsc: savedProfile.ifsc || parsed.ifsc || '',
+      rating: Number(parsed.rating || 4.9),
+      ratingCount: Number(parsed.ratingCount || 0)
+    };
   },
 
   loadAlertMemory() {
-    try {
-      const declined = JSON.parse(localStorage.getItem(`selfcare_hc_declined_${this.currentCaptain.id}`) || '[]');
-      const seen = JSON.parse(localStorage.getItem(`selfcare_hc_seen_${this.currentCaptain.id}`) || '[]');
-      const accepted = JSON.parse(localStorage.getItem(`selfcare_hc_accepted_${this.currentCaptain.id}`) || '[]');
-      this.declinedIds = new Set(Array.isArray(declined) ? declined : []);
-      this.seenAlertIds = new Set(Array.isArray(seen) ? seen : []);
-      this.acceptedIds = new Set(Array.isArray(accepted) ? accepted : []);
-    } catch (e) {}
+    const declined = this.safeJsonParse(localStorage.getItem(`selfcare_hc_declined_${this.currentCaptain.id}`), []);
+    const seen = this.safeJsonParse(localStorage.getItem(`selfcare_hc_seen_${this.currentCaptain.id}`), []);
+    const accepted = this.safeJsonParse(localStorage.getItem(`selfcare_hc_accepted_${this.currentCaptain.id}`), []);
+    this.declinedIds = new Set(Array.isArray(declined) ? declined : []);
+    this.seenAlertIds = new Set(Array.isArray(seen) ? seen : []);
+    this.acceptedIds = new Set(Array.isArray(accepted) ? accepted : []);
   },
 
   saveAlertMemory() {
@@ -509,25 +513,15 @@ const HomeCollectionApp = {
       return;
     }
 
-    const activeMobile = localStorage.getItem('selfcare_active_user') || '';
-    if (activeMobile) {
-      localStorage.removeItem(`selfcare_membership_${activeMobile}`);
-    }
-
+    this.clearCustomerSessionArtifacts();
     [
       'selfcare_captain_session',
       'selfcare_staff_session',
       'selfcare_active_tech',
       'selfcare_active_technician',
       'selfcare_active_hclab',
-      'selfcare_active_user',
       'selfcare_user_role',
       'selfcare_tech_workspace',
-      'selfcare_auth_token',
-      'selfcare_customer_profile',
-      'selfcare_permanent_user',
-      'selfcare_user_session',
-      'selfcare_is_vip_member',
       'scd_session_token',
       'scd_session_hint'
     ].forEach(k => localStorage.removeItem(k));
@@ -714,11 +708,8 @@ const HomeCollectionApp = {
   isCashSettlementBlocked() {
     const due = Math.max(0, Number(this.wallet.codCashHeld || 0));
     if (due > 0) return true;
-    try {
-      const lockObj = JSON.parse(localStorage.getItem(`selfcare_captain_booking_lock_${this.currentCaptain?.id}`) || '{}');
-      if (lockObj && lockObj.locked === true && Number(lockObj.pendingCash || 0) > 0) return true;
-    } catch (e) {}
-    return false;
+    const lockObj = this.safeJsonParse(localStorage.getItem(`selfcare_captain_booking_lock_${this.currentCaptain?.id}`), {});
+    return Boolean(lockObj && lockObj.locked === true && Number(lockObj.pendingCash || 0) > 0);
   },
 
   updateCashSettlementLockBanner() {
@@ -923,7 +914,7 @@ const HomeCollectionApp = {
         this.updateNotifUiState();
       }
 
-      const firebaseConfig = {
+      const firebaseConfig = (typeof Config !== 'undefined' && Config.FIREBASE_CONFIG) || {
         apiKey: "AIzaSyDGu9ZYCjHPVU4kZC2jADqoxcc4NLoNB3s",
         authDomain: "selfcare-diagnostics-84a53.firebaseapp.com",
         projectId: "selfcare-diagnostics-84a53",
@@ -963,8 +954,9 @@ const HomeCollectionApp = {
       }
 
       if (Notification.permission === 'granted') {
+        const vapidKey = (typeof Config !== 'undefined' && Config.FCM_VAPID_KEY) || 'BGRfn6LPCW4-eDTuK7XSQMv121el0o62wu6Wl9FtY5wwtyOdGhY5Op80r8RlzrNUmiFEpmPdVUmrp2b8Rvi7OgA';
         const fcmToken = await messaging.getToken({
-          vapidKey: 'BGRfn6LPCW4-eDTuK7XSQMv121el0o62wu6Wl9FtY5wwtyOdGhY5Op80r8RlzrNUmiFEpmPdVUmrp2b8Rvi7OgA',
+          vapidKey,
           serviceWorkerRegistration: swReg
         });
         if (fcmToken && this.currentCaptain?.id && navigator.onLine && typeof Api !== 'undefined') {
@@ -1083,7 +1075,7 @@ const HomeCollectionApp = {
     if (due <= 0) return;
 
     try {
-      const settleMap = JSON.parse(localStorage.getItem('selfcare_tech_cash_settlement_status') || '{}');
+      const settleMap = this.safeJsonParse(localStorage.getItem('selfcare_tech_cash_settlement_status'), {});
       const localEntry = settleMap[this.currentCaptain.id];
       if (localEntry && Number(localEntry.cashInHand) === 0 && localEntry.settledAt) {
         const refId = `ADMIN_${localEntry.settledAt}`;
@@ -1238,10 +1230,8 @@ const HomeCollectionApp = {
   },
 
   loadWalletData() {
-    try {
-      const raw = localStorage.getItem(`selfcare_hc_wallet_${this.currentCaptain.id}`);
-      if (raw) this.wallet = { ...this.wallet, ...JSON.parse(raw) };
-    } catch (e) {}
+    const parsed = this.safeJsonParse(localStorage.getItem(`selfcare_hc_wallet_${this.currentCaptain.id}`), null);
+    if (parsed) this.wallet = { ...this.wallet, ...parsed };
   },
 
   saveWalletData() {
@@ -1252,14 +1242,12 @@ const HomeCollectionApp = {
   },
 
   loadTripsData() {
-    try {
-      const actMulti = localStorage.getItem(`selfcare_hc_active_multi_${this.currentCaptain.id}`);
-      if (actMulti) this.activeTrips = JSON.parse(actMulti);
-      const hist = localStorage.getItem(`selfcare_hc_completed_${this.currentCaptain.id}`);
-      if (hist) this.completedTrips = JSON.parse(hist);
-      const rej = localStorage.getItem(`selfcare_hc_rejected_${this.currentCaptain.id}`);
-      if (rej) this.rejectedTrips = JSON.parse(rej);
-    } catch (e) {}
+    const actMulti = this.safeJsonParse(localStorage.getItem(`selfcare_hc_active_multi_${this.currentCaptain.id}`), null);
+    if (Array.isArray(actMulti)) this.activeTrips = actMulti;
+    const hist = this.safeJsonParse(localStorage.getItem(`selfcare_hc_completed_${this.currentCaptain.id}`), null);
+    if (Array.isArray(hist)) this.completedTrips = hist;
+    const rej = this.safeJsonParse(localStorage.getItem(`selfcare_hc_rejected_${this.currentCaptain.id}`), null);
+    if (Array.isArray(rej)) this.rejectedTrips = rej;
   },
 
   saveTripsData() {
@@ -1272,22 +1260,18 @@ const HomeCollectionApp = {
   },
 
   saveRedispatchQueueLocally(redispatchOrder) {
-    try {
-      const key = 'selfcare_hc_redispatch_queue';
-      const existing = JSON.parse(localStorage.getItem(key) || '[]');
-      const filtered = (Array.isArray(existing) ? existing : []).filter(o => o && o.bookingId !== redispatchOrder.bookingId);
-      filtered.unshift(redispatchOrder);
-      localStorage.setItem(key, JSON.stringify(filtered.slice(0, 100)));
-    } catch (e) {}
+    const key = 'selfcare_hc_redispatch_queue';
+    const existing = this.safeJsonParse(localStorage.getItem(key), []);
+    const filtered = (Array.isArray(existing) ? existing : []).filter(o => o && o.bookingId !== redispatchOrder.bookingId);
+    filtered.unshift(redispatchOrder);
+    localStorage.setItem(key, JSON.stringify(filtered.slice(0, 100)));
   },
 
   removeRedispatchQueueLocally(bookingId) {
-    try {
-      const key = 'selfcare_hc_redispatch_queue';
-      const existing = JSON.parse(localStorage.getItem(key) || '[]');
-      const filtered = (Array.isArray(existing) ? existing : []).filter(o => o && o.bookingId !== bookingId);
-      localStorage.setItem(key, JSON.stringify(filtered));
-    } catch (e) {}
+    const key = 'selfcare_hc_redispatch_queue';
+    const existing = this.safeJsonParse(localStorage.getItem(key), []);
+    const filtered = (Array.isArray(existing) ? existing : []).filter(o => o && o.bookingId !== bookingId);
+    localStorage.setItem(key, JSON.stringify(filtered));
   },
 
   syncDutyStatusToBackend(isOnlineFlag) {
@@ -1450,10 +1434,8 @@ const HomeCollectionApp = {
     const todayYmd = this.getLocalYmd(new Date());
     const tomorrowYmd = this.getTomorrowYmd();
 
-    try {
-      const redispatchArr = JSON.parse(localStorage.getItem('selfcare_hc_redispatch_queue') || '[]');
-      if (Array.isArray(redispatchArr)) rawBookings.push(...redispatchArr);
-    } catch (e) {}
+    const redispatchArr = this.safeJsonParse(localStorage.getItem('selfcare_hc_redispatch_queue'), []);
+    if (Array.isArray(redispatchArr)) rawBookings.push(...redispatchArr);
 
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
@@ -1472,12 +1454,10 @@ const HomeCollectionApp = {
       } catch (e) {}
     }
 
-    try {
-      ['selfcare_recent_bookings', 'selfcare_bookings_db', 'selfcare_user_bookings', 'selfcare_customer_bookings'].forEach(k => {
-        const arr = JSON.parse(localStorage.getItem(k) || '[]');
-        if (Array.isArray(arr)) rawBookings.push(...arr);
-      });
-    } catch (e) {}
+    ['selfcare_recent_bookings', 'selfcare_bookings_db', 'selfcare_user_bookings', 'selfcare_customer_bookings'].forEach(k => {
+      const arr = this.safeJsonParse(localStorage.getItem(k), []);
+      if (Array.isArray(arr)) rawBookings.push(...arr);
+    });
 
     if (this.popupOrder && this.popupOrder.bookingIds) {
       for (const targetId of this.popupOrder.bookingIds) {
@@ -2509,8 +2489,8 @@ const HomeCollectionApp = {
               <button type="button" class="hc-btn-cash-received" onclick="HomeCollectionApp.confirmCashReceived('${t.bookingId}')">✓ Received Cash</button>
             </div>` : ''}
           <div style="display:flex; gap:8px; margin-bottom:10px;">
-            ${custNavUrl ? `<a href="${custNavUrl}" target="_blank" class="hc-btn-secondary" style="flex:1;">🗺️ Customer GPS</a>` : ''}
-            <a href="${this.DELIVERY_LAB_MAPS_URL}" target="_blank" class="hc-btn-secondary" style="flex:1;">🏥 Dr. Remedies GPS</a>
+            ${custNavUrl ? `<a href="${custNavUrl}" target="_blank" rel="noopener noreferrer" class="hc-btn-secondary" style="flex:1;">🗺️ Customer GPS</a>` : ''}
+            <a href="${this.DELIVERY_LAB_MAPS_URL}" target="_blank" rel="noopener noreferrer" class="hc-btn-secondary" style="flex:1;">🏥 Dr. Remedies GPS</a>
           </div>
           <div style="display:flex; gap:8px; margin-bottom:10px;">
             <a href="tel:+91${Utils.escapeHtml(t.patientPhone || '')}" class="hc-btn-secondary" style="flex:1;">📞 Call Customer</a>
@@ -2640,6 +2620,7 @@ const HomeCollectionApp = {
     btn.disabled = true;
     btn.textContent = 'Uploading (Fast)...';
     const safeCustomer = String(trip.patientName || 'Customer').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    const folderId = this.getSampleDriveFolderId();
 
     try {
       const uploadTasks = this._selectedSamplePhotos.map((p, i) => {
@@ -2647,7 +2628,7 @@ const HomeCollectionApp = {
         const fileName = `${safeCustomer}_${trip.bookingId}_${this._photoStageTag}_${i + 1}_${Date.now()}.jpg`;
         if (navigator.onLine && typeof Api !== 'undefined') {
           return Api.request('uploadSamplePhoto', {
-            folderId: this.SAMPLE_DRIVE_FOLDER_ID,
+            folderId,
             bookingId: trip.bookingId,
             customerName: trip.patientName || 'Customer',
             stage: this._photoStageTag,

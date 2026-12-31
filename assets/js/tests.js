@@ -1,11 +1,11 @@
 /* file: assets/js/tests.js */
 /**
- * Selfcare Diagnostics - Tests Page JS (Relevance-Ranked Search Edition) v6.7.0
+ * Selfcare Diagnostics - Tests Page JS (Relevance-Ranked Search Edition) v6.7.1
  * Features:
  * 1. Weighted Search Relevance Ranking: Tests with matching names always appear FIRST before parameters and symptoms.
  * 2. Zero-Blink In-Place Button Updates (Only clicked card button changes without wiping list).
  * 3. Silent Background Sync with JSON Data Diffing (Zero flicker on load).
- * 4. Multi-Patient Isolated Conflict Validation.
+ * 4. Multi-Patient Isolated Conflict Validation & Staff Session Guard.
  * 5. Add-on Booking Lock Guard.
  * 6. Fly-to-Cart Animation.
  * 7. Natural Language & Voice Symptom Search Engine.
@@ -76,6 +76,20 @@ const TestsPage = {
       this.checkUrlForTestDetail();
     } catch (error) {
       console.error('Tests page init error:', error);
+    }
+  },
+
+  isStaffSessionActive() {
+    try {
+      if (typeof App !== 'undefined' && typeof App.isStaffSessionActive === 'function') {
+        return App.isStaffSessionActive();
+      }
+      if (typeof Auth !== 'undefined' && typeof Auth.isStaffSession === 'function') {
+        return Auth.isStaffSession();
+      }
+      return false;
+    } catch (e) {
+      return false;
     }
   },
 
@@ -184,7 +198,7 @@ const TestsPage = {
         try {
           const freshTests = await OfflineSync.syncTests();
           if (freshTests && freshTests.length > 0) {
-            const isDifferent = (freshTests.length !== this.allTests.length) || 
+            const isDifferent = (freshTests.length !== this.allTests.length) ||
                                 (freshTests[0]?.TestID !== this.allTests[0]?.TestID) ||
                                 (freshTests[0]?.OfferPrice !== this.allTests[0]?.OfferPrice);
 
@@ -202,7 +216,9 @@ const TestsPage = {
 
   getCart() {
     let cart = [];
-    if (typeof localStorage !== 'undefined') {
+    const staffActive = this.isStaffSessionActive();
+
+    if (!staffActive && typeof localStorage !== 'undefined') {
       try {
         const activeUser = localStorage.getItem('selfcare_active_user');
         let raw = null;
@@ -368,13 +384,13 @@ const TestsPage = {
     }
   },
 
-  updateSingleCardButtonUI(testId, isAdded, isLocked) {
+  updateSingleCardButtonUI(testId, isAdded, isLocked, testName = '') {
     const safeId = String(testId).replace(/[^a-zA-Z0-9_-]/g, '_');
     const container = document.getElementById(`action-btn-wrap-${safeId}`);
     if (!container) return;
 
     if (isLocked) {
-      container.innerHTML = `<button type="button" class="book-btn locked-btn" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; cursor:not-allowed;" onclick="TestsPage.showLockedNotice('', event)">🔒 Already Booked</button>`;
+      container.innerHTML = `<button type="button" class="book-btn locked-btn" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; cursor:not-allowed;" onclick="TestsPage.showLockedNotice('${Utils.escapeHtml(testName)}', event)">🔒 Already Booked</button>`;
     } else if (isAdded) {
       container.innerHTML = `<button type="button" class="book-btn added-btn" onclick="TestsPage.toggleCartById('${Utils.escapeHtml(testId)}', event)">Remove</button>`;
     } else {
@@ -398,7 +414,7 @@ const TestsPage = {
       this.showLockedNotice(testName, event);
       return;
     }
-    
+
     let cart = this.getCart();
     const isAdded = this.isItemInCart(testId, testCode, testName);
 
@@ -468,12 +484,16 @@ const TestsPage = {
 
     const newlyAddedOnly = cart.filter(i => !i.isExistingLocked);
     const cartStr = JSON.stringify(newlyAddedOnly);
-    localStorage.setItem('cart', cartStr);
-    localStorage.setItem('selfcare_cart', cartStr);
+    const staffActive = this.isStaffSessionActive();
 
-    const activeUser = localStorage.getItem('selfcare_active_user');
-    if (activeUser) {
-      localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
+    if (!staffActive && typeof localStorage !== 'undefined') {
+      localStorage.setItem('cart', cartStr);
+      localStorage.setItem('selfcare_cart', cartStr);
+
+      const activeUser = localStorage.getItem('selfcare_active_user');
+      if (activeUser) {
+        localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
+      }
     }
 
     if (typeof App !== 'undefined') {
@@ -481,12 +501,12 @@ const TestsPage = {
       if (typeof App.saveCart === 'function') App.saveCart(newlyAddedOnly);
       if (typeof App.updateCartBadge === 'function') App.updateCartBadge();
     }
-    if (typeof OfflineDB !== 'undefined' && typeof OfflineDB.saveCart === 'function') {
+    if (!staffActive && typeof OfflineDB !== 'undefined' && typeof OfflineDB.saveCart === 'function') {
       OfflineDB.saveCart(newlyAddedOnly);
     }
 
     this.updateCartBadgeUI();
-    this.updateSingleCardButtonUI(testId, !isAdded, false);
+    this.updateSingleCardButtonUI(testId, !isAdded, false, testName);
   },
 
   selectCategory(category) {
@@ -502,7 +522,7 @@ const TestsPage = {
 
   extractParametersList(rawParams) {
     if (!rawParams) return [];
-    
+
     let items = [];
     if (Array.isArray(rawParams)) {
       items = rawParams.flatMap(p => {
@@ -552,7 +572,7 @@ const TestsPage = {
   getFastingDetails(test) {
     const prep = String(test.Preparation || '').toLowerCase();
     const isFasting = Boolean(test.FastingRequired) || (prep.includes('fasting') && !prep.includes('no fasting') && !prep.includes('non fasting'));
-    
+
     if (isFasting) {
       const match = prep.match(/(\d+\s*[-–to]\s*\d+|\d+)\s*(hrs|hours|hour)/i);
       const duration = match ? match[0] : '10 - 12 Hours';
@@ -720,8 +740,8 @@ const TestsPage = {
       const displayLimit = 25;
       const listItems = paramItems.slice(0, displayLimit).map((item, idx) => `  ${idx + 1}. ${item}`);
       const remaining = paramItems.length - displayLimit;
-      const moreText = remaining > 0 ? `\n  ➕ ... matrum innum ${remaining} parameters` : '';
-      
+      const moreText = remaining > 0 ? `\n  ➕ ... and ${remaining} more parameters` : '';
+
       detailsSection = `\n📋 *Included Parameters:*\n${listItems.join('\n')}${moreText}\n`;
     }
 
@@ -811,14 +831,13 @@ const TestsPage = {
   },
 
   /**
-   * 🏆 RELEVANCE-RANKED SEARCH ENGINE:
+   * RELEVANCE-RANKED SEARCH ENGINE:
    * Prioritizes Test Names & Test Codes first, followed by parameters, and lastly symptoms.
    */
   filterTestsByQuery(query) {
     if (!query) return this.allTests;
     const cleanQuery = query.toLowerCase().trim();
 
-    // 1. Identify symptom triggers from natural language dictionary
     let symptomMatchedTargetTerms = [];
     Object.keys(this.symptomDictionary).forEach(symptomKey => {
       if (cleanQuery.includes(symptomKey)) {
@@ -833,7 +852,6 @@ const TestsPage = {
 
     const scoredTests = [];
 
-    // 2. Score each test based on multi-tier relevance
     for (const test of this.allTests) {
       const name = String(test.TestName || '').toLowerCase().trim();
       const code = String(test.TestCode || '').toLowerCase().trim();
@@ -847,13 +865,12 @@ const TestsPage = {
 
       let score = 0;
 
-      // 🏆 PRIORITY 1: TEST NAME & CODE (Direct Typed Match - Highest Priority)
       if (name.startsWith(cleanQuery)) {
-        score += 1500; // e.g. "Urine Complete Analysis", "Urine Routine"
+        score += 1500;
       } else if (new RegExp('\\b' + this.escapeRegExp(cleanQuery) + '\\b', 'i').test(name)) {
-        score += 1000; // e.g. "Complete Urine Examination"
+        score += 1000;
       } else if (name.includes(cleanQuery)) {
-        score += 650;  // e.g. "Microalbuminuria"
+        score += 650;
       }
 
       if (code === cleanQuery) {
@@ -862,7 +879,6 @@ const TestsPage = {
         score += 450;
       }
 
-      // 🥈 PRIORITY 2: Search Keywords & Parameters (Specific Tests)
       if (keywords.includes(cleanQuery)) {
         score += 250;
       }
@@ -870,32 +886,27 @@ const TestsPage = {
         score += 200;
       }
 
-      // 🥉 PRIORITY 3: Sample Type
       if (sample.includes(cleanQuery)) {
         score += 150;
       }
 
-      // 🎖️ PRIORITY 4: Category
       if (category.includes(cleanQuery)) {
         score += 100;
       }
 
-      // 🔻 PRIORITY 5: Symptom Dictionary / Secondary Organs (Lowest Priority)
       if (symptomMatchedTargetTerms.length > 0) {
         const matchesSymptom = symptomMatchedTargetTerms.some(term => {
           return code === term || name.includes(term) || keywords.includes(term) || params.includes(term);
         });
         if (matchesSymptom) {
-          score += 40; // e.g. RFT, LFT matching through urine symptoms
+          score += 40;
         }
       }
 
-      // 🔻 PRIORITY 6: General Description & WhyDone
       if (desc.includes(cleanQuery) || symptoms.includes(cleanQuery) || prep.includes(cleanQuery)) {
         score += 20;
       }
 
-      // Fallback word token matching
       if (words.length > 0) {
         const combinedMeta = `${name} ${code} ${category} ${keywords} ${desc} ${symptoms} ${params} ${prep}`;
         const matchCount = words.filter(word => combinedMeta.includes(word)).length;
@@ -904,13 +915,11 @@ const TestsPage = {
         }
       }
 
-      // Only include tests that actually matched
       if (score > 0) {
         scoredTests.push({ test, score });
       }
     }
 
-    // 🚀 3. Sort Descending by Relevance Score (Highest score comes first!)
     scoredTests.sort((a, b) => b.score - a.score);
 
     return scoredTests.map(item => item.test);

@@ -71,7 +71,7 @@ const PdfViewerApp = {
         <button type="button"
                 class="pdf-btn ${isActive ? 'pdf-btn-dark' : 'pdf-btn-outline'}"
                 style="padding: 6px 10px; font-size: 11px;"
-                onclick="PdfViewerApp.switchToBatchBill('${this.escapeHtml(b.bookingId)}')">
+                data-booking-id="${this.escapeHtml(b.bookingId)}">
           #${idx + 1} ${this.escapeHtml(pName)} (${this.escapeHtml(b.bookingId)})
         </button>
       `;
@@ -81,6 +81,10 @@ const PdfViewerApp = {
       <strong style="font-size: 11px;">Generated Bills (${this.batchBookings.length}):</strong>
       <div style="display: flex; gap: 6px; flex-wrap: wrap;">${buttonsHtml}</div>
     `;
+
+    bar.querySelectorAll('[data-booking-id]').forEach(btn => {
+      btn.addEventListener('click', () => this.switchToBatchBill(btn.getAttribute('data-booking-id')));
+    });
   },
 
   switchToBatchBill(bookingId) {
@@ -261,9 +265,12 @@ const PdfViewerApp = {
     const strip = document.getElementById('pdf-drive-status-bar');
     const link = document.getElementById('pdf-drive-open-link');
     if (strip && link) {
-      if (b.receiptDriveUrl) {
+      const safeDriveUrl = /^https?:\/\//i.test(String(b.receiptDriveUrl || '').trim())
+        ? String(b.receiptDriveUrl).trim()
+        : '';
+      if (safeDriveUrl) {
         strip.style.display = 'flex';
-        link.href = b.receiptDriveUrl;
+        link.href = safeDriveUrl;
       } else {
         strip.style.display = 'none';
       }
@@ -368,9 +375,18 @@ const PdfViewerApp = {
       .map((i, idx) => `${idx + 1}. ${i.name || i.TestName} - Rs. ${Number(i.price || 0).toLocaleString('en-IN')}`)
       .join('\n');
 
-    const driveSection = (includeDriveLink && b.receiptDriveUrl)
-      ? `\n*Download Invoice PDF:*\n${b.receiptDriveUrl}\n`
+    const safeDriveUrl = /^https?:\/\//i.test(String(b.receiptDriveUrl || '').trim())
+      ? String(b.receiptDriveUrl).trim()
       : '';
+    const driveSection = (includeDriveLink && safeDriveUrl)
+      ? `\n*Download Invoice PDF:*\n${safeDriveUrl}\n`
+      : '';
+    const supportPhone = (typeof Config !== 'undefined' && Config.SUPPORT_PHONE)
+      ? String(Config.SUPPORT_PHONE).replace(/^91/, '')
+      : '7010174890';
+    const baseUrl = (typeof Config !== 'undefined' && Config.APP_BASE_URL)
+      ? String(Config.APP_BASE_URL).replace(/\/+$/, '')
+      : 'https://selfcarediagnostics.in';
 
     return (
       `Greetings from *SELFCARE DIAGNOSTICS*! 🙏\n` +
@@ -388,8 +404,8 @@ const PdfViewerApp = {
       `*Report Delivery:* Digital verified reports will be shared on WhatsApp within 6-12 hours.\n\n` +
       `*SELFCARE DIAGNOSTICS*\n` +
       `Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115\n` +
-      `*Phone:* +91 7010174890\n` +
-      `*Website:* https://selfcarediagnostics.in`
+      `*Phone:* +91 ${supportPhone}\n` +
+      `*Website:* ${baseUrl}`
     );
   },
 

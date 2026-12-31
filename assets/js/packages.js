@@ -1,12 +1,12 @@
 /* file: assets/js/packages.js */
 /**
- * Selfcare Diagnostics - Health Packages Page JS v6.4.0
+ * Selfcare Diagnostics - Health Packages Page JS v6.4.1
  * Features:
  * 1. Multi-Patient Isolated Conflict Validation.
  * 2. Add-on Booking Lock Guard: Strictly blocks re-adding booked packages
  *    and prevents package duplication in active appointments.
  * 3. Target Patient Context Detection via URL, sessionStorage & Addon Metadata.
- * 4. Patient-Isolated Cart Existence Checker (isItemInCart).
+ * 4. Patient-Isolated Cart Existence Checker (isItemInCart) & Staff Session Guard.
  * 5. Strict Backend-Only Data Loading.
  * 6. 3-Tier Neon Glow Effects for Top 3 Packages.
  * 7. Dynamic Category Selection Bar.
@@ -71,6 +71,20 @@ const PackagesPage = {
     }
   },
 
+  isStaffSessionActive() {
+    try {
+      if (typeof App !== 'undefined' && typeof App.isStaffSessionActive === 'function') {
+        return App.isStaffSessionActive();
+      }
+      if (typeof Auth !== 'undefined' && typeof Auth.isStaffSession === 'function') {
+        return Auth.isStaffSession();
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  },
+
   /**
    * Helper: Normalized Patient ID Comparison (Case-Insensitive & 'self' alias aware)
    */
@@ -100,7 +114,6 @@ const PackagesPage = {
         return storedId.trim();
       }
 
-      // Check if active addon booking specifies a locked patient
       const addonRaw = sessionStorage.getItem('selfcare_addon_booking') || localStorage.getItem('selfcare_active_addon_booking_data');
       if (addonRaw) {
         const addon = JSON.parse(addonRaw);
@@ -235,7 +248,7 @@ const PackagesPage = {
 
     track.innerHTML = categories.map(cat => {
       const isAll = cat.toLowerCase() === 'all';
-      const isActive = isAll 
+      const isActive = isAll
         ? (this.currentCategory.toLowerCase() === 'all')
         : (this.currentCategory.toLowerCase() === cat.toLowerCase());
 
@@ -277,12 +290,14 @@ const PackagesPage = {
 
   /**
    * Multi-tenant Isolated Cart Reader
-   * CRITICAL FIX: Automatically merges locked items from an existing booking
+   * Automatically merges locked items from an existing booking
    * so ConflictValidator can inspect previously paid packages.
    */
   getCart() {
     let cart = [];
-    if (typeof localStorage !== 'undefined') {
+    const staffActive = this.isStaffSessionActive();
+
+    if (!staffActive && typeof localStorage !== 'undefined') {
       try {
         const activeUser = localStorage.getItem('selfcare_active_user');
         let raw = null;
@@ -304,7 +319,7 @@ const PackagesPage = {
       }
     }
 
-    // 🛡️ CRITICAL FIX: Merge locked existing booking items into cart array for deep conflict checks
+    // Merge locked existing booking items into cart array for deep conflict checks
     try {
       const addonRaw = sessionStorage.getItem('selfcare_addon_booking') || localStorage.getItem('selfcare_active_addon_booking_data');
       if (addonRaw) {
@@ -364,7 +379,6 @@ const PackagesPage = {
   },
 
   updateCartBadgeUI() {
-    // Only count newly added items in the badge (ignore pre-existing locked appointment items)
     const cart = this.getCart().filter(i => !i.isExistingLocked);
     const count = cart.length;
     const badges = document.querySelectorAll('.cart-badge');
@@ -459,15 +473,11 @@ const PackagesPage = {
     const packageId = pkg.PackageID || packageCode;
     const packageName = pkg.PackageName || '';
 
-    // 🛡️ BLOCK ACTION IF ITEM IS ALREADY PAID IN LOCKED BOOKING
     if (this.isItemLockedInBooking(packageId, packageCode, packageName)) {
       this.showLockedNotice(packageName, event);
       return;
     }
 
-    // 🛡️ STRICT ADDON MODE GUARD:
-    // If the user arrived via "➕ Add Tests", appointments are in TESTS_ONLY mode.
-    // They are not allowed to add another whole health package to the same appointment.
     const addonRaw = sessionStorage.getItem('selfcare_addon_booking') || localStorage.getItem('selfcare_active_addon_booking_data');
     if (addonRaw) {
       try {
@@ -482,7 +492,7 @@ const PackagesPage = {
         }
       } catch (e) {}
     }
-    
+
     let cart = this.getCart();
     const isAdded = this.isItemInCart(packageId, packageCode, packageName);
 
@@ -525,7 +535,6 @@ const PackagesPage = {
     }
 
     if (isAdded) {
-      // Remove item only if it is NOT a pre-existing locked item
       cart = cart.filter(i => {
         if (i.isExistingLocked) return true;
         const itemPatientId = i.patientId || 'SELF';
@@ -549,15 +558,18 @@ const PackagesPage = {
       }
     }
 
-    // Save ONLY newly added items into localStorage (Preserve locked items in appointment store)
     const newlyAddedOnly = cart.filter(i => !i.isExistingLocked);
     const cartStr = JSON.stringify(newlyAddedOnly);
-    localStorage.setItem('cart', cartStr);
-    localStorage.setItem('selfcare_cart', cartStr);
+    const staffActive = this.isStaffSessionActive();
 
-    const activeUser = localStorage.getItem('selfcare_active_user');
-    if (activeUser) {
-      localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
+    if (!staffActive && typeof localStorage !== 'undefined') {
+      localStorage.setItem('cart', cartStr);
+      localStorage.setItem('selfcare_cart', cartStr);
+
+      const activeUser = localStorage.getItem('selfcare_active_user');
+      if (activeUser) {
+        localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
+      }
     }
 
     if (typeof App !== 'undefined') {
@@ -565,7 +577,7 @@ const PackagesPage = {
       if (typeof App.saveCart === 'function') App.saveCart(newlyAddedOnly);
       if (typeof App.updateCartBadge === 'function') App.updateCartBadge();
     }
-    if (typeof OfflineDB !== 'undefined' && typeof OfflineDB.saveCart === 'function') {
+    if (!staffActive && typeof OfflineDB !== 'undefined' && typeof OfflineDB.saveCart === 'function') {
       OfflineDB.saveCart(newlyAddedOnly);
     }
 
@@ -611,7 +623,7 @@ const PackagesPage = {
   getFastingDetails(pkg) {
     const prep = String(pkg.Preparation || pkg.Description || '').toLowerCase();
     const isFasting = Boolean(pkg.FastingRequired) || (prep.includes('fasting') && !prep.includes('no fasting') && !prep.includes('non fasting'));
-    
+
     if (isFasting) {
       const match = prep.match(/(\d+\s*[-–to]\s*\d+|\d+)\s*(hrs|hours|hour)/i);
       const duration = match ? match[0] : '10 - 12 Hours';
@@ -753,7 +765,6 @@ const PackagesPage = {
       priceLine += ` ~(${mrpFormatted})~`;
     }
 
-    // App Box UI Maadhiri WhatsApp Unicode Frame
     const boxCard = [
       '┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓',
       '  🌿 *SELFCARE DIAGNOSTICS*',
@@ -765,14 +776,13 @@ const PackagesPage = {
       '┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛'
     ].join('\n');
 
-    // Box-kku keela Details & Parameters List
     let detailsSection = '';
     if (paramItems && paramItems.length > 0) {
       const displayLimit = 25;
       const listItems = paramItems.slice(0, displayLimit).map((item, idx) => `  ${idx + 1}. ${item}`);
       const remaining = paramItems.length - displayLimit;
-      const moreText = remaining > 0 ? `\n  ➕ ... matrum innum ${remaining} parameters` : '';
-      
+      const moreText = remaining > 0 ? `\n  ➕ ... and ${remaining} more parameters` : '';
+
       detailsSection = `\n📋 *Included Parameters & Tests:*\n${listItems.join('\n')}${moreText}\n`;
     }
 

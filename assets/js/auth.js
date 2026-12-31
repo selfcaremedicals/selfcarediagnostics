@@ -1,6 +1,6 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Backend-Verified Session & Route Guard v5.1.0
+ * Selfcare Diagnostics - Backend-Verified Session & Route Guard v5.1.2
  * - Zero localStorage PII / passwords / credentials (opaque sessionToken only)
  * - In-memory user profile hydration via backend checkSession()
  * - Lifetime backend sessions until manual logout revokes SessionToken
@@ -142,7 +142,7 @@ const Auth = {
         role: String(meta.role || 'customer').toLowerCase()
       };
       localStorage.setItem(this.SESSION_HINT_KEY, JSON.stringify(hint));
-      this._memorySession = { authenticated: true, token: cleanToken, ...hint };
+      this._memorySession = { authenticated: true, token: cleanToken, activeId: meta.activeId || '', ...hint };
       this._memoryUser = null;
       this._sessionPromise = null;
       try { sessionStorage.removeItem('scd_guard_loop'); } catch (e) {}
@@ -205,7 +205,10 @@ const Auth = {
     });
     const json = await res.json();
     if (!res.ok || json.status === 'error') {
-      throw new Error(json.message || 'Session request failed.');
+      const err = new Error(json.message || 'Session request failed.');
+      err.code = json.code || (res.status === 401 ? 'UNAUTHORIZED' : '');
+      err.status = res.status;
+      throw err;
     }
     return json.data !== undefined ? json.data : json;
   },
@@ -229,14 +232,15 @@ const Auth = {
     this._sessionPromise = (async () => {
       try {
         const res = await this.apiCall('checkSession', { sessionToken: token });
-        if (!res || !res.authenticated || res.revoked) {
+        if (!res || res.revoked === true || res.authenticated === false) {
           this.clearLocalAuth();
-          return { authenticated: false };
+          return { authenticated: false, revoked: Boolean(res?.revoked) };
         }
 
         const accountType = String(res.accountType || 'CUSTOMER').toUpperCase();
         const role = String(res.role || (accountType === 'STAFF' ? 'technician' : 'customer')).toLowerCase();
-        const scope = String(res.scope || (res.activeId && String(res.activeId).startsWith('FAM_') ? 'FAMILY' : (accountType === 'STAFF' ? 'STAFF' : 'MAIN'))).toUpperCase();
+        const activeId = String(res.activeId || '').trim();
+        const scope = String(res.scope || (activeId.startsWith('FAM_') ? 'FAMILY' : (accountType === 'STAFF' ? 'STAFF' : 'MAIN'))).toUpperCase();
 
         const rawUser = res.user || res.profile || null;
         this._memoryUser = rawUser ? { ...(this._memoryUser || {}), ...rawUser } : this._memoryUser;
@@ -246,7 +250,7 @@ const Auth = {
           accountType,
           scope,
           role,
-          activeId: res.activeId || '',
+          activeId,
           user: this._memoryUser
         };
 
@@ -256,6 +260,21 @@ const Auth = {
 
         return this._memorySession;
       } catch (err) {
+        const msg = String(err?.message || '').toUpperCase();
+        const code = String(err?.code || '').toUpperCase();
+        const isExplicitRevocation =
+          err?.status === 401 ||
+          code === 'UNAUTHORIZED' ||
+          code === 'SESSION_REVOKED' ||
+          code === 'SESSION_EXPIRED' ||
+          msg.includes('UNAUTHORIZED') ||
+          msg.includes('REVOKED');
+
+        if (isExplicitRevocation) {
+          this.clearLocalAuth();
+          return { authenticated: false, revoked: true, error: err?.message || '' };
+        }
+
         return { authenticated: false, offline: true, error: err?.message || '' };
       } finally {
         this._sessionPromise = null;
@@ -284,6 +303,24 @@ const Auth = {
   isFamilyAccount() {
     const scope = this._memorySession?.scope || this.getSessionHint()?.scope || '';
     return !this.isStaffSession() && scope === 'FAMILY';
+  },
+
+  getActiveScope() {
+    const scope = String(this._memorySession?.scope || this.getSessionHint()?.scope || '').toUpperCase();
+    if (scope) return scope;
+    return this.isStaffSession() ? 'STAFF' : 'MAIN';
+  },
+
+  getActiveId() {
+    return String(this._memorySession?.activeId || this._memoryUser?.memberId || this._memoryUser?.userId || '').trim();
+  },
+
+  getActivePatientId() {
+    if (this.isFamilyAccount()) {
+      const famId = this.getActiveId();
+      return famId || 'SELF';
+    }
+    return 'SELF';
   },
 
   getRole() {

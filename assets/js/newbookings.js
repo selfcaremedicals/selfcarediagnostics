@@ -2,6 +2,7 @@
 const NewBookingsApp = {
   RECEIPT_DRIVE_FOLDER_ID: '1wBorw9PqZIPhCO0cTJ6n2ecx-sYtbOEA',
   HOME_COLLECTION_THRESHOLD: 400,
+  REFERRAL_MAX_CAP: 2499,
 
   currentCaptain: null,
   catalogueList: [],
@@ -16,7 +17,7 @@ const NewBookingsApp = {
   activeChangeReturned: 0,
   lastGeneratedBooking: null,
 
-  customerClassification: 'NEW', // NEW | EXISTING_PRIMARY | EXISTING_FAMILY
+  customerClassification: 'NEW',
   isExistingMobile: false,
   verifiedNotInBackend: false,
   lookupMembersList: [],
@@ -46,10 +47,27 @@ const NewBookingsApp = {
     'Selfcare Clinical Pathology (In-House)'
   ],
 
+  safeEscape(str) {
+    if (typeof Utils !== 'undefined' && typeof Utils.escapeHtml === 'function') {
+      return Utils.escapeHtml(str);
+    }
+    return String(str || '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+    }[m]));
+  },
+
+  safeToast(msg, type = 'info') {
+    if (typeof Utils !== 'undefined' && typeof Utils.showToast === 'function') {
+      Utils.showToast(msg, type);
+    } else {
+      console.log(`[NewBookings:${type}]`, msg);
+    }
+  },
+
   async init() {
     this.currentCaptain = this.getCaptainSession();
     if (!this.currentCaptain) {
-      window.location.replace('index.html');
+      window.location.replace('login.html?portal=staff');
       return;
     }
 
@@ -122,9 +140,6 @@ const NewBookingsApp = {
     return Array.from(tubes);
   },
 
-  /* =========================================================
-     MULTI-PATIENT QUEUE & SELECT-TO-PRINT
-     ========================================================= */
   updatePatientSlotIndicators() {
     const slot = this.queuedPatients.length + 1;
     const activeEl = document.getElementById('nb-active-patient-slot');
@@ -185,35 +200,35 @@ const NewBookingsApp = {
 
   validatePatientDraft(draft, focusField = true) {
     if (this.inPageCart.length === 0 && draft.itemsSnapshot.length === 0) {
-      Utils.showToast('Please add at least one test to bill', 'error');
+      this.safeToast('Please add at least one test to bill', 'error');
       return false;
     }
     if (draft.mobile.length !== 10) {
-      Utils.showToast('Enter valid 10-digit mobile number', 'error');
+      this.safeToast('Enter valid 10-digit mobile number', 'error');
       if (focusField) document.getElementById('cust-mobile-input')?.focus();
       return false;
     }
     if (!draft.rawName) {
-      Utils.showToast('Enter patient full name', 'error');
+      this.safeToast('Enter patient full name', 'error');
       if (focusField) document.getElementById('cust-name-input')?.focus();
       return false;
     }
     if (!draft.age) {
-      Utils.showToast('Age is mandatory', 'error');
+      this.safeToast('Age is mandatory', 'error');
       if (focusField) document.getElementById('cust-age-input')?.focus();
       return false;
     }
     if (!draft.address) {
-      Utils.showToast('Home Collection Address is mandatory', 'error');
+      this.safeToast('Home Collection Address is mandatory', 'error');
       if (focusField) document.getElementById('cust-address-input')?.focus();
       return false;
     }
     if (!draft.gpsLocation) {
-      Utils.showToast('Tap "Get Location" to capture customer GPS!', 'error');
+      this.safeToast('Tap "Get Location" to capture customer GPS!', 'error');
       return false;
     }
     if (!draft.doctor) {
-      Utils.showToast('Referring Doctor / Hospital is mandatory', 'error');
+      this.safeToast('Referring Doctor / Hospital is mandatory', 'error');
       if (focusField) document.getElementById('cust-doctor-input')?.focus();
       return false;
     }
@@ -249,7 +264,7 @@ const NewBookingsApp = {
 
     this.renderQueuedPatientsList();
     this.renderInPageCart();
-    Utils.showToast(`Patient #${this.queuedPatients.length} saved in queue. Enter next family member.`, 'success');
+    this.safeToast(`Patient #${this.queuedPatients.length} saved in queue. Enter next family member.`, 'success');
   },
 
   toggleQueuedPatientDropdown(idx) {
@@ -318,28 +333,36 @@ const NewBookingsApp = {
       const tests = (p.itemsSnapshot || []).map(i => i.name);
       const dispAge = p.dob ? this.calculateAgeFromDob(p.dob) : p.age;
       return `
-        <div class="queued-patient-dropdown">
-          <div class="queued-patient-header" onclick="NewBookingsApp.toggleQueuedPatientDropdown(${idx})">
-            <input type="checkbox" class="queued-patient-select-check" ${checked ? 'checked' : ''}
-                   onclick="event.stopPropagation()" onchange="NewBookingsApp.toggleQueuedPatientSelection(${idx}, this.checked)">
+        <div class="queued-patient-dropdown" data-qp-idx="${idx}">
+          <div class="queued-patient-header">
+            <input type="checkbox" class="queued-patient-select-check" ${checked ? 'checked' : ''}>
             <div class="queued-patient-title-wrap">
-              <span class="queued-patient-title">${open ? '▾' : '▸'} Patient #${idx + 1}: ${Utils.escapeHtml(p.name)} (${Utils.escapeHtml(dispAge)}Y / ${Utils.escapeHtml(p.gender)})</span>
-              <span class="queued-patient-sub">+91 ${Utils.escapeHtml(p.mobile)} • ${tests.length} Tests • ₹${p.finalAmount}</span>
+              <span class="queued-patient-title">${open ? '▾' : '▸'} Patient #${idx + 1}: ${this.safeEscape(p.name)} (${this.safeEscape(dispAge)}Y / ${this.safeEscape(p.gender)})</span>
+              <span class="queued-patient-sub">+91 ${this.safeEscape(p.mobile)} • ${tests.length} Tests • ₹${p.finalAmount}</span>
             </div>
             <div class="queued-patient-actions">
-              <button type="button" class="btn-qp-mini" onclick="NewBookingsApp.loadQueuedPatientToForm(${idx}, event)">Edit</button>
-              <button type="button" class="btn-qp-mini danger" onclick="NewBookingsApp.removeQueuedPatient(${idx}, event)">✕</button>
+              <button type="button" class="btn-qp-mini" data-qp-edit="1">Edit</button>
+              <button type="button" class="btn-qp-mini danger" data-qp-del="1">✕</button>
             </div>
           </div>
           ${open ? `
             <div class="queued-patient-body">
-              <div><strong>Ref. Dr:</strong> ${Utils.escapeHtml(p.doctor)} • <strong>Credit:</strong> +₹${p.techEarning}</div>
-              <ul class="queued-patient-tests">${tests.map(t => `<li>${Utils.escapeHtml(t)}</li>`).join('')}</ul>
+              <div><strong>Ref. Dr:</strong> ${this.safeEscape(p.doctor)} • <strong>Credit:</strong> +₹${p.techEarning}</div>
+              <ul class="queued-patient-tests">${tests.map(t => `<li>${this.safeEscape(t)}</li>`).join('')}</ul>
             </div>
           ` : ''}
         </div>
       `;
     }).join('');
+
+    el.querySelectorAll('.queued-patient-dropdown').forEach(row => {
+      const idx = Number(row.getAttribute('data-qp-idx'));
+      row.querySelector('.queued-patient-header')?.addEventListener('click', () => this.toggleQueuedPatientDropdown(idx));
+      row.querySelector('.queued-patient-select-check')?.addEventListener('click', (ev) => ev.stopPropagation());
+      row.querySelector('.queued-patient-select-check')?.addEventListener('change', (ev) => this.toggleQueuedPatientSelection(idx, ev.target.checked));
+      row.querySelector('[data-qp-edit]')?.addEventListener('click', (ev) => this.loadQueuedPatientToForm(idx, ev));
+      row.querySelector('[data-qp-del]')?.addEventListener('click', (ev) => this.removeQueuedPatient(idx, ev));
+    });
   },
 
   collectBatchPatients(onlySelected = false) {
@@ -355,7 +378,7 @@ const NewBookingsApp = {
     }
 
     if (!list.length) {
-      Utils.showToast('Please select or enter at least one patient with tests', 'error');
+      this.safeToast('Please select or enter at least one patient with tests', 'error');
       return null;
     }
     return list;
@@ -367,7 +390,7 @@ const NewBookingsApp = {
 
     const totalGrand = batch.reduce((s, p) => s + Number(p.finalAmount || 0), 0);
     if (this.currentPaymentMode === 'CASH' && (!this.activeCashTendered || this.activeCashTendered < totalGrand)) {
-      Utils.showToast(`Enter Cash Received (minimum ₹${totalGrand} for ${batch.length} bill(s))`, 'error');
+      this.safeToast(`Enter Cash Received (minimum ₹${totalGrand} for ${batch.length} bill(s))`, 'error');
       document.getElementById('cash-tendered-input')?.focus();
       return;
     }
@@ -396,9 +419,6 @@ const NewBookingsApp = {
     }
   },
 
-  /* =========================================================
-     SALUTATION, DOB & GPS (STRICT LOCAL DATE PARSING)
-     ========================================================= */
   handleSalutationChange(sal) {
     const g = document.getElementById('cust-gender-select');
     if (!g) return;
@@ -444,10 +464,10 @@ const NewBookingsApp = {
 
   captureCustomerGpsLocation() {
     if (!('geolocation' in navigator)) {
-      Utils.showToast('GPS Location not supported on this device', 'error');
+      this.safeToast('GPS Location not supported on this device', 'error');
       return;
     }
-    Utils.showToast('Capturing customer GPS location...', 'info');
+    this.safeToast('Capturing customer GPS location...', 'info');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const lat = Number(pos.coords.latitude.toFixed(6));
@@ -455,20 +475,17 @@ const NewBookingsApp = {
         this.capturedGpsCoords = { lat, lng };
         const gpsInput = document.getElementById('cust-gps-input');
         if (gpsInput) gpsInput.value = `${lat}, ${lng}`;
-        Utils.showToast(`Location captured (${lat}, ${lng})`, 'success');
+        this.safeToast(`Location captured (${lat}, ${lng})`, 'success');
       },
-      () => Utils.showToast('Please enable GPS location permission in browser settings.', 'error'),
+      () => this.safeToast('Please enable GPS location permission in browser settings.', 'error'),
       { enableHighAccuracy: true, timeout: 10000 }
     );
   },
 
-  /* =========================================================
-     CATALOGUE SEARCH & CART
-     ========================================================= */
   async loadCatalogueData() {
     try {
-      let cachedTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || localStorage.getItem('cache_tests') || '[]');
-      let cachedPkgs = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || localStorage.getItem('cache_packages') || '[]');
+      const cachedTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || localStorage.getItem('cache_tests') || '[]');
+      const cachedPkgs = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || localStorage.getItem('cache_packages') || '[]');
       if (cachedTests.length > 0 || cachedPkgs.length > 0) {
         this.catalogueList = [
           ...cachedTests.map(t => ({ ...t, itemType: 'test' })),
@@ -499,9 +516,9 @@ const NewBookingsApp = {
   },
 
   async forceSyncCatalogue() {
-    Utils.showToast('Syncing latest prices...', 'info');
+    this.safeToast('Syncing latest prices...', 'info');
     await this.loadCatalogueData();
-    Utils.showToast(`Updated! ${this.catalogueList.length} items ready.`, 'success');
+    this.safeToast(`Updated! ${this.catalogueList.length} items ready.`, 'success');
   },
 
   handleSearchInput(query) {
@@ -536,9 +553,9 @@ const NewBookingsApp = {
       const price = Number(item.OfferPrice || item.price || 0);
       const mrp = Number(item.MRP || item.mrp || price);
       return `
-        <div class="dropdown-item-row" onclick="NewBookingsApp.addItemToInPageCart('${Utils.escapeHtml(code)}')">
+        <div class="dropdown-item-row" data-item-code="${this.safeEscape(code)}">
           <div class="dd-left-meta">
-            <strong>${Utils.escapeHtml(name)}</strong>
+            <strong>${this.safeEscape(name)}</strong>
             <div style="display:flex; gap:6px; align-items:center; margin-top:2px;">
               <span class="cat-type-pill">${isPkg ? 'PACKAGE' : 'TEST'}</span>
               <span style="font-size:9.5px; color:#6B7280;">MRP: ₹${mrp}</span>
@@ -551,6 +568,9 @@ const NewBookingsApp = {
         </div>
       `;
     }).join('');
+    dropdown.querySelectorAll('.dropdown-item-row').forEach(row => {
+      row.addEventListener('click', () => this.addItemToInPageCart(row.getAttribute('data-item-code')));
+    });
     dropdown.style.display = 'block';
   },
 
@@ -566,14 +586,14 @@ const NewBookingsApp = {
   checkCartConflict(newItem) {
     const alertBox = document.getElementById('cart-conflict-alert-box');
     if (this.inPageCart.some(i => i.code === newItem.code || i.id === newItem.id)) {
-      Utils.showToast(`"${newItem.name}" already in bill`, 'info');
+      this.safeToast(`"${newItem.name}" already in bill`, 'info');
       return true;
     }
     if (typeof ConflictValidator !== 'undefined' && typeof ConflictValidator.checkConflict === 'function') {
       const conflict = ConflictValidator.checkConflict(newItem, this.inPageCart);
       if (conflict && conflict.hasConflict) {
-        if (alertBox) { alertBox.innerHTML = conflict.reason; alertBox.style.display = 'block'; }
-        Utils.showToast(conflict.reason, 'error');
+        if (alertBox) { alertBox.innerHTML = this.safeEscape(conflict.reason); alertBox.style.display = 'block'; }
+        this.safeToast(conflict.reason, 'error');
         return true;
       }
     }
@@ -604,7 +624,7 @@ const NewBookingsApp = {
     this.inPageCart.push(cartItem);
     this.clearSearch();
     this.renderInPageCart();
-    Utils.showToast(`Added "${name}" to bill`, 'success');
+    this.safeToast(`Added "${name}" to bill`, 'success');
   },
 
   removeItemFromInPageCart(idx) {
@@ -659,9 +679,6 @@ const NewBookingsApp = {
     this.renderInPageCart();
   },
 
-  /* =========================================================
-     SAME-DAY HOUSEHOLD LOOKUP, CHARGE & TECHNICIAN CREDIT
-     ========================================================= */
   async fetchTodayBookingsForHousehold(mobile) {
     if (!navigator.onLine || typeof Api === 'undefined' || mobile.length !== 10) return;
     try {
@@ -716,7 +733,7 @@ const NewBookingsApp = {
     const regularDiscount = Math.max(0, totalMrp - subtotal);
     const isVipMember = Boolean(this.activeMembership && this.activeMembership.isMember);
     const membershipDiscount = isVipMember ? Math.round(subtotal * 0.10) : 0;
-    const couponDiscount = this.appliedCoupon ? Math.min(2499, Math.round((subtotal * Number(this.appliedCoupon.percent || 10)) / 100)) : 0;
+    const couponDiscount = this.appliedCoupon ? Math.min(this.REFERRAL_MAX_CAP, Math.round((subtotal * Number(this.appliedCoupon.percent || 10)) / 100)) : 0;
     const netTestSubtotal = Math.max(0, subtotal - membershipDiscount - couponDiscount);
 
     const blob = this.inPageCart.map(i => `${i.name || ''} ${i.code || ''}`).join(' ').toUpperCase();
@@ -770,18 +787,22 @@ const NewBookingsApp = {
         container.innerHTML = `<div class="empty-inpage-cart"><p style="margin:0;">No tests or packages added yet. Search above to add diagnostic items.</p></div>`;
       } else {
         container.innerHTML = this.inPageCart.map((item, idx) => `
-          <div class="inpage-cart-item">
+          <div class="inpage-cart-item" data-cart-idx="${idx}">
             <div class="cart-item-info">
-              <strong>${Utils.escapeHtml(item.name)}</strong>
+              <strong>${this.safeEscape(item.name)}</strong>
               <span class="cat-type-pill">${item.type === 'package' ? 'PACKAGE' : 'TEST'}</span>
               <span style="font-size:10px; color:#6B7280; margin-left:4px;">MRP: ₹${item.mrp}</span>
             </div>
             <div class="cart-item-right">
               <strong style="color:#111827; font-size:13px;">₹${item.price}</strong>
-              <button type="button" class="btn-del-item" onclick="NewBookingsApp.removeItemFromInPageCart(${idx})">✕</button>
+              <button type="button" class="btn-del-item">✕</button>
             </div>
           </div>
         `).join('');
+        container.querySelectorAll('.inpage-cart-item').forEach(row => {
+          const idx = Number(row.getAttribute('data-cart-idx'));
+          row.querySelector('.btn-del-item')?.addEventListener('click', () => this.removeItemFromInPageCart(idx));
+        });
       }
     }
 
@@ -849,9 +870,6 @@ const NewBookingsApp = {
     this.calculateCashChange(this.activeCashTendered);
   },
 
-  /* =========================================================
-     CUSTOMER LOOKUP, FAMILY PICKER & PAYMENT
-     ========================================================= */
   injectFamilyPickerModal() {
     if (document.getElementById('family-member-picker-modal')) return;
     document.body.insertAdjacentHTML('beforeend', `
@@ -930,7 +948,7 @@ const NewBookingsApp = {
     if (!person) return;
     this.applySelectedPersonToForm(person, mobile, idx === 0);
     this.closeModal('family-member-picker-modal');
-    Utils.showToast(`Selected: ${person.name}`, 'success');
+    this.safeToast(`Selected: ${person.name}`, 'success');
   },
 
   openFamilyMemberSelectModal(forceOpen = false) {
@@ -942,15 +960,18 @@ const NewBookingsApp = {
       const normDob = this.normalizeDobForDateInput(m.dob || '');
       const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (m.age || '');
       return `
-        <div onclick="NewBookingsApp.selectFamilyMemberByIndex(${idx})" style="padding:11px 13px; border:1.5px solid #CBD5E1; border-radius:8px; background:#FFFFFF; cursor:pointer; display:flex; justify-content:space-between; align-items:center;">
+        <div data-fam-idx="${idx}" style="padding:11px 13px; border:1.5px solid #CBD5E1; border-radius:8px; background:#FFFFFF; cursor:pointer; display:flex; justify-content:space-between; align-items:center;">
           <div>
-            <strong>${Utils.escapeHtml(m.salutation || '')} ${Utils.escapeHtml(m.name)}</strong><br>
-            <span style="font-size:10.5px; color:#4B5563;">${Utils.escapeHtml(roleTag)} • ${Utils.escapeHtml(m.gender || 'Male')}${liveAge !== '' ? ` • ${liveAge} Yrs` : ''}</span>
+            <strong>${this.safeEscape(m.salutation || '')} ${this.safeEscape(m.name)}</strong><br>
+            <span style="font-size:10.5px; color:#4B5563;">${this.safeEscape(roleTag)} • ${this.safeEscape(m.gender || 'Male')}${liveAge !== '' ? ` • ${this.safeEscape(liveAge)} Yrs` : ''}</span>
           </div>
           <span style="font-size:11px; font-weight:800;">Select ➔</span>
         </div>
       `;
     }).join('');
+    listEl.querySelectorAll('[data-fam-idx]').forEach(row => {
+      row.addEventListener('click', () => this.selectFamilyMemberByIndex(Number(row.getAttribute('data-fam-idx'))));
+    });
     if (!forceOpen && this.familyPopupShownForMobile === mobile) return;
     this.familyPopupShownForMobile = mobile;
     document.getElementById('family-member-picker-modal').style.display = 'flex';
@@ -1108,7 +1129,10 @@ const NewBookingsApp = {
     const q = String(query || '').toLowerCase().trim();
     const list = this.doctorList.filter(d => d.toLowerCase().includes(q));
     if (!list.length) { drop.style.display = 'none'; return; }
-    drop.innerHTML = list.map(doc => `<div class="doctor-opt-row" onclick="NewBookingsApp.selectDoctor('${Utils.escapeHtml(doc)}')">${Utils.escapeHtml(doc)}</div>`).join('');
+    drop.innerHTML = list.map(doc => `<div class="doctor-opt-row" data-doc="${this.safeEscape(doc)}">${this.safeEscape(doc)}</div>`).join('');
+    drop.querySelectorAll('.doctor-opt-row').forEach(row => {
+      row.addEventListener('click', () => this.selectDoctor(row.getAttribute('data-doc')));
+    });
     drop.style.display = 'block';
   },
 
@@ -1148,7 +1172,7 @@ const NewBookingsApp = {
     const totalCredit = batch.reduce((s, p) => s + Number(p.techEarning || 0), 0);
 
     if (!this.activeCashTendered || this.activeCashTendered < totalPayable) {
-      Utils.showToast(`Enter Cash Received (minimum ₹${totalPayable})`, 'error');
+      this.safeToast(`Enter Cash Received (minimum ₹${totalPayable})`, 'error');
       document.getElementById('cash-tendered-input')?.focus();
       return;
     }
@@ -1201,7 +1225,7 @@ const NewBookingsApp = {
     this.pendingBookingData = { ...data, finalAmount: totalPayable };
     this.isFinalizingOnlineBill = false;
 
-    Utils.showToast('Generating 5-Minute Razorpay Link (GPay / Card / UPI)...', 'info');
+    this.safeToast('Generating 5-Minute Razorpay Link (GPay / Card / UPI)...', 'info');
     try {
       const res = await Api.request('createPaymentLink', {
         amount: totalPayable, bookingId: data.bookingId, mobile: data.mobile,
@@ -1225,7 +1249,7 @@ const NewBookingsApp = {
       window.open(`https://wa.me/91${data.mobile}?text=${encodeURIComponent(msg)}`, '_blank');
       this.startLinkCountdownAndPolling();
     } catch (err) {
-      Utils.showToast(`Error: ${err.message}`, 'error');
+      this.safeToast(`Error: ${err.message}`, 'error');
     }
   },
 
@@ -1255,7 +1279,7 @@ const NewBookingsApp = {
       const res = await Api.request('checkPaymentLinkStatus', { paymentLinkId: this.activePaymentLinkId, bookingId: this.pendingBookingData?.bookingId || '' });
       const st = res?.data || res;
       if (st && st.isPaid) await this.completeOnlinePaidBill(st.paymentId || '');
-      else Utils.showToast('Payment not yet completed by customer', 'info');
+      else this.safeToast('Payment not yet completed by customer', 'info');
     } catch (e) {}
   },
 
@@ -1301,9 +1325,6 @@ const NewBookingsApp = {
     }
   },
 
-  /* =========================================================
-     CUSTOMER & FAMILY SYNC (CUSTOMERS + FAMILYMEMBERS)
-     ========================================================= */
   syncCustomerAndFamilyLocalCache(data) {
     const mobile = String(data.mobile || '').replace(/\D/g, '').slice(-10);
     if (mobile.length !== 10) return { targetSheet: 'customers', memberId: '' };
@@ -1312,9 +1333,7 @@ const NewBookingsApp = {
     const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
 
     let existingProfile = null;
-    try {
-      existingProfile = JSON.parse(localStorage.getItem(`selfcare_profile_${mobile}`) || 'null');
-    } catch (e) {}
+    try { existingProfile = JSON.parse(localStorage.getItem(`selfcare_profile_${mobile}`) || 'null'); } catch (e) {}
 
     let familyList = [];
     try {
@@ -1327,18 +1346,10 @@ const NewBookingsApp = {
 
     if (!existingProfile || !primaryNameNorm) {
       const primaryRecord = {
-        id: `SCD_CUST_${mobile.slice(-6)}`,
-        name: data.rawName,
-        salutation: data.salutation,
-        mobile,
-        dob: normDob,
-        age: liveAge,
-        gender: data.gender,
-        email: data.email || '',
-        address: data.address || '',
-        gpsLocation: data.gpsLocation || '',
-        membership: existingProfile?.membership || 'Regular',
-        familyMembers: familyList
+        id: `SCD_CUST_${mobile.slice(-6)}`, name: data.rawName, salutation: data.salutation,
+        mobile, dob: normDob, age: liveAge, gender: data.gender, email: data.email || '',
+        address: data.address || '', gpsLocation: data.gpsLocation || '',
+        membership: existingProfile?.membership || 'Regular', familyMembers: familyList
       };
       localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(primaryRecord));
       return { targetSheet: 'customers', memberId: primaryRecord.id };
@@ -1346,38 +1357,22 @@ const NewBookingsApp = {
 
     if (primaryNameNorm === currentNameNorm) {
       const updatedPrimary = {
-        ...existingProfile,
-        name: data.rawName,
-        salutation: data.salutation,
-        mobile,
-        dob: normDob || existingProfile.dob || '',
-        age: liveAge,
-        gender: data.gender,
-        email: data.email || existingProfile.email || '',
-        address: data.address || existingProfile.address || '',
-        gpsLocation: data.gpsLocation || existingProfile.gpsLocation || '',
-        familyMembers: familyList
+        ...existingProfile, name: data.rawName, salutation: data.salutation, mobile,
+        dob: normDob || existingProfile.dob || '', age: liveAge, gender: data.gender,
+        email: data.email || existingProfile.email || '', address: data.address || existingProfile.address || '',
+        gpsLocation: data.gpsLocation || existingProfile.gpsLocation || '', familyMembers: familyList
       };
       localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(updatedPrimary));
       return { targetSheet: 'customers', memberId: updatedPrimary.id || `SCD_CUST_${mobile.slice(-6)}` };
     }
 
     const famIdx = familyList.findIndex(fm => String(fm?.name || '').trim().toLowerCase() === currentNameNorm);
-    const memberId = famIdx >= 0
-      ? (familyList[famIdx].memberId || familyList[famIdx].id || `FAM_${mobile.slice(-4)}_${famIdx + 1}`)
-      : `FAM_${mobile.slice(-4)}_${familyList.length + 1}`;
-
+    const memberId = famIdx >= 0 ? (familyList[famIdx].memberId || familyList[famIdx].id || `FAM_${mobile.slice(-4)}_${famIdx + 1}`) : `FAM_${mobile.slice(-4)}_${familyList.length + 1}`;
     const famRecord = {
-      id: memberId,
-      memberId,
-      parentMobile: mobile,
-      name: data.rawName,
-      salutation: data.salutation,
+      id: memberId, memberId, parentMobile: mobile, name: data.rawName, salutation: data.salutation,
       relation: famIdx >= 0 ? (familyList[famIdx].relation || 'Family Member') : 'Family Member',
       dob: normDob || (famIdx >= 0 ? familyList[famIdx].dob || '' : ''),
-      age: liveAge,
-      gender: data.gender,
-      email: data.email || (famIdx >= 0 ? familyList[famIdx].email || '' : '')
+      age: liveAge, gender: data.gender, email: data.email || (famIdx >= 0 ? familyList[famIdx].email || '' : '')
     };
 
     if (famIdx >= 0) familyList[famIdx] = { ...familyList[famIdx], ...famRecord };
@@ -1394,30 +1389,16 @@ const NewBookingsApp = {
     const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
 
     const payload = {
-      mobile: data.mobile,
-      userId: data.mobile,
-      memberId: syncMeta.memberId,
-      targetSheet: syncMeta.targetSheet,
-      salutation: data.salutation,
-      name: data.rawName,
-      fullName: data.name,
-      dob: normDob,
-      age: liveAge,
-      gender: data.gender,
-      email: data.email || '',
-      address: data.address || '',
-      gpsLocation: data.gpsLocation || '',
+      mobile: data.mobile, userId: data.mobile, memberId: syncMeta.memberId, targetSheet: syncMeta.targetSheet,
+      salutation: data.salutation, name: data.rawName, fullName: data.name, dob: normDob, age: liveAge,
+      gender: data.gender, email: data.email || '', address: data.address || '', gpsLocation: data.gpsLocation || '',
       relation: syncMeta.targetSheet === 'familyMembers' ? 'Family Member' : 'Primary User'
     };
 
     if (syncMeta.targetSheet === 'customers') {
-      await Api.request('upsertCustomerProfile', payload).catch(() =>
-        Api.request('saveProfile', payload).catch(() => null)
-      );
+      await Api.request('upsertCustomerProfile', payload).catch(() => Api.request('saveProfile', payload));
     } else {
-      await Api.request('addFamilyMember', payload).catch(() =>
-        Api.request('upsertFamilyMember', payload).catch(() => null)
-      );
+      await Api.request('addFamilyMember', payload).catch(() => Api.request('upsertFamilyMember', payload));
     }
   },
 
@@ -1475,12 +1456,7 @@ const NewBookingsApp = {
         w.cashSettlementStatus = '';
       }
       w.ledger = Array.isArray(w.ledger) ? w.ledger : [];
-      w.ledger.unshift({
-        id: `TXN${Date.now()}`, type: 'CREDIT',
-        title: `${data.visitLabel} • ${data.bookingId}`,
-        sub: `${data.name} • ${data.isCash ? `Cash ₹${codAmt}` : 'Paid Online'}`,
-        amount: fee, date: nowIso
-      });
+      w.ledger.unshift({ id: `TXN${Date.now()}`, type: 'CREDIT', title: `${data.visitLabel} • ${data.bookingId}`, sub: `${data.name} • ${data.isCash ? `Cash ₹${codAmt}` : 'Paid Online'}`, amount: fee, date: nowIso });
       localStorage.setItem(wKey, JSON.stringify(w));
       this.refreshWalletBadge();
     } catch (e) {}
@@ -1517,14 +1493,19 @@ const NewBookingsApp = {
     } catch (e) {}
 
     if (navigator.onLine && typeof Api !== 'undefined') {
-      this.syncCustomerAndFamilyBackend({ ...data, dob: normDob, age: liveAge }, syncMeta).catch(() => {});
-      (typeof Api.createBooking === 'function' ? Api.createBooking(bookingRecord) : Api.request('createBooking', bookingRecord)).catch(() => {});
-      Api.request('completeHomeCollection', {
-        bookingId: bookingRecord.bookingId, captainId: this.currentCaptain.id, captainName: this.currentCaptain.name,
-        techId: this.currentCaptain.id, techName: this.currentCaptain.name, techEarning: fee,
-        isSameDayHouseholdAddon: Boolean(data.isSameDayHouseholdAddon), linkedBookingId: data.linkedBookingId || '',
-        paymentMode: bookingRecord.paymentMode, codCollected: codAmt, cashReceivedConfirmed: true
-      }).catch(() => {});
+      const syncResults = await Promise.allSettled([
+        this.syncCustomerAndFamilyBackend({ ...data, dob: normDob, age: liveAge }, syncMeta),
+        (typeof Api.createBooking === 'function' ? Api.createBooking(bookingRecord) : Api.request('createBooking', bookingRecord)),
+        Api.request('completeHomeCollection', {
+          bookingId: bookingRecord.bookingId, captainId: this.currentCaptain.id, captainName: this.currentCaptain.name,
+          techId: this.currentCaptain.id, techName: this.currentCaptain.name, techEarning: fee,
+          isSameDayHouseholdAddon: Boolean(data.isSameDayHouseholdAddon), linkedBookingId: data.linkedBookingId || '',
+          paymentMode: bookingRecord.paymentMode, codCollected: codAmt, cashReceivedConfirmed: true
+        })
+      ]);
+      if (syncResults.some(r => r.status === 'rejected')) {
+        this.safeToast('Saved locally; one or more backend sync calls failed.', 'info');
+      }
     }
 
     const driveUrl = await this.uploadReceiptPdfToDrive(bookingRecord);
@@ -1542,7 +1523,7 @@ const NewBookingsApp = {
   async downloadInvoicePDF() {
     const b = this.lastGeneratedBooking || JSON.parse(localStorage.getItem('selfcare_last_generated_receipt') || 'null');
     if (!b) {
-      Utils.showToast('No invoice available to download.', 'error');
+      this.safeToast('No invoice available to download.', 'error');
       return;
     }
     const doc = await this.buildVectorInvoicePDF(b);

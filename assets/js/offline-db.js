@@ -1,6 +1,6 @@
 /* file: assets/js/offline-db.js */
 /**
- * Selfcare Diagnostics - Offline Database (IndexedDB) v6.0.0
+ * Selfcare Diagnostics - Offline Database (IndexedDB) v6.0.1
  * - Zero reliance on legacy localStorage PII keys (selfcare_active_user / selfcare_profile_*)
  * - Session-scoped cart vault keys (derived from non-PII session hint/token hash only)
  * - Fast open caching with non-blocking storage fallbacks
@@ -18,7 +18,6 @@ const OfflineDB = {
         : String(localStorage.getItem('scd_session_token') || '').trim();
       if (!token) return 'guest';
 
-      // Non-reversible short hash of opaque token (no PII)
       let hash = 2166136261;
       for (let i = 0; i < token.length; i++) {
         hash ^= token.charCodeAt(i);
@@ -77,9 +76,7 @@ const OfflineDB = {
         resolve(dbInstance);
       };
 
-      const timer = setTimeout(() => {
-        finish(null);
-      }, 900);
+      const timer = setTimeout(() => finish(null), 900);
 
       try {
         const request = indexedDB.open(dbName, dbVersion);
@@ -171,7 +168,7 @@ const OfflineDB = {
 
   async putAll(storeName, items, clearFirst = true) {
     const list = Array.isArray(items) ? items : [];
-    if (list.length > 0) {
+    if (list.length > 0 || clearFirst) {
       this._writeLocalJson(`cache_${storeName}`, list);
     }
 
@@ -261,6 +258,15 @@ const OfflineDB = {
         resolve(true);
       }
     });
+  },
+
+  async clearCartScope() {
+    const scopeKey = this._getCartScopeKey();
+    ['cart', 'selfcare_cart', `selfcare_cart_${scopeKey}`].forEach((k) => {
+      this._memoryCache.delete(k);
+      try { localStorage.removeItem(k); } catch (e) {}
+    });
+    return this.clear('cart');
   },
 
   async setMetadata(key, value) {
@@ -364,12 +370,17 @@ const OfflineDB = {
   async getCart() {
     try {
       const scopeKey = this._getCartScopeKey();
-      const keys = [`selfcare_cart_${scopeKey}`, 'selfcare_cart', 'cart'];
+      const scopedVal = this._readLocalJson(`selfcare_cart_${scopeKey}`, null);
+      if (Array.isArray(scopedVal) && scopedVal.length > 0) {
+        return scopedVal.filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
+      }
 
-      for (const k of keys) {
-        const parsed = this._readLocalJson(k, null);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
+      if (scopeKey === 'guest') {
+        for (const k of ['selfcare_cart', 'cart']) {
+          const parsed = this._readLocalJson(k, null);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
+          }
         }
       }
 
@@ -382,10 +393,11 @@ const OfflineDB = {
           const request = db.transaction('cart', 'readonly').objectStore('cart').getAll();
           request.onsuccess = () => {
             clearTimeout(timeout);
+            const prefix = `${scopeKey}_`;
             const dbCart = (request.result || [])
-              .filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem);
+              .filter((item) => item && !item.isExistingLocked && !item.isExistingBookingItem)
+              .filter((item) => scopeKey === 'guest' || String(item.cartItemId || item.id || '').startsWith(prefix));
             if (dbCart.length > 0) {
-              this._writeLocalJson('selfcare_cart', dbCart);
               this._writeLocalJson(`selfcare_cart_${scopeKey}`, dbCart);
             }
             resolve(dbCart);

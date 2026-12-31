@@ -19,6 +19,23 @@ const WalletApp = {
     ledger: []
   },
 
+  getSupportWhatsAppNumber() {
+    const raw = (typeof Config !== 'undefined' && (Config.SUPPORT_WHATSAPP || Config.WHATSAPP_NUMBER || Config.ADMIN_WHATSAPP)) || '917010174890';
+    return String(raw).replace(/\D/g, '') || '917010174890';
+  },
+
+  getFormattedSupportWhatsApp() {
+    const digits = this.getSupportWhatsAppNumber();
+    return digits.startsWith('91') && digits.length === 12
+      ? `+91 ${digits.slice(2)}`
+      : `+${digits}`;
+  },
+
+  getRazorpayKeyId() {
+    const cfgKey = (typeof Config !== 'undefined' && (Config.RAZORPAY_KEY_ID || Config.RAZORPAY_KEY)) || '';
+    return String(cfgKey || '').trim() || 'rzp_live_Tq9S3sQhh5B3hW';
+  },
+
   init() {
     this.currentCaptain = this.getSavedCaptainSession();
     if (!this.currentCaptain) {
@@ -370,7 +387,7 @@ const WalletApp = {
       const ok = noCashPending && this.isWithinWithdrawalWindow() && val >= this.SINGLE_VISIT_FEE && val <= withdrawable;
       if (confirmBtn) { confirmBtn.disabled = !ok; confirmBtn.style.opacity = ok ? '1' : '0.5'; }
       document.getElementById('hc-payout-preview-box').innerHTML = `
-        <strong>WhatsApp Payout Slip (To +91 7010174890):</strong><br>
+        <strong>WhatsApp Payout Slip (To ${Utils.escapeHtml(this.getFormattedSupportWhatsApp())}):</strong><br>
         Technician: <b>${Utils.escapeHtml(this.currentCaptain.name)}</b> (${Utils.escapeHtml(this.currentCaptain.id)})<br>
         UPI ID: <b>${Utils.escapeHtml(targetUpi)}</b><br>
         Withdraw Amount: <b>₹${val}</b>
@@ -448,7 +465,8 @@ const WalletApp = {
 
     this.saveWalletData();
     this.closeModal('hc-payout-modal');
-    window.open(`https://wa.me/917010174890?text=${encodeURIComponent(waText)}`, '_blank', 'noopener,noreferrer');
+    const waNumber = this.getSupportWhatsAppNumber();
+    window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent(waText)}`, '_blank', 'noopener,noreferrer');
   },
 
   async payCodViaRazorpay() {
@@ -476,7 +494,7 @@ const WalletApp = {
       }
 
       const rzp = new Razorpay({
-        key: (typeof Config !== 'undefined' && Config.RAZORPAY_KEY_ID) || 'rzp_live_Tq9S3sQhh5B3hW',
+        key: this.getRazorpayKeyId(),
         amount: Math.round(fullDue * 100),
         currency: 'INR',
         name: 'Selfcare Diagnostics',

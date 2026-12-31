@@ -1,6 +1,6 @@
 /* file: assets/js/cart.js */
 /**
- * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.2
+ * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.3
  * Features:
  * 1. Persistent Patient Selection: Restores selected patients across tests.html/packages.html round-trips.
  * 2. Instruction-Only When Unassigned: Shows "Select Patient" prompt only when no patient is selected/assigned.
@@ -77,6 +77,12 @@ const CartPage = {
     return String(str || '').replace(/[&<>"']/g, m => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
     }[m]));
+  },
+
+  safeUrl(url, fallback = '') {
+    const raw = String(url || '').trim();
+    if (/^https?:\/\//i.test(raw)) return this.safeEscape(raw);
+    return fallback;
   },
 
   getPrimaryUserMobile() {
@@ -315,7 +321,7 @@ const CartPage = {
     if (typeof Utils !== 'undefined' && Utils.showToast) {
       Utils.showToast(message, type);
     } else {
-      alert(message);
+      console.log(`[Cart:${type}]`, message);
     }
   },
 
@@ -1048,6 +1054,7 @@ const CartPage = {
       const memberPhone = m.mobile || primaryMobile;
       const memberAddress = m.address || primaryAddr;
       const memberLocation = m.location || primaryLoc;
+      const safeMapHref = this.safeUrl(memberLocation, '');
 
       return `
         <div class="glass-panel-3d group-box patient-info-card-3d" style="margin-bottom:0; padding:12px 14px; ${isMemberVip ? 'border-color:#FCD34D; background:#FFFDF7;' : ''}">
@@ -1059,7 +1066,7 @@ const CartPage = {
               </span>
               ${isMemberVip ? '<span style="background:#FEF3C7; color:#92400E; font-size:9.5px; font-weight:800; padding:1px 6px; border-radius:4px; border:1px solid #FCD34D;">👑 VIP</span>' : ''}
             </div>
-            <button type="button" class="mini-glass-btn" onclick="CartPage.openEditAddressModal('${m.id}')" style="background:rgba(7,136,102,0.1); color:#078866; border:1px solid rgba(7,136,102,0.25); font-size:10px; font-weight:800; padding:4px 8px; border-radius:6px; cursor:pointer;">
+            <button type="button" class="mini-glass-btn" onclick="CartPage.openEditAddressModal('${this.safeEscape(m.id)}')" style="background:rgba(7,136,102,0.1); color:#078866; border:1px solid rgba(7,136,102,0.25); font-size:10px; font-weight:800; padding:4px 8px; border-radius:6px; cursor:pointer;">
               ✏️ Edit
             </button>
           </div>
@@ -1068,7 +1075,7 @@ const CartPage = {
               <span class="info-icon">📱</span>
               <div class="info-text">
                 <label style="font-size:9.5px; font-weight:700; color:#64748B; display:block;">Mobile (WhatsApp Reports & Calls):</label>
-                <strong style="font-size:11.5px; color:#1E293B;">${memberPhone ? '+91 ' + memberPhone : 'Not set'}</strong>
+                <strong style="font-size:11.5px; color:#1E293B;">${memberPhone ? '+91 ' + this.safeEscape(memberPhone) : 'Not set'}</strong>
               </div>
             </div>
             ${this.collectionType === 'home' ? `
@@ -1084,8 +1091,8 @@ const CartPage = {
               <div class="info-text">
                 <label style="font-size:9.5px; font-weight:700; color:#64748B; display:block;">Google Maps Location Link:</label>
                 <span class="location-link-text" style="font-size:10px; color:#0284C7; word-break:break-all;">
-                  ${memberLocation && memberLocation !== 'Not set'
-                    ? `<a href="${this.safeEscape(memberLocation)}" target="_blank" rel="noopener noreferrer" style="color:#0284C7; font-weight:700; text-decoration:underline;">📍 Open Map Location</a>`
+                  ${safeMapHref
+                    ? `<a href="${safeMapHref}" target="_blank" rel="noopener noreferrer" style="color:#0284C7; font-weight:700; text-decoration:underline;">📍 Open Map Location</a>`
                     : 'Not set'}
                 </span>
               </div>
@@ -1140,7 +1147,7 @@ const CartPage = {
         : this.safeEscape(p.name);
 
       return `
-        <div class="patient-chip ${isSelected ? 'active' : ''}" onclick="CartPage.togglePatient('${p.id}')">
+        <div class="patient-chip ${isSelected ? 'active' : ''}" onclick="CartPage.togglePatient('${this.safeEscape(p.id)}')">
           <span class="chip-name">${pName}</span>
           <span class="chip-relation-tag">${this.safeEscape(p.relation || 'Member')}</span>
         </div>
@@ -1258,7 +1265,7 @@ const CartPage = {
           }).join('');
 
       const addPkgButtonHtml = !this.isAddonMode
-        ? `<button type="button" class="patient-action-btn add-pkg-sub-btn" onclick="CartPage.navigateToAddItems('${member.id}', 'packages')">📦 + Add Packages</button>`
+        ? `<button type="button" class="patient-action-btn add-pkg-sub-btn" onclick="CartPage.navigateToAddItems('${this.safeEscape(member.id)}', 'packages')">📦 + Add Packages</button>`
         : '';
 
       const memberTitleWithCrown = (typeof Utils !== 'undefined' && typeof Utils.formatVIPName === 'function')
@@ -1276,7 +1283,7 @@ const CartPage = {
           </div>
           ${itemsHtml}
           <div class="patient-card-actions-row">
-            <button type="button" class="patient-action-btn add-test-sub-btn" onclick="CartPage.navigateToAddItems('${member.id}', 'tests')">🧪 + Add Tests</button>
+            <button type="button" class="patient-action-btn add-test-sub-btn" onclick="CartPage.navigateToAddItems('${this.safeEscape(member.id)}', 'tests')">🧪 + Add Tests</button>
             ${addPkgButtonHtml}
           </div>
         </div>
@@ -1501,7 +1508,7 @@ const CartPage = {
     if (this.isAddonMode && this.addonBooking) {
       const slotText = this.addonBooking.lockedTimeSlot || this.addonBooking.timeSlot || 'Original Slot';
       const dateText = this.addonBooking.lockedCollectionDate || this.addonBooking.collectionDate || 'Scheduled';
-      select.innerHTML = `<option value="${slotText}" selected>✅ Locked with Booking (${dateText} • ${slotText})</option>`;
+      select.innerHTML = `<option value="${this.safeEscape(slotText)}" selected>✅ Locked with Booking (${this.safeEscape(dateText)} • ${this.safeEscape(slotText)})</option>`;
       select.disabled = true;
       this.selectedTimeSlot = slotText;
       return;
@@ -1627,10 +1634,10 @@ const CartPage = {
       banner.innerHTML = `
         <div>
           <span style="font-size:12px; font-weight:800; color:#045D49; display:block;">
-            ➕ Adding Tests to Booking: <strong>${this.addonBooking.bookingId}</strong>
+            ➕ Adding Tests to Booking: <strong>${this.safeEscape(this.addonBooking.bookingId)}</strong>
           </span>
           <span style="font-size:10px; color:#078866; font-weight:700;">
-            Patient: ${this.selectedPatientName} • Visit Charge: ₹0 FREE
+            Patient: ${this.safeEscape(this.selectedPatientName)} • Visit Charge: ₹0 FREE
           </span>
         </div>
         <button type="button" onclick="CartPage.exitAddonMode()" style="background:#ffffff; border:1px solid #DC2626; color:#DC2626; font-size:10px; font-weight:800; padding:4px 8px; border-radius:6px; cursor:pointer;">
@@ -1798,7 +1805,7 @@ const CartPage = {
       try {
         let resBookingId = bookingPayload.bookingId;
         if (typeof Api !== 'undefined' && Api.createBooking) {
-          const res = await Api.createBooking(bookingPayload).catch(() => null);
+          const res = await Api.createBooking(bookingPayload);
           if (res && res.bookingId) resBookingId = res.bookingId;
         }
         await claimRewardIfEarned();
@@ -1834,7 +1841,7 @@ const CartPage = {
       }
 
       const rzpOptions = {
-        key: rzpOrder.keyId || Config.RAZORPAY_KEY_ID || 'rzp_live_Tq9S3sQhh5B3hW',
+        key: rzpOrder.keyId || (typeof Config !== 'undefined' && Config.RAZORPAY_KEY_ID) || 'rzp_live_Tq9S3sQhh5B3hW',
         amount: rzpOrder.amount,
         currency: rzpOrder.currency || 'INR',
         name: 'Selfcare Diagnostics',
@@ -1855,7 +1862,7 @@ const CartPage = {
               const confirmedData = {
                 ...bookingPayload,
                 paymentMode: 'ONLINE_RAZORPAY',
-                paymentStatus: 'PAYMENT_SUCCESS',
+                paymentStatus: 'PAID',
                 bookingStatus: 'CONFIRMED',
                 paymentReference: response.razorpay_order_id,
                 transactionId: response.razorpay_payment_id,
@@ -1863,7 +1870,7 @@ const CartPage = {
               };
 
               if (typeof Api !== 'undefined' && Api.createBooking) {
-                await Api.createBooking(confirmedData).catch(() => {});
+                await Api.createBooking(confirmedData);
               }
               await claimRewardIfEarned();
 
@@ -2097,11 +2104,18 @@ const CartPage = {
       this.currentPickupLocation = loc || 'Not set';
 
       const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
-      user.mobile = phone;
-      user.address = this.currentPickupAddress;
-      user.location = this.currentPickupLocation;
+      const updatedUser = {
+        ...user,
+        mobile: phone,
+        address: this.currentPickupAddress,
+        location: this.currentPickupLocation
+      };
+      try {
+        localStorage.setItem(`selfcare_profile_${phone}`, JSON.stringify(updatedUser));
+        localStorage.setItem('selfcare_customer_profile', JSON.stringify(updatedUser));
+      } catch (e) {}
       if (typeof Auth !== 'undefined' && Auth.savePermanentSession) {
-        Auth.savePermanentSession(user);
+        Auth.savePermanentSession(updatedUser);
       }
     }
 

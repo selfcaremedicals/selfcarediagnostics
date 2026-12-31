@@ -1,8 +1,9 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v8.1.1
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v8.3.0
  * - Attaches opaque sessionToken automatically (zero localStorage PII/credentials)
- * - Handles UNAUTHORIZED session revocation cleanly
+ * - Handles UNAUTHORIZED / 401 session revocation cleanly without redirect loops
+ * - Adds in-memory caching + single-call getAccountBootstrap & getReportsBootstrap
  * - Preserves booking, report, family, wallet, staff IDs, and sample photo APIs
  */
 
@@ -11,6 +12,9 @@ const Api = {
   responseCache: new Map(),
 
   CACHE_TTL: {
+    getAccountBootstrap: 45000,
+    getReportsBootstrap: 30000,
+    getBookingsByPatient: 20000,
     getBloodData: 20000,
     getReferralData: 30000,
     getFamilyMembers: 45000,
@@ -25,6 +29,8 @@ const Api = {
     const fastReadActions = [
       'checkSession',
       'logoutSession',
+      'getAccountBootstrap',
+      'getReportsBootstrap',
       'getBloodData',
       'getTests',
       'getPackages',
@@ -89,15 +95,57 @@ const Api = {
     }
   },
 
+  invalidateAccountCaches() {
+    [
+      'getAccountBootstrap',
+      'getReportsBootstrap',
+      'getProfile',
+      'getFamilyMembers',
+      'getMembershipStatus'
+    ].forEach((prefix) => this.invalidateCache(prefix));
+  },
+
+  handleUnauthorized(action) {
+    if (action === 'logoutSession') return;
+    if (typeof Auth !== 'undefined' && typeof Auth.clearLocalAuth === 'function') {
+      Auth.clearLocalAuth();
+    } else if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.removeItem('scd_session_token');
+        localStorage.removeItem('scd_session_hint');
+      } catch (e) {}
+    }
+
+    if (typeof window !== 'undefined' && window.location) {
+      const currentFile = String(window.location.pathname || '').toLowerCase().split('/').pop();
+      if (currentFile === 'login.html') return;
+
+      const target = encodeURIComponent(window.location.href);
+      const redirectTarget = `login.html?redirect=${target}`;
+
+      if (typeof Auth !== 'undefined' && typeof Auth.safeReplace === 'function') {
+        Auth.safeReplace(redirectTarget);
+      } else {
+        window.location.replace(redirectTarget);
+      }
+    }
+  },
+
   async request(action, params = {}, allowCache = false, customTimeout = null) {
-    const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+    const safeParams = (params && typeof params === 'object') ? params : {};
+    const authToken = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
       ? Auth.getSessionToken()
-      : String(localStorage.getItem('scd_session_token') || '').trim();
+      : (typeof localStorage !== 'undefined' ? String(localStorage.getItem('scd_session_token') || '').trim() : '');
+
+    const explicitToken = Object.prototype.hasOwnProperty.call(safeParams, 'sessionToken')
+      ? String(safeParams.sessionToken || '').trim()
+      : '';
+    const resolvedToken = explicitToken || authToken;
 
     const payloadData = {
+      ...safeParams,
       action: action,
-      ...(token && !params.sessionToken ? { sessionToken: token } : {}),
-      ...params
+      ...(resolvedToken ? { sessionToken: resolvedToken } : {})
     };
 
     const cacheKey = `${action}_${JSON.stringify(payloadData)}`;
@@ -117,7 +165,7 @@ const Api = {
 
     const promise = (async () => {
       try {
-        if (!navigator.onLine) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
           throw new Error('No internet connection. Operating in offline mode.');
         }
 
@@ -150,6 +198,11 @@ const Api = {
         }
         clearTimeout(timeoutId);
 
+        if (response.status === 401) {
+          this.handleUnauthorized(action);
+          throw new Error('UNAUTHORIZED');
+        }
+
         if (!response.ok) {
           throw new Error(`Server error response: ${response.status}`);
         }
@@ -157,12 +210,9 @@ const Api = {
         const data = await response.json();
 
         if (data && data.status === 'error') {
-          if (data.code === 'UNAUTHORIZED' && typeof Auth !== 'undefined' && typeof Auth.clearLocalAuth === 'function') {
-            Auth.clearLocalAuth();
-            if (typeof window !== 'undefined' && !window.location.pathname.toLowerCase().endsWith('login.html')) {
-              const target = encodeURIComponent(window.location.href);
-              window.location.replace(`login.html?redirect=${target}`);
-            }
+          const codeUpper = String(data.code || '').toUpperCase();
+          if (codeUpper === 'UNAUTHORIZED' || codeUpper === 'SESSION_EXPIRED' || codeUpper === 'SESSION_REVOKED') {
+            this.handleUnauthorized(action);
           }
           throw new Error(data.message || 'Unknown server error');
         }
@@ -255,6 +305,7 @@ const Api = {
   },
 
   async updateReport(payload) {
+    this.invalidateCache('getReportsBootstrap');
     this.invalidateCache('getBookingsByPatient');
     this.invalidateCache('getBookingDetails');
     this.invalidateCache('getBookingReport');
@@ -263,6 +314,14 @@ const Api = {
 
   async getBookingReport(bookingId, patientPhone) {
     return this.request('getBookingReport', { bookingId, patientPhone }, false);
+  },
+
+  async getAccountBootstrap(params = {}, allowCache = true) {
+    return this.request('getAccountBootstrap', params, allowCache);
+  },
+
+  async getReportsBootstrap(params = {}, allowCache = true) {
+    return this.request('getReportsBootstrap', params, allowCache);
   },
 
   async validateReferralCode(code, mobile, amount) {
@@ -302,20 +361,17 @@ const Api = {
   },
 
   async updateProfile(profileData) {
-    this.invalidateCache('getProfile');
-    this.invalidateCache('getMembershipStatus');
+    this.invalidateAccountCaches();
     return this.request('updateProfile', profileData, false);
   },
 
   async saveMembership(membershipPayload) {
-    this.invalidateCache('getProfile');
-    this.invalidateCache('getFamilyMembers');
-    this.invalidateCache('getMembershipStatus');
+    this.invalidateAccountCaches();
     return this.request('saveMembership', membershipPayload, false);
   },
 
   async getMembershipStatus(mobile) {
-    return this.request('getMembershipStatus', { mobile }, false);
+    return this.request('getMembershipStatus', { mobile }, true);
   },
 
   async getFamilyMembers(primaryMobile) {
@@ -323,16 +379,12 @@ const Api = {
   },
 
   async saveFamilyMember(memberPayload) {
-    this.invalidateCache('getFamilyMembers');
-    this.invalidateCache('getProfile');
-    this.invalidateCache('getMembershipStatus');
+    this.invalidateAccountCaches();
     return this.request('saveFamilyMember', memberPayload, false);
   },
 
   async deleteFamilyMember(payload) {
-    this.invalidateCache('getFamilyMembers');
-    this.invalidateCache('getProfile');
-    this.invalidateCache('getMembershipStatus');
+    this.invalidateAccountCaches();
     return this.request('deleteFamilyMember', payload, false);
   },
 
@@ -390,6 +442,7 @@ const Api = {
   },
 
   async createBooking(bookingData) {
+    this.invalidateCache('getReportsBootstrap');
     this.invalidateCache('getBookingsByPatient');
     this.invalidateCache('getReferralData');
     this.invalidateCache('getPendingHomeCollections');
@@ -411,6 +464,7 @@ const Api = {
   },
 
   async saveBookingPickupOtp(payload) {
+    this.invalidateCache('getReportsBootstrap');
     this.invalidateCache('getBookingsByPatient');
     this.invalidateCache('getBookingDetails');
     this.invalidateCache('getPendingHomeCollections');
@@ -422,7 +476,7 @@ const Api = {
   },
 
   async getBookingsByPatient(patientPhone) {
-    return this.request('getBookingsByPatient', { patientPhone }, false);
+    return this.request('getBookingsByPatient', { patientPhone }, true);
   },
 
   async getPaymentStatus(bookingId, paymentReference) {

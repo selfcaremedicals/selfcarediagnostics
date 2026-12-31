@@ -1,6 +1,6 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.0.5
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.1.0
  * Features:
  * 1. Pure Lab Desk Billing ONLY (Isolated from Customer & Home Collection navigation).
  * 2. Multi-Patient Collapsible Dropdown Queue + Per-Patient Select Checkbox + Select-to-Print.
@@ -59,11 +59,37 @@ const TechnicianApp = {
     'Selfcare Clinical Pathology (In-House)'
   ],
 
+  safeJsonParse(raw, fallback) {
+    if (!raw) return fallback;
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      return fallback;
+    }
+  },
+
+  getSupportWhatsAppNumber() {
+    const raw = (typeof Config !== 'undefined' && (Config.SUPPORT_WHATSAPP || Config.WHATSAPP_NUMBER || Config.ADMIN_WHATSAPP)) || '917010174890';
+    return String(raw).replace(/\D/g, '') || '917010174890';
+  },
+
+  getFormattedSupportPhone() {
+    const digits = this.getSupportWhatsAppNumber();
+    return digits.startsWith('91') && digits.length === 12 ? `+91 ${digits.slice(2)}` : `+${digits}`;
+  },
+
+  getRazorpayKeyId() {
+    const cfgKey = (typeof Config !== 'undefined' && (Config.RAZORPAY_KEY_ID || Config.RAZORPAY_KEY)) || '';
+    return String(cfgKey || '').trim() || 'rzp_live_Tq9S3sQhh5B3hW';
+  },
+
   clearCustomerSessionArtifacts() {
     try {
       const activeMobile = localStorage.getItem('selfcare_active_user') || '';
       if (activeMobile) {
         localStorage.removeItem(`selfcare_membership_${activeMobile}`);
+        localStorage.removeItem(`selfcare_profile_${activeMobile}`);
+        localStorage.removeItem(`selfcare_family_${activeMobile}`);
       }
       [
         'selfcare_active_user',
@@ -71,7 +97,9 @@ const TechnicianApp = {
         'selfcare_permanent_user',
         'selfcare_user_session',
         'selfcare_is_vip_member',
-        'selfcare_auth_token'
+        'selfcare_auth_token',
+        'selfcare_family_members',
+        'selfcare_membership'
       ].forEach(k => localStorage.removeItem(k));
       localStorage.setItem('selfcare_user_role', 'tech');
       localStorage.setItem('selfcare_tech_workspace', 'technician');
@@ -188,21 +216,11 @@ const TechnicianApp = {
       billRecord?.withoutLogoUrl ||
       '';
 
-    const sources = [];
-    try {
-      const hr = JSON.parse(localStorage.getItem('selfcare_health_records') || '[]');
-      if (Array.isArray(hr)) sources.push(...hr);
-    } catch (e) {}
-
-    try {
-      const rb = JSON.parse(localStorage.getItem('selfcare_recent_bookings') || '[]');
-      if (Array.isArray(rb)) sources.push(...rb);
-    } catch (e) {}
-
-    try {
-      const ab = JSON.parse(localStorage.getItem('selfcare_all_bookings') || '[]');
-      if (Array.isArray(ab)) sources.push(...ab);
-    } catch (e) {}
+    const sources = [
+      ...this.safeJsonParse(localStorage.getItem('selfcare_health_records'), []),
+      ...this.safeJsonParse(localStorage.getItem('selfcare_recent_bookings'), []),
+      ...this.safeJsonParse(localStorage.getItem('selfcare_all_bookings'), [])
+    ];
 
     const targetId = String(billRecord?.bookingId || '').trim().toUpperCase();
     const targetPhone = String(billRecord?.patientPhone || '').replace(/\D/g, '').slice(-10);
@@ -299,34 +317,18 @@ const TechnicianApp = {
             rec.withoutLogoUrl ||
             '';
 
-          const filesArr = rec.reportFiles || rec.healthRecords;
-          if (Array.isArray(filesArr)) {
-            filesArr.forEach(entry => {
-              const t = String(entry?.type || entry?.label || '').toLowerCase();
-              const u = String(entry?.url || '');
-              if (!u) return;
-              if (t.includes('unbranded') || t.includes('no')) {
-                urls.withoutLogoUrl = urls.withoutLogoUrl || u;
-              } else if (t.includes('branded') || t.includes('logo')) {
-                urls.withLogoUrl = urls.withLogoUrl || u;
-              }
-            });
-          }
-
-          try {
-            const existing = JSON.parse(localStorage.getItem('selfcare_health_records') || '[]');
-            const map = new Map();
-            existing.forEach(x => { if (x && (x.bookingId || x.BookingID)) map.set(x.bookingId || x.BookingID, x); });
-            map.set(billRecord.bookingId, {
-              ...(map.get(billRecord.bookingId) || {}),
-              bookingId: billRecord.bookingId,
-              patientName: billRecord.patientName,
-              patientPhone: billRecord.patientPhone,
-              brandedReportUrl: urls.withLogoUrl,
-              unbrandedReportUrl: urls.withoutLogoUrl
-            });
-            localStorage.setItem('selfcare_health_records', JSON.stringify(Array.from(map.values())));
-          } catch (e) {}
+          const existing = this.safeJsonParse(localStorage.getItem('selfcare_health_records'), []);
+          const map = new Map();
+          existing.forEach(x => { if (x && (x.bookingId || x.BookingID)) map.set(x.bookingId || x.BookingID, x); });
+          map.set(billRecord.bookingId, {
+            ...(map.get(billRecord.bookingId) || {}),
+            bookingId: billRecord.bookingId,
+            patientName: billRecord.patientName,
+            patientPhone: billRecord.patientPhone,
+            brandedReportUrl: urls.withLogoUrl,
+            unbrandedReportUrl: urls.withoutLogoUrl
+          });
+          localStorage.setItem('selfcare_health_records', JSON.stringify(Array.from(map.values())));
         }
       } catch (e) {}
     }
@@ -751,14 +753,11 @@ const TechnicianApp = {
   },
 
   loadWalletBalance() {
-    try {
-      const raw = localStorage.getItem(this.getWalletStorageKey());
-      if (raw !== null) {
-        const parsed = JSON.parse(raw);
-        this.walletBalance = Math.max(0, Number(typeof parsed === 'object' ? parsed.balance : parsed) || 0);
-        return;
-      }
-    } catch (e) {}
+    const parsed = this.safeJsonParse(localStorage.getItem(this.getWalletStorageKey()), null);
+    if (parsed !== null) {
+      this.walletBalance = Math.max(0, Number(typeof parsed === 'object' ? parsed.balance : parsed) || 0);
+      return;
+    }
     this.walletBalance = 0;
   },
 
@@ -931,12 +930,12 @@ const TechnicianApp = {
           bookingId: `WLT_${Date.now()}`,
           finalAmount: amount,
           patientName: this.currentTech?.name || 'Lab Staff',
-          patientPhone: String(this.currentTech?.branchPhone || '7010174890').replace(/\D/g, '').slice(-10)
+          patientPhone: this.getSupportWhatsAppNumber().slice(-10)
         });
 
         if (orderRes && orderRes.orderId) {
           const rzp = new Razorpay({
-            key: orderRes.keyId || (typeof Config !== 'undefined' && Config.RAZORPAY_KEY_ID) || 'rzp_live_Tq9S3sQhh5B3hW',
+            key: orderRes.keyId || this.getRazorpayKeyId(),
             amount: orderRes.amount,
             currency: orderRes.currency || 'INR',
             name: 'Selfcare Diagnostics',
@@ -968,21 +967,17 @@ const TechnicianApp = {
   },
 
   checkSessionAndAuth() {
-    let rawTech =
+    const rawTech =
       localStorage.getItem('selfcare_active_tech') ||
       localStorage.getItem('selfcare_active_technician') ||
       localStorage.getItem('selfcare_captain_session');
 
-    let parsed = null;
-    if (rawTech) {
-      try { parsed = JSON.parse(rawTech); } catch (e) { parsed = null; }
-    }
+    let parsed = rawTech ? this.safeJsonParse(rawTech, null) : null;
 
     let staffIdCandidate = parsed?.staffId || parsed?.id || parsed?.captainId || parsed?.UserID || '';
     if (!staffIdCandidate) {
       const token = localStorage.getItem('scd_session_token') || '';
-      let hint = null;
-      try { hint = JSON.parse(localStorage.getItem('scd_session_hint') || 'null'); } catch (e) {}
+      const hint = this.safeJsonParse(localStorage.getItem('scd_session_hint'), null);
       if (!token || String(hint?.accountType || '').toUpperCase() !== 'STAFF') {
         return false;
       }
@@ -995,33 +990,27 @@ const TechnicianApp = {
       parsed = { id: staffIdCandidate, staffId: staffIdCandidate, name: 'Mohamed Adamkani' };
     }
 
-    try {
-      const listA = JSON.parse(localStorage.getItem('selfcare_technicians') || '[]');
-      const listB = JSON.parse(localStorage.getItem('selfcare_admin_captains') || '[]');
-      const unifiedRoster = [...listA, ...listB];
-      if (unifiedRoster.length > 0) {
-        const matchedAdminRecord = unifiedRoster.find(
-          s => String(s.id || s.captainId || '').toLowerCase() === String(staffIdCandidate).toLowerCase()
-        );
-        if (matchedAdminRecord) {
-          parsed = {
-            ...parsed,
-            id: matchedAdminRecord.id || matchedAdminRecord.captainId,
-            staffId: matchedAdminRecord.id || matchedAdminRecord.captainId,
-            name: matchedAdminRecord.name || parsed?.name,
-            technicianName: matchedAdminRecord.name || parsed?.technicianName,
-            zone: matchedAdminRecord.zone || parsed?.zone,
-            branchPhone: matchedAdminRecord.phone || matchedAdminRecord.mobile || parsed?.branchPhone
-          };
-        }
+    const listA = this.safeJsonParse(localStorage.getItem('selfcare_technicians'), []);
+    const listB = this.safeJsonParse(localStorage.getItem('selfcare_admin_captains'), []);
+    const unifiedRoster = [...(Array.isArray(listA) ? listA : []), ...(Array.isArray(listB) ? listB : [])];
+    if (unifiedRoster.length > 0) {
+      const matchedAdminRecord = unifiedRoster.find(
+        s => String(s.id || s.captainId || '').toLowerCase() === String(staffIdCandidate).toLowerCase()
+      );
+      if (matchedAdminRecord) {
+        parsed = {
+          ...parsed,
+          id: matchedAdminRecord.id || matchedAdminRecord.captainId,
+          staffId: matchedAdminRecord.id || matchedAdminRecord.captainId,
+          name: matchedAdminRecord.name || parsed?.name,
+          technicianName: matchedAdminRecord.name || parsed?.technicianName,
+          zone: matchedAdminRecord.zone || parsed?.zone,
+          branchPhone: matchedAdminRecord.phone || matchedAdminRecord.mobile || parsed?.branchPhone
+        };
       }
-    } catch (e) {}
+    }
 
-    let prof = {};
-    try {
-      prof = JSON.parse(localStorage.getItem('selfcare_customer_profile') || '{}');
-    } catch (e) {}
-
+    const prof = this.safeJsonParse(localStorage.getItem('selfcare_customer_profile'), {});
     const activeUser = localStorage.getItem('selfcare_active_user') || '';
 
     let resolvedName =
@@ -1063,7 +1052,7 @@ const TechnicianApp = {
     const branchPhone =
       parsed?.branchPhone ||
       prof?.branchPhone ||
-      '+91 7010174890';
+      this.getFormattedSupportPhone();
 
     const branchGstin =
       parsed?.branchGstin ||
@@ -1100,22 +1089,13 @@ const TechnicianApp = {
         Auth.logout({ redirect: true });
         return;
       }
-      const activeMobile = localStorage.getItem('selfcare_active_user') || '';
-      if (activeMobile) {
-        localStorage.removeItem(`selfcare_membership_${activeMobile}`);
-      }
+      this.clearCustomerSessionArtifacts();
       [
         'selfcare_active_tech',
         'selfcare_active_technician',
         'selfcare_captain_session',
         'selfcare_tech_workspace',
-        'selfcare_active_user',
         'selfcare_user_role',
-        'selfcare_auth_token',
-        'selfcare_customer_profile',
-        'selfcare_permanent_user',
-        'selfcare_user_session',
-        'selfcare_is_vip_member',
         'scd_session_token',
         'scd_session_hint'
       ].forEach(k => localStorage.removeItem(k));
@@ -1318,8 +1298,8 @@ const TechnicianApp = {
         } catch (e) {}
       }
 
-      if (cachedTests.length === 0) cachedTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || localStorage.getItem('cache_tests') || '[]');
-      if (cachedPkgs.length === 0) cachedPkgs = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || localStorage.getItem('cache_packages') || '[]');
+      if (cachedTests.length === 0) cachedTests = this.safeJsonParse(localStorage.getItem('selfcare_tests_admin_db') || localStorage.getItem('cache_tests'), []);
+      if (cachedPkgs.length === 0) cachedPkgs = this.safeJsonParse(localStorage.getItem('selfcare_packages_admin_db') || localStorage.getItem('cache_packages'), []);
 
       if (cachedTests.length > 0 || cachedPkgs.length > 0) {
         this.catalogueList = [
@@ -1773,17 +1753,10 @@ const TechnicianApp = {
 
   collectMemberBillingHistory(mobile) {
     const historyByName = new Map();
-    const sources = [];
-
-    try {
-      const labBills = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
-      if (Array.isArray(labBills)) sources.push(...labBills);
-    } catch (e) {}
-
-    try {
-      const hcBills = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-      if (Array.isArray(hcBills)) sources.push(...hcBills);
-    } catch (e) {}
+    const sources = [
+      ...this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []),
+      ...this.safeJsonParse(localStorage.getItem('selfcare_bookings_db'), [])
+    ];
 
     sources.forEach((b) => {
       if (!b) return;
@@ -1901,43 +1874,33 @@ const TechnicianApp = {
       });
     };
 
-    try {
-      const rawProf = localStorage.getItem(`selfcare_profile_${mobile}`);
-      if (rawProf) {
-        const p = JSON.parse(rawProf);
-        pushUnique(p, 'Primary User');
-        if (Array.isArray(p.familyMembers)) {
-          p.familyMembers.forEach(fm => pushUnique(fm, fm.relation || 'Family Member'));
-        }
+    const p = this.safeJsonParse(localStorage.getItem(`selfcare_profile_${mobile}`), null);
+    if (p) {
+      pushUnique(p, 'Primary User');
+      if (Array.isArray(p.familyMembers)) {
+        p.familyMembers.forEach(fm => pushUnique(fm, fm.relation || 'Family Member'));
       }
-    } catch (e) {}
+    }
 
-    try {
-      const famRaw = localStorage.getItem(`selfcare_family_${mobile}`);
-      if (famRaw) {
-        const famArr = JSON.parse(famRaw);
-        if (Array.isArray(famArr)) {
-          famArr.forEach(fm => pushUnique(fm, fm.relation || 'Family Member'));
-        }
+    const famArr = this.safeJsonParse(localStorage.getItem(`selfcare_family_${mobile}`), []);
+    if (Array.isArray(famArr)) {
+      famArr.forEach(fm => pushUnique(fm, fm.relation || 'Family Member'));
+    }
+
+    const labBills = this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []);
+    labBills.forEach(b => {
+      const bPhone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
+      if (bPhone === mobile) {
+        pushUnique({
+          name: b.patientName,
+          salutation: b.salutation,
+          dob: b.dob,
+          age: b.patientAge,
+          gender: b.patientGender,
+          email: b.patientEmail
+        }, members.length === 0 ? 'Primary User' : 'Previous Patient');
       }
-    } catch (e) {}
-
-    try {
-      const labBills = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
-      labBills.forEach(b => {
-        const bPhone = String(b.patientPhone || '').replace(/\D/g, '').slice(-10);
-        if (bPhone === mobile) {
-          pushUnique({
-            name: b.patientName,
-            salutation: b.salutation,
-            dob: b.dob,
-            age: b.patientAge,
-            gender: b.patientGender,
-            email: b.patientEmail
-          }, members.length === 0 ? 'Primary User' : 'Previous Patient');
-        }
-      });
-    } catch (e) {}
+    });
 
     return members;
   },
@@ -1979,13 +1942,11 @@ const TechnicianApp = {
 
         const cloudBookings = histRes?.bookings || histRes?.data?.bookings || (Array.isArray(histRes?.data) ? histRes.data : []);
         if (Array.isArray(cloudBookings) && cloudBookings.length > 0) {
-          try {
-            const existingHc = JSON.parse(localStorage.getItem('selfcare_bookings_db') || '[]');
-            const map = new Map();
-            existingHc.forEach(x => { if (x && x.bookingId) map.set(x.bookingId, x); });
-            cloudBookings.forEach(x => { if (x && (x.bookingId || x.BookingID)) map.set(x.bookingId || x.BookingID, x); });
-            localStorage.setItem('selfcare_bookings_db', JSON.stringify(Array.from(map.values())));
-          } catch (e) {}
+          const existingHc = this.safeJsonParse(localStorage.getItem('selfcare_bookings_db'), []);
+          const map = new Map();
+          existingHc.forEach(x => { if (x && x.bookingId) map.set(x.bookingId, x); });
+          cloudBookings.forEach(x => { if (x && (x.bookingId || x.BookingID)) map.set(x.bookingId || x.BookingID, x); });
+          localStorage.setItem('selfcare_bookings_db', JSON.stringify(Array.from(map.values())));
         }
 
         const u = profRes?.data || profRes?.profile || profRes?.user;
@@ -2059,12 +2020,10 @@ const TechnicianApp = {
   },
 
   loadDoctorDirectory() {
-    try {
-      const stored = JSON.parse(localStorage.getItem('selfcare_doctor_directory') || '[]');
-      if (Array.isArray(stored) && stored.length > 0) {
-        this.doctorList = Array.from(new Set([...this.doctorList, ...stored]));
-      }
-    } catch (e) {}
+    const stored = this.safeJsonParse(localStorage.getItem('selfcare_doctor_directory'), []);
+    if (Array.isArray(stored) && stored.length > 0) {
+      this.doctorList = Array.from(new Set([...this.doctorList, ...stored]));
+    }
   },
 
   showDoctorDropdown() {
@@ -2279,7 +2238,7 @@ const TechnicianApp = {
   buildPaymentLinkWhatsAppMessage(data, payUrl) {
     const branchName = data.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
     const branchAddress = data.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
-    const branchPhone = data.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
+    const branchPhone = data.branchPhone || this.currentTech?.branchPhone || this.getFormattedSupportPhone();
     const testNames = (data.itemsSnapshot || this.inPageCart || []).map(i => i.name).join(', ') || 'Diagnostic Lab Tests';
     const liveAge = data.dob ? this.calculateAgeFromDob(data.dob) : data.age;
 
@@ -2509,16 +2468,9 @@ const TechnicianApp = {
     const normDob = this.normalizeDobForDateInput(data.dob || '');
     const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
 
-    let existingProfile = null;
-    try {
-      existingProfile = JSON.parse(localStorage.getItem(`selfcare_profile_${mobile}`) || 'null');
-    } catch (e) {}
-
-    let familyList = [];
-    try {
-      const famRaw = JSON.parse(localStorage.getItem(`selfcare_family_${mobile}`) || '[]');
-      if (Array.isArray(famRaw)) familyList = famRaw;
-    } catch (e) {}
+    const existingProfile = this.safeJsonParse(localStorage.getItem(`selfcare_profile_${mobile}`), null);
+    const familyList = this.safeJsonParse(localStorage.getItem(`selfcare_family_${mobile}`), []);
+    const safeFamily = Array.isArray(familyList) ? familyList : [];
 
     const primaryNameNorm = String(existingProfile?.name || existingProfile?.FullName || '').trim().toLowerCase();
     const currentNameNorm = String(data.rawName || '').trim().toLowerCase();
@@ -2534,7 +2486,7 @@ const TechnicianApp = {
         gender: data.gender,
         email: data.email || '',
         membership: existingProfile?.membership || 'Regular',
-        familyMembers: familyList
+        familyMembers: safeFamily
       };
       localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(primaryRecord));
       return { targetSheet: 'customers', memberId: primaryRecord.id };
@@ -2550,16 +2502,16 @@ const TechnicianApp = {
         age: liveAge,
         gender: data.gender,
         email: data.email || existingProfile.email || '',
-        familyMembers: familyList
+        familyMembers: safeFamily
       };
       localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(updatedPrimary));
       return { targetSheet: 'customers', memberId: updatedPrimary.id || `SCD_CUST_${mobile.slice(-6)}` };
     }
 
-    const famIdx = familyList.findIndex(fm => String(fm?.name || '').trim().toLowerCase() === currentNameNorm);
+    const famIdx = safeFamily.findIndex(fm => String(fm?.name || '').trim().toLowerCase() === currentNameNorm);
     const memberId = famIdx >= 0
-      ? (familyList[famIdx].memberId || familyList[famIdx].id || `FAM_${mobile.slice(-4)}_${famIdx + 1}`)
-      : `FAM_${mobile.slice(-4)}_${familyList.length + 1}`;
+      ? (safeFamily[famIdx].memberId || safeFamily[famIdx].id || `FAM_${mobile.slice(-4)}_${famIdx + 1}`)
+      : `FAM_${mobile.slice(-4)}_${safeFamily.length + 1}`;
 
     const famRecord = {
       id: memberId,
@@ -2567,18 +2519,18 @@ const TechnicianApp = {
       parentMobile: mobile,
       name: data.rawName,
       salutation: data.salutation,
-      relation: famIdx >= 0 ? (familyList[famIdx].relation || 'Family Member') : 'Family Member',
-      dob: normDob || (famIdx >= 0 ? familyList[famIdx].dob || '' : ''),
+      relation: famIdx >= 0 ? (safeFamily[famIdx].relation || 'Family Member') : 'Family Member',
+      dob: normDob || (famIdx >= 0 ? safeFamily[famIdx].dob || '' : ''),
       age: liveAge,
       gender: data.gender,
-      email: data.email || (famIdx >= 0 ? familyList[famIdx].email || '' : '')
+      email: data.email || (famIdx >= 0 ? safeFamily[famIdx].email || '' : '')
     };
 
-    if (famIdx >= 0) familyList[famIdx] = { ...familyList[famIdx], ...famRecord };
-    else familyList.push(famRecord);
+    if (famIdx >= 0) safeFamily[famIdx] = { ...safeFamily[famIdx], ...famRecord };
+    else safeFamily.push(famRecord);
 
-    localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(familyList));
-    localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify({ ...existingProfile, familyMembers: familyList }));
+    localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(safeFamily));
+    localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify({ ...existingProfile, familyMembers: safeFamily }));
     return { targetSheet: 'familyMembers', memberId };
   },
 
@@ -2635,7 +2587,7 @@ const TechnicianApp = {
     const branchName = data.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
     const branchId = data.branchId || this.currentTech?.branchId || 'VETTUVANKENI_BRANCH';
     const branchAddress = data.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
-    const branchPhone = data.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
+    const branchPhone = data.branchPhone || this.currentTech?.branchPhone || this.getFormattedSupportPhone();
     const branchGstin = data.branchGstin || this.currentTech?.branchGstin || 'Verified';
     const docName = data.doctor || data.referringDoctor || 'Self';
     const todayLocalYmd = this.getLocalYmd(new Date());
@@ -2708,7 +2660,7 @@ const TechnicianApp = {
     });
 
     try {
-      const db = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
+      const db = this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []);
       db.unshift(bookingRecord);
       localStorage.setItem(this.LAB_BILLS_STORAGE_KEY, JSON.stringify(db));
       localStorage.setItem('selfcare_last_generated_receipt', JSON.stringify(bookingRecord));
@@ -2744,7 +2696,7 @@ const TechnicianApp = {
     if (driveUrl) {
       bookingRecord.receiptDriveUrl = driveUrl;
       try {
-        const updatedDb = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]').map(item =>
+        const updatedDb = this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []).map(item =>
           item.bookingId === bookingRecord.bookingId ? { ...item, receiptDriveUrl: driveUrl } : item
         );
         localStorage.setItem(this.LAB_BILLS_STORAGE_KEY, JSON.stringify(updatedDb));
@@ -2813,7 +2765,7 @@ const TechnicianApp = {
 
     const branchName = b.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
     const branchAddress = b.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
-    const branchPhone = b.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
+    const branchPhone = b.branchPhone || this.currentTech?.branchPhone || this.getFormattedSupportPhone();
     const branchGstin = b.branchGstin || this.currentTech?.branchGstin || 'Verified';
 
     document.getElementById('rec-bill-id').textContent = b.bookingId;
@@ -2849,7 +2801,6 @@ const TechnicianApp = {
 
     (b.items || []).forEach((item, idx) => {
       const name = item.name || item.TestName || item.PackageName || 'Diagnostic Item';
-
       rowsHtml += `
         <tr>
           <td style="text-align:center;">${idx + 1}</td>
@@ -2951,7 +2902,7 @@ const TechnicianApp = {
 
     const branchText = b.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
     const branchAddress = b.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
-    const branchPhone = b.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
+    const branchPhone = b.branchPhone || this.currentTech?.branchPhone || this.getFormattedSupportPhone();
     const branchGstin = b.branchGstin || this.currentTech?.branchGstin || 'Verified';
 
     const formatRs = (amt) => `Rs. ${Number(amt || 0).toLocaleString('en-IN')}`;
@@ -3310,7 +3261,7 @@ const TechnicianApp = {
     const trackUrl = `https://selfcarediagnostics.in/pdf.html?bookingId=${b.bookingId}`;
     const branchName = b.branchName || this.currentTech?.branchName || 'Vettuvankeni Branch';
     const branchAddress = b.branchAddress || this.currentTech?.branchAddress || 'Masjid Street, 4th Main Road, Mahatma Gandhi Nagar, Vettuvankeni, ECR, Chennai - 600115';
-    const branchPhone = b.branchPhone || this.currentTech?.branchPhone || '+91 7010174890';
+    const branchPhone = b.branchPhone || this.currentTech?.branchPhone || this.getFormattedSupportPhone();
     const itemsList = (b.items || []).map(i => `• ${i.name} (Rs. ${i.price})`).join('\n');
     const liveAge = this.getLiveAgeForBill(b);
 
@@ -3415,11 +3366,7 @@ const TechnicianApp = {
     const container = document.getElementById('previous-bills-container');
     if (!container) return;
 
-    let allLabBills = [];
-    try {
-      allLabBills = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
-    } catch (e) {}
-
+    const allLabBills = this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []);
     const from = fromDate || document.getElementById('history-from-date')?.value || '';
     const to = toDate || document.getElementById('history-to-date')?.value || from;
 
@@ -3446,22 +3393,22 @@ const TechnicianApp = {
     container.innerHTML = filtered.map(b => `
       <div class="past-bill-card">
         <div class="past-bill-head">
-          <strong>${b.bookingId}</strong>
+          <strong>${Utils.escapeHtml(b.bookingId)}</strong>
           <span class="past-bill-amt">${Utils.formatCurrency(b.finalAmount)}</span>
         </div>
         <div class="past-bill-meta">
-          <span>${Utils.escapeHtml(b.patientName)} (+91 ${b.patientPhone})</span> •
+          <span>${Utils.escapeHtml(b.patientName)} (+91 ${Utils.escapeHtml(b.patientPhone)})</span> •
           <span>${Utils.escapeHtml(b.referringDoctor || 'Self')}</span>
           <span style="float:right; font-size:10px; color:#6B7280;">${new Date(b.createdAt || b.date).toLocaleDateString('en-GB')}</span>
         </div>
         <div class="past-bill-actions-grid">
-          <button type="button" class="btn-view-receipt-mini btn-mini-dark" onclick="TechnicianApp.openPastBillReceipt('${b.bookingId}')">
+          <button type="button" class="btn-view-receipt-mini btn-mini-dark" onclick="TechnicianApp.openPastBillReceipt('${Utils.escapeHtml(b.bookingId)}')">
             View PDF
           </button>
-          <button type="button" class="btn-view-receipt-mini btn-mini-print" onclick="TechnicianApp.openPastBillPrintReport('${b.bookingId}')">
+          <button type="button" class="btn-view-receipt-mini btn-mini-print" onclick="TechnicianApp.openPastBillPrintReport('${Utils.escapeHtml(b.bookingId)}')">
             Print Report
           </button>
-          <button type="button" class="btn-view-receipt-mini" onclick="TechnicianApp.sharePastBillWhatsApp('${b.bookingId}')">
+          <button type="button" class="btn-view-receipt-mini" onclick="TechnicianApp.sharePastBillWhatsApp('${Utils.escapeHtml(b.bookingId)}')">
             Share PDF
           </button>
         </div>
@@ -3470,7 +3417,7 @@ const TechnicianApp = {
   },
 
   openPastBillReceipt(bookingId) {
-    const all = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
+    const all = this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []);
     const b = all.find(item => item.bookingId === bookingId);
     if (b) {
       this.lastGeneratedBooking = b;
@@ -3482,7 +3429,7 @@ const TechnicianApp = {
   },
 
   async openPastBillPrintReport(bookingId) {
-    const all = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
+    const all = this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []);
     const b = all.find(item => item.bookingId === bookingId);
     if (b) {
       this.lastGeneratedBooking = b;
@@ -3491,7 +3438,7 @@ const TechnicianApp = {
   },
 
   async sharePastBillWhatsApp(bookingId) {
-    const all = JSON.parse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY) || '[]');
+    const all = this.safeJsonParse(localStorage.getItem(this.LAB_BILLS_STORAGE_KEY), []);
     const b = all.find(item => item.bookingId === bookingId);
     if (b) {
       this.lastGeneratedBooking = b;

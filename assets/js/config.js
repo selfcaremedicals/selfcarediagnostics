@@ -1,16 +1,18 @@
 /* file: assets/js/config.js */
 /**
- * Selfcare Diagnostics - Frontend Configuration (config.js) v8.3.1 (Direct GAS Edition)
+ * Selfcare Diagnostics - Frontend Configuration (config.js) v8.3.2 (Direct GAS Edition)
  */
 
 const Config = {
-  APP_VERSION: '8.3.1',
-  CACHE_VERSION: 'selfcare-cache-v8.3.1',
+  APP_VERSION: '8.3.2',
+  CACHE_VERSION: 'selfcare-cache-v8.3.2',
+  APP_BASE_URL: 'https://selfcarediagnostics.in',
+  SUPPORT_PHONE: '917010174890',
 
   // Razorpay Live Key ID
   RAZORPAY_KEY_ID: 'rzp_live_Tq9S3sQhh5B3hW',
 
-  // Direct Google Apps Script Web App URL (Cloudflare removed)
+  // Direct Google Apps Script Web App URL
   API_GATEWAY_URL: '',
   GAS_WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbwHZxUVCks3RIOyPe_3YM1Y6zrdUNhbYgGCXDUXk-La3Zy9SrJrITHcsbQZVHmHimUggQ/exec',
 

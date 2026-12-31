@@ -1,6 +1,6 @@
 /* file: assets/js/offline-sync.js */
 /**
- * Selfcare Diagnostics - Real-Time Offline Synchronization v6.0.0
+ * Selfcare Diagnostics - Real-Time Offline Synchronization v6.0.1
  * Instant 0ms Local-First load with deduplicated background Google Sheets sync.
  * Auto-sanitizes TestID and PackageID to prevent IndexedDB keyPath errors.
  */
@@ -22,8 +22,11 @@ const OfflineSync = {
   _extractArray(res, fieldName) {
     if (Array.isArray(res)) return res;
     if (!res || typeof res !== 'object') return [];
-    if (Array.isArray(res.data)) return res.data;
     if (Array.isArray(res[fieldName])) return res[fieldName];
+    if (Array.isArray(res.data)) return res.data;
+    if (res.data && typeof res.data === 'object') {
+      if (Array.isArray(res.data[fieldName])) return res.data[fieldName];
+    }
     if (Array.isArray(res.result)) return res.result;
     return [];
   },
@@ -34,6 +37,7 @@ const OfflineSync = {
 
     const task = (async () => {
       try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
         if (!force && !(await this.shouldSync('tests', 0.5))) return null;
         if (typeof Api === 'undefined' || typeof Api.getTests !== 'function') return null;
 
@@ -41,8 +45,13 @@ const OfflineSync = {
         const rawTests = this._extractArray(res, 'tests');
         if (rawTests.length === 0) return null;
 
+        const seenIds = new Set();
         const tests = rawTests.map((t, idx) => {
-          const tid = String(t.TestID || t.TestCode || t.id || ('T' + String(idx + 1).padStart(4, '0'))).trim();
+          let tid = String(t.TestID || t.TestCode || t.id || ('T' + String(idx + 1).padStart(4, '0'))).trim();
+          if (!tid || seenIds.has(tid.toUpperCase())) {
+            tid = `${tid || 'T'}_${idx + 1}`;
+          }
+          seenIds.add(tid.toUpperCase());
           return {
             ...t,
             TestID: tid,
@@ -74,6 +83,7 @@ const OfflineSync = {
 
     const task = (async () => {
       try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
         if (!force && !(await this.shouldSync('packages', 0.5))) return null;
         if (typeof Api === 'undefined' || typeof Api.getPackages !== 'function') return null;
 
@@ -81,8 +91,13 @@ const OfflineSync = {
         const rawPackages = this._extractArray(res, 'packages');
         if (rawPackages.length === 0) return null;
 
+        const seenIds = new Set();
         const packages = rawPackages.map((p, idx) => {
-          const pid = String(p.PackageID || p.PackageCode || p.id || ('PKG' + String(idx + 1).padStart(3, '0'))).trim();
+          let pid = String(p.PackageID || p.PackageCode || p.id || ('PKG' + String(idx + 1).padStart(3, '0'))).trim();
+          if (!pid || seenIds.has(pid.toUpperCase())) {
+            pid = `${pid || 'PKG'}_${idx + 1}`;
+          }
+          seenIds.add(pid.toUpperCase());
           return {
             ...p,
             PackageID: pid,

@@ -1,6 +1,6 @@
 /* file: assets/js/membership.js */
 /**
- * Selfcare Diagnostics - VIP Membership & Razorpay Controller v2.3.0
+ * Selfcare Diagnostics - VIP Membership & Razorpay Controller v2.3.1
  * - Annual CarePass VIP price: ₹99 / person / year
  * - Robust session & mobile resolution (matches profile.js)
  * - Hydrates name, mobile & membership from Auth session + getProfile + getMembershipStatus
@@ -20,6 +20,23 @@ const MembershipPage = {
     if (!mobile) return '';
     const digits = String(mobile).replace(/\D/g, '');
     return digits.length >= 10 ? digits.slice(-10) : '';
+  },
+
+  safeEscape(str) {
+    if (typeof Utils !== 'undefined' && typeof Utils.escapeHtml === 'function') {
+      return Utils.escapeHtml(str);
+    }
+    return String(str || '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+    }[m]));
+  },
+
+  notify(msg, type = 'info') {
+    if (typeof Utils !== 'undefined' && typeof Utils.showToast === 'function') {
+      Utils.showToast(msg, type);
+    } else {
+      console.log(`[Membership:${type}]`, msg);
+    }
   },
 
   isActiveMembershipStatus(status) {
@@ -198,8 +215,11 @@ const MembershipPage = {
   },
 
   checkExistingMembership() {
+    const isFamilyScope = (typeof Auth !== 'undefined' && typeof Auth.isFamilyAccount === 'function')
+      ? Auth.isFamilyAccount()
+      : false;
     const activeMobile = this.currentUser.mobile;
-    if (activeMobile) {
+    if (!isFamilyScope && activeMobile) {
       const raw = localStorage.getItem(`selfcare_membership_${activeMobile}`) || localStorage.getItem('selfcare_membership');
       if (raw) {
         try {
@@ -349,10 +369,8 @@ const MembershipPage = {
     const container = document.getElementById('primary-user-container');
     if (!container) return;
 
-    const safeName = (typeof Utils !== 'undefined' && Utils.escapeHtml)
-      ? Utils.escapeHtml(this.currentUser.name)
-      : this.currentUser.name;
-    const displayMobile = this.currentUser.mobile ? '+91 ' + this.currentUser.mobile : 'Active Account';
+    const safeName = this.safeEscape(this.currentUser.name);
+    const displayMobile = this.currentUser.mobile ? '+91 ' + this.safeEscape(this.currentUser.mobile) : 'Active Account';
 
     if (this.isPrimaryVip) {
       const validLine = this.primaryExpiry
@@ -374,9 +392,9 @@ const MembershipPage = {
       `;
     } else {
       container.innerHTML = `
-        <div class="member-select-row ${this.isPrimarySelected ? 'selected' : ''}" onclick="MembershipPage.togglePrimarySelect()">
-          <label class="custom-checkbox" onclick="event.stopPropagation()">
-            <input type="checkbox" id="chk_primary" ${this.isPrimarySelected ? 'checked' : ''} onchange="MembershipPage.togglePrimarySelect()">
+        <div class="member-select-row ${this.isPrimarySelected ? 'selected' : ''}" id="primary-select-row">
+          <label class="custom-checkbox">
+            <input type="checkbox" id="chk_primary" ${this.isPrimarySelected ? 'checked' : ''}>
             <span class="checkmark"></span>
           </label>
           <div class="member-row-info">
@@ -389,6 +407,11 @@ const MembershipPage = {
           <div class="row-price">₹${this.PER_HEAD_PRICE}</div>
         </div>
       `;
+      container.querySelector('#primary-select-row')?.addEventListener('click', () => this.togglePrimarySelect());
+      container.querySelector('#chk_primary')?.addEventListener('change', (e) => {
+        e.stopPropagation();
+        this.togglePrimarySelect();
+      });
     }
   },
 
@@ -412,12 +435,12 @@ const MembershipPage = {
       return;
     }
 
-    container.innerHTML = this.familyMembers.map((m) => {
+    container.innerHTML = this.familyMembers.map((m, idx) => {
       const isVip = this.isMemberVipActive(m);
       const isSelected = this.selectedMemberIds.has(m.id);
-      const safeName = (typeof Utils !== 'undefined' && Utils.escapeHtml) ? Utils.escapeHtml(m.name) : m.name;
-      const relationUpper = String(m.relation || 'Member').toUpperCase();
-      const memberSub = `${m.age ? m.age + ' Yrs • ' : ''}${m.mobile ? '+91 ' + m.mobile : 'Same address'}`;
+      const safeName = this.safeEscape(m.name);
+      const relationUpper = this.safeEscape(String(m.relation || 'Member').toUpperCase());
+      const memberSub = `${m.age ? this.safeEscape(m.age) + ' Yrs • ' : ''}${m.mobile ? '+91 ' + this.safeEscape(m.mobile) : 'Same address'}`;
 
       if (isVip) {
         const validLine = m.expiryDate
@@ -440,9 +463,9 @@ const MembershipPage = {
       }
 
       return `
-        <div class="member-select-row ${isSelected ? 'selected' : ''}" onclick="MembershipPage.toggleFamilySelect('${m.id}')">
-          <label class="custom-checkbox" onclick="event.stopPropagation()">
-            <input type="checkbox" id="chk_${m.id}" ${isSelected ? 'checked' : ''} onchange="MembershipPage.toggleFamilySelect('${m.id}')">
+        <div class="member-select-row ${isSelected ? 'selected' : ''}" data-fam-idx="${idx}">
+          <label class="custom-checkbox">
+            <input type="checkbox" id="chk_${this.safeEscape(m.id)}" ${isSelected ? 'checked' : ''}>
             <span class="checkmark"></span>
           </label>
           <div class="member-row-info">
@@ -456,13 +479,21 @@ const MembershipPage = {
         </div>
       `;
     }).join('');
+
+    container.querySelectorAll('[data-fam-idx]').forEach(row => {
+      const m = this.familyMembers[Number(row.getAttribute('data-fam-idx'))];
+      if (!m) return;
+      row.addEventListener('click', () => this.toggleFamilySelect(m.id));
+      row.querySelector('input[type="checkbox"]')?.addEventListener('change', (e) => {
+        e.stopPropagation();
+        this.toggleFamilySelect(m.id);
+      });
+    });
   },
 
   toggleFamilySelect(memberId) {
     const member = this.familyMembers.find((m) => m.id === memberId);
-    if (member && this.isMemberVipActive(member)) {
-      return;
-    }
+    if (member && this.isMemberVipActive(member)) return;
 
     if (this.selectedMemberIds.has(memberId)) {
       this.selectedMemberIds.delete(memberId);
@@ -516,8 +547,13 @@ const MembershipPage = {
   async initiatePayment() {
     const activeMobile = this.currentUser.mobile;
     if (!activeMobile || activeMobile.length !== 10) {
-      alert('Please log in with a valid 10-digit mobile number to purchase VIP Membership.');
+      this.notify('Please log in with a valid 10-digit mobile number to purchase VIP Membership.', 'error');
       window.location.href = 'login.html';
+      return;
+    }
+
+    if (typeof Razorpay === 'undefined') {
+      this.notify('Razorpay payment gateway failed to load. Please retry.', 'error');
       return;
     }
 
@@ -526,7 +562,7 @@ const MembershipPage = {
     const totalAmount = totalMembers * this.PER_HEAD_PRICE;
 
     if (totalMembers === 0) {
-      alert('Please select at least one member to activate VIP.');
+      this.notify('Please select at least one member to activate VIP.', 'error');
       return;
     }
 
@@ -586,7 +622,7 @@ const MembershipPage = {
 
       const rzp = new Razorpay(options);
       rzp.on('payment.failed', function(response) {
-        alert(`Payment Incomplete: ${response.error.description || 'Transaction was not completed.'}`);
+        MembershipPage.notify(`Payment Incomplete: ${response.error?.description || 'Transaction was not completed.'}`, 'error');
         if (payBtn) {
           payBtn.disabled = false;
           payBtn.innerHTML = originalBtnContent;
@@ -596,7 +632,7 @@ const MembershipPage = {
       rzp.open();
     } catch (err) {
       console.error(err);
-      alert(err.message || 'Payment could not be initialized.');
+      this.notify(err.message || 'Payment could not be initialized.', 'error');
       if (payBtn) {
         payBtn.disabled = false;
         payBtn.innerHTML = originalBtnContent;
@@ -610,6 +646,7 @@ const MembershipPage = {
     const expiry = new Date();
     expiry.setFullYear(today.getFullYear() + 1);
     const selectedFamilyIds = coveredFamily.map((f) => f.id);
+    const paymentId = razorpayResponse?.razorpay_payment_id || ('PAY_' + Date.now());
 
     if (primaryIncluded) {
       this.isPrimaryVip = true;
@@ -623,7 +660,7 @@ const MembershipPage = {
         plan: 'CarePass 1 Year VIP',
         perHeadPrice: this.PER_HEAD_PRICE,
         amount,
-        paymentId: razorpayResponse.razorpay_payment_id || ('PAY_' + Date.now()),
+        paymentId,
         startDate: today.toISOString(),
         expiryDate: expiry.toISOString()
       };
@@ -652,10 +689,10 @@ const MembershipPage = {
 
     if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
       try {
-        await Api.request('saveMembership', {
+        const res = await Api.request('saveMembership', {
           mobile: activeMobile,
           primaryUserId: this.currentUser.userId,
-          paymentId: razorpayResponse.razorpay_payment_id || ('PAY_' + Date.now()),
+          paymentId,
           amount,
           perHeadPrice: this.PER_HEAD_PRICE,
           expiryDate: expiry.toISOString(),
@@ -663,8 +700,12 @@ const MembershipPage = {
           familyMemberIds: JSON.stringify(selectedFamilyIds),
           familyMembers: JSON.stringify(coveredFamily)
         }, false);
+        if (res && res.status === 'error') {
+          this.notify(res.message || 'Membership saved locally; backend sync pending.', 'error');
+        }
       } catch (err) {
         console.warn('Backend sync warning:', err);
+        this.notify('Membership saved locally; backend sync pending.', 'info');
       }
     }
 
@@ -689,15 +730,19 @@ const MembershipPage = {
             Congratulations! VIP Crown status is now active across all member accounts.
           </p>
           <div style="background:#F0FDF4; border:1px solid #86EFAC; border-radius:10px; padding:10px; font-size:12px; color:#15803D; margin-bottom:20px; font-weight:600;">
-            ✔ Valid till: ${formattedDate}
+            ✔ Valid till: ${this.safeEscape(formattedDate)}
           </div>
-          <button onclick="document.getElementById('vip-success-modal').remove(); window.location.reload();" style="width:100%; background:linear-gradient(135deg, #078866, #045D49); color:#fff; border:none; padding:13px; border-radius:12px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 12px rgba(7,136,102,0.3);">
+          <button id="vip-success-done-btn" style="width:100%; background:linear-gradient(135deg, #078866, #045D49); color:#fff; border:none; padding:13px; border-radius:12px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 12px rgba(7,136,102,0.3);">
             Done &amp; View Status
           </button>
         </div>
       </div>
     `;
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+    document.getElementById('vip-success-done-btn')?.addEventListener('click', () => {
+      document.getElementById('vip-success-modal')?.remove();
+      window.location.reload();
+    });
   },
 
   toggleAddMemberModal(show) {
@@ -712,10 +757,11 @@ const MembershipPage = {
     const mobile = this.cleanMobile(document.getElementById('quick-mobile').value);
 
     if (!name) {
-      alert('Please enter member name');
+      this.notify('Please enter member name', 'error');
       return;
     }
 
+    const activeMobile = this.currentUser.mobile;
     const newMember = {
       id: 'FAM_' + Date.now(),
       name,
@@ -725,17 +771,9 @@ const MembershipPage = {
       membership: 'Regular'
     };
 
-    this.familyMembers.push(newMember);
-    this.selectedMemberIds.add(newMember.id);
-
-    const activeMobile = this.currentUser.mobile;
-    const serialized = JSON.stringify(this.familyMembers);
-    localStorage.setItem('selfcare_family_members', serialized);
-    if (activeMobile) localStorage.setItem(`selfcare_family_${activeMobile}`, serialized);
-
     if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function' && activeMobile) {
       try {
-        Api.request('saveFamilyMember', {
+        const res = await Api.request('saveFamilyMember', {
           primaryMobile: activeMobile,
           primaryUserId: this.currentUser.userId,
           primaryUserName: this.currentUser.name,
@@ -746,12 +784,27 @@ const MembershipPage = {
           mobile: newMember.mobile,
           membership: 'Regular'
         }, false);
-      } catch (e) {}
+        if (res && res.status === 'error') {
+          this.notify(res.message || 'Could not add family member.', 'error');
+          return;
+        }
+      } catch (err) {
+        this.notify(err.message || 'Could not sync family member.', 'error');
+        return;
+      }
     }
+
+    this.familyMembers.push(newMember);
+    this.selectedMemberIds.add(newMember.id);
+
+    const serialized = JSON.stringify(this.familyMembers);
+    localStorage.setItem('selfcare_family_members', serialized);
+    if (activeMobile) localStorage.setItem(`selfcare_family_${activeMobile}`, serialized);
 
     this.toggleAddMemberModal(false);
     this.renderFamilyOptions();
     this.calculateTotal();
+    this.notify(`${name} added to family members ✓`, 'success');
   }
 };
 

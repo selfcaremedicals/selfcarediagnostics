@@ -1,6 +1,6 @@
 /* file: assets/js/bookings.js */
 /**
- * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.3
+ * Selfcare Diagnostics - Direct Family & Patient Booking Tracker Engine v9.3.4
  */
 
 const BookingsPage = {
@@ -112,7 +112,7 @@ const BookingsPage = {
     if (typeof Utils !== 'undefined' && Utils.showToast) {
       Utils.showToast(msg, type);
     } else {
-      alert(msg);
+      console.log(`[Bookings:${type}]`, msg);
     }
   },
 
@@ -424,7 +424,8 @@ const BookingsPage = {
     const body = document.getElementById('notif-list-body');
     if (!modal || !body) return;
 
-    const shouldOpen = forceState !== null ? forceState : (modal.style.display === 'none');
+    const isOpen = modal.style.display === 'flex';
+    const shouldOpen = forceState !== null ? Boolean(forceState) : !isOpen;
     modal.style.display = shouldOpen ? 'flex' : 'none';
 
     if (shouldOpen) {
@@ -1024,13 +1025,6 @@ const BookingsPage = {
         : (liveBookings?.bookings || liveBookings?.data?.bookings || liveBookings?.data || null);
 
       if (Array.isArray(rawList)) {
-        [
-          'selfcare_bookings_db',
-          'selfcare_all_bookings',
-          'selfcare_customer_bookings',
-          'selfcare_recent_bookings'
-        ].forEach(k => localStorage.removeItem(k));
-
         const seenBase = new Map();
         rawList.forEach(b => {
           if (!b || !b.bookingId) return;
@@ -1488,7 +1482,7 @@ const BookingsPage = {
             <strong><span>➕</span> Want to add more tests to this visit?</strong>
             <span>100% Free Doorstep Collection Fee (Clubbed Visit)</span>
           </div>
-          <button type="button" class="add-tests-banner-btn" onclick="BookingsPage.goToAddTests('${booking.bookingId}')">
+          <button type="button" class="add-tests-banner-btn" onclick="BookingsPage.goToAddTests('${this.safeEscape(booking.bookingId)}')">
             <span>➕</span> Add Tests
           </button>
         </div>
@@ -1642,7 +1636,7 @@ const BookingsPage = {
       return;
     }
 
-    const baseBookingId = this._parentBookingId || this.getBaseBookingId(booking.bookingId);
+    const baseBookingId = booking._parentBookingId || this.getBaseBookingId(booking.bookingId);
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
     const rawItems = this.getPatientItemsForBooking(booking);
     const pId = activePatient ? activePatient.id : (booking.patientId || 'self');
@@ -1730,6 +1724,7 @@ const BookingsPage = {
   },
 
   openWhatsAppSupport() {
+    const phone = (typeof Config !== 'undefined' && Config.SUPPORT_PHONE) ? Config.SUPPORT_PHONE : '917010174890';
     const booking = this.currentActiveBooking || {};
     const bId = booking._displayBookingId || this.getBaseBookingId(booking.bookingId) || 'My Booking';
     const activePatient = this.patientsList[this.selectedPatientIndex] || this.patientsList[0];
@@ -1737,7 +1732,7 @@ const BookingsPage = {
     const slot = this.resolveCartTimeSlot(booking);
 
     const msg = `Hello Selfcare Diagnostics, I need an update regarding sample collection for Booking ID: *${bId}* (Patient: ${patient}, Slot: ${slot}). Please assist.`;
-    window.location.href = `https://wa.me/917010174890?text=${encodeURIComponent(msg)}`;
+    window.location.href = `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
   }
 };
 

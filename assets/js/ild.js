@@ -44,21 +44,39 @@ const IldApp = {
     }
   ],
 
+  safeEscape(str) {
+    if (typeof Utils !== 'undefined' && typeof Utils.escapeHtml === 'function') {
+      return Utils.escapeHtml(str);
+    }
+    return String(str || '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+    }[m]));
+  },
+
+  safeToast(msg, type = 'info') {
+    if (typeof Utils !== 'undefined' && typeof Utils.showToast === 'function') {
+      Utils.showToast(msg, type);
+    } else {
+      console.log(`[IldApp:${type}]`, msg);
+    }
+  },
+
   init() {
     this.loadAdminIldFromStorage();
-    this.syncDirectory(false);
     this.renderChips();
     this.filterByLabName('');
+    this.syncDirectory(false);
   },
 
   normalizeIldItem(raw, idx = 0) {
+    const rawPhone = String(raw?.phone || raw?.mobile || '').replace(/\D/g, '').slice(-10);
     return {
-      id: raw.id || raw.ildId || `ILD_${idx + 1}`,
-      labName: String(raw.labName || raw.deliveryLabName || raw.lab || 'Selfcare Lab').trim(),
-      ildName: String(raw.ildName || raw.staffName || raw.name || 'ILD Executive').trim(),
-      area: String(raw.area || raw.zone || raw.location || 'Chennai').trim(),
-      phone: String(raw.phone || raw.mobile || '7010174890').replace(/\D/g, '').slice(-10),
-      timing: String(raw.timing || '06:00 AM - 10:00 PM').trim()
+      id: raw?.id || raw?.ildId || `ILD_${idx + 1}`,
+      labName: String(raw?.labName || raw?.deliveryLabName || raw?.lab || 'Selfcare Lab').trim(),
+      ildName: String(raw?.ildName || raw?.staffName || raw?.name || 'ILD Executive').trim(),
+      area: String(raw?.area || raw?.zone || raw?.location || 'Chennai').trim(),
+      phone: rawPhone || '7010174890',
+      timing: String(raw?.timing || '06:00 AM - 10:00 PM').trim()
     };
   },
 
@@ -80,24 +98,24 @@ const IldApp = {
 
   async syncDirectory(showToast = false) {
     this.loadAdminIldFromStorage();
-    if (navigator.onLine && typeof Api !== 'undefined') {
+    if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
       const actions = ['getIldDirectory', 'getAdminIldDirectory', 'getDeliveryLabSettings'];
       for (const act of actions) {
         try {
-          const res = await Api.request(act, {});
+          const res = await Api.request(act, {}, false);
           const arr = res?.ildDirectory || res?.directory || res?.labs || res?.data?.ildDirectory || (Array.isArray(res?.data) ? res.data : []);
           if (Array.isArray(arr) && arr.length > 0) {
             this.ildList = arr.map((item, idx) => this.normalizeIldItem(item, idx));
             localStorage.setItem('selfcare_admin_ild_directory', JSON.stringify(this.ildList));
             this.renderChips();
             this.filterByLabName(document.getElementById('ild-lab-search-input')?.value || '');
-            if (showToast) Utils.showToast('Lab & ILD contacts synced!', 'success');
+            if (showToast) this.safeToast('Lab & ILD contacts synced!', 'success');
             return;
           }
         } catch (e) {}
       }
     }
-    if (showToast) Utils.showToast('Showing latest saved Lab & ILD directory', 'info');
+    if (showToast) this.safeToast('Showing latest saved Lab & ILD directory', 'info');
   },
 
   renderChips() {
@@ -105,13 +123,17 @@ const IldApp = {
     if (!wrap) return;
     const uniqueLabs = Array.from(new Set(this.ildList.map(i => i.labName).filter(Boolean)));
     wrap.innerHTML = [
-      `<button type="button" class="hc-filter-btn ${!this.selectedLabFilter ? 'active' : ''}" onclick="IldApp.selectLabChip('')">All Labs</button>`,
+      `<button type="button" class="hc-filter-btn ${!this.selectedLabFilter ? 'active' : ''}" data-lab="">All Labs</button>`,
       ...uniqueLabs.map(lab => `
-        <button type="button" class="hc-filter-btn ${this.selectedLabFilter === lab ? 'active' : ''}" onclick="IldApp.selectLabChip('${Utils.escapeHtml(lab)}')">
-          ${Utils.escapeHtml(lab)}
+        <button type="button" class="hc-filter-btn ${this.selectedLabFilter === lab ? 'active' : ''}" data-lab="${this.safeEscape(lab)}">
+          ${this.safeEscape(lab)}
         </button>
       `)
     ].join('');
+
+    wrap.querySelectorAll('.hc-filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => this.selectLabChip(btn.getAttribute('data-lab') || ''));
+    });
   },
 
   selectLabChip(labName) {
@@ -137,7 +159,11 @@ const IldApp = {
 
     const matched = this.ildList.filter(item => {
       if (!q) return true;
-      return item.labName.toLowerCase().includes(q);
+      return (
+        item.labName.toLowerCase().includes(q) ||
+        item.ildName.toLowerCase().includes(q) ||
+        item.area.toLowerCase().includes(q)
+      );
     });
 
     const badge = document.getElementById('ild-total-badge');
@@ -153,19 +179,19 @@ const IldApp = {
     if (!listEl) return;
 
     if (matched.length === 0) {
-      listEl.innerHTML = `<div class="hc-empty-state">No ILD contacts found for lab "<strong>${Utils.escapeHtml(query)}</strong>".</div>`;
+      listEl.innerHTML = `<div class="hc-empty-state">No ILD contacts found for "<strong>${this.safeEscape(query)}</strong>".</div>`;
       return;
     }
 
     listEl.innerHTML = matched.map(item => `
-      <a href="tel:+91${Utils.escapeHtml(item.phone)}" class="ild-person-card">
+      <a href="tel:+91${this.safeEscape(item.phone)}" class="ild-person-card">
         <div>
           <strong style="font-size:14px; display:block; color:#0F172A;">
-            ${Utils.escapeHtml(item.ildName)} (${Utils.escapeHtml(item.area)})
+            ${this.safeEscape(item.ildName)} (${this.safeEscape(item.area)})
           </strong>
-          <span class="ild-lab-tag">🏥 ${Utils.escapeHtml(item.labName)}</span>
+          <span class="ild-lab-tag">🏥 ${this.safeEscape(item.labName)}</span>
           <span style="display:block; font-size:10.5px; color:#64748B; margin-top:4px;">
-            ⏰ ${Utils.escapeHtml(item.timing)} • +91 ${Utils.escapeHtml(item.phone)}
+            ⏰ ${this.safeEscape(item.timing)} • +91 ${this.safeEscape(item.phone)}
           </span>
         </div>
         <span class="ild-call-btn">📞 Call</span>

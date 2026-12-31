@@ -1,6 +1,6 @@
 /* file: assets/js/utils.js */
 /**
- * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.3
+ * Selfcare Diagnostics - Dynamic 2-Tier Sheet Inspection Engine v14.2.4
  * Verified against live database:
  * - VIP Membership Expiry Engine & Independent Per-Person Crown (👑) Validator
  * - Allows family member VIP status even if primary user is regular
@@ -28,7 +28,7 @@ const Utils = {
   },
 
   escapeHtml(str) {
-    if (!str) return '';
+    if (str === null || str === undefined) return '';
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -52,9 +52,10 @@ const Utils = {
       info: 'linear-gradient(135deg, #045D49, #033F33)'
     };
 
+    const safeMessage = (message === null || message === undefined) ? '' : String(message);
     const toast = document.createElement('div');
     toast.style.cssText = `background: ${bgColors[type] || bgColors.success}; color: #FFFFFF; padding: 12px 18px; border-radius: 12px; font-size: 13px; font-weight: 700; box-shadow: 0 10px 28px rgba(0,0,0,0.22); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); opacity: 0; transition: opacity 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.3s ease; transform: translateY(12px); pointer-events: auto; text-align: center; width: 100%; box-sizing: border-box;`;
-    toast.textContent = message;
+    toast.textContent = safeMessage;
     container.appendChild(toast);
 
     requestAnimationFrame(() => {
@@ -78,8 +79,15 @@ const Utils = {
   isActiveMembershipStatus(status) {
     if (!status) return false;
     const s = String(status).trim().toLowerCase();
-    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none') return false;
+    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none' || s === 'expired') return false;
     return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
+  },
+
+  isExpiryValid(expiryRaw, nowMs) {
+    if (!expiryRaw) return true;
+    const expMs = new Date(expiryRaw).getTime();
+    if (isNaN(expMs)) return false;
+    return expMs > nowMs;
   },
 
   // ==========================================================
@@ -91,13 +99,13 @@ const Utils = {
       const activeMobile = (typeof localStorage !== 'undefined' && localStorage.getItem('selfcare_active_user')) || '';
 
       if (typeof patientIdOrObj === 'object' && patientIdOrObj !== null) {
-        if (patientIdOrObj.isVip === true) return true;
+        const objExpRaw = patientIdOrObj.expiryDate || patientIdOrObj.membershipExpiry || patientIdOrObj.vipExpiry;
+        if (objExpRaw && !this.isExpiryValid(objExpRaw, now)) {
+          return false;
+        }
         const objStatus = patientIdOrObj.membership || patientIdOrObj.Membership || patientIdOrObj.status;
-        if (this.isActiveMembershipStatus(objStatus)) {
-          const objExpRaw = patientIdOrObj.expiryDate || patientIdOrObj.membershipExpiry || patientIdOrObj.vipExpiry;
-          if (!objExpRaw) return true;
-          const objExp = new Date(objExpRaw).getTime();
-          if (!isNaN(objExp) && objExp > now) return true;
+        if (patientIdOrObj.isVip === true || this.isActiveMembershipStatus(objStatus)) {
+          if (this.isExpiryValid(objExpRaw, now)) return true;
         }
       }
 
@@ -113,6 +121,8 @@ const Utils = {
 
       if (isPrimary) {
         let isPrimaryVip = false;
+        let hasExplicitExpiryCheck = false;
+
         if (activeMobile) {
           const raw = localStorage.getItem(`selfcare_membership_${activeMobile}`) || localStorage.getItem('selfcare_membership');
           if (raw) {
@@ -121,17 +131,13 @@ const Utils = {
               const memStatus = mem && (mem.status || mem.membership || mem.Membership);
               const expRaw = mem && (mem.expiryDate || mem.primaryExpiry || mem.vipExpiry);
               if (mem && (mem.isPrimaryVip === true || mem.isMember === true || this.isActiveMembershipStatus(memStatus))) {
-                if (!expRaw) {
-                  isPrimaryVip = true;
-                } else {
-                  const exp = new Date(expRaw).getTime();
-                  if (!isNaN(exp) && exp > now) isPrimaryVip = true;
-                }
+                hasExplicitExpiryCheck = true;
+                if (this.isExpiryValid(expRaw, now)) isPrimaryVip = true;
               }
             } catch (e) {}
           }
 
-          if (!isPrimaryVip) {
+          if (!isPrimaryVip && !hasExplicitExpiryCheck) {
             try {
               const pRaw = localStorage.getItem(`selfcare_profile_${activeMobile}`)
                 || localStorage.getItem('selfcare_permanent_user')
@@ -141,18 +147,16 @@ const Utils = {
                 const expStr = p.membershipExpiry || p.vipExpiry;
                 const pStatus = p.membership || p.Membership;
                 if (this.isActiveMembershipStatus(pStatus)) {
-                  if (!expStr) {
-                    isPrimaryVip = true;
-                  } else {
-                    const exp = new Date(expStr).getTime();
-                    if (!isNaN(exp) && exp > now) isPrimaryVip = true;
-                  }
+                  hasExplicitExpiryCheck = true;
+                  if (this.isExpiryValid(expStr, now)) isPrimaryVip = true;
                 }
               }
             } catch (e) {}
           }
         }
-        return isPrimaryVip || localStorage.getItem('selfcare_is_vip_member') === 'true';
+        if (isPrimaryVip) return true;
+        if (hasExplicitExpiryCheck) return false;
+        return localStorage.getItem('selfcare_is_vip_member') === 'true';
       }
 
       let famList = [];
@@ -166,10 +170,8 @@ const Utils = {
       if (matchedMember) {
         const mStatus = matchedMember.membership || matchedMember.Membership;
         const mExpRaw = matchedMember.expiryDate || matchedMember.MembershipExpiry;
-        if (this.isActiveMembershipStatus(mStatus)) {
-          if (!mExpRaw) return true;
-          const fExp = new Date(mExpRaw).getTime();
-          if (!isNaN(fExp) && fExp > now) return true;
+        if (this.isActiveMembershipStatus(mStatus) || matchedMember.isVip === true) {
+          if (this.isExpiryValid(mExpRaw, now)) return true;
         }
       }
 
@@ -181,10 +183,8 @@ const Utils = {
             const covered = memData && (memData.coveredFamilyIds || memData.paidFamilyMemberIds);
             if (Array.isArray(covered)) {
               const isCovered = covered.some(id => String(id).trim().toUpperCase() === cleanId);
-              if (isCovered) {
-                if (!memData.expiryDate) return true;
-                const exp = new Date(memData.expiryDate).getTime();
-                if (!isNaN(exp) && exp > now) return true;
+              if (isCovered && this.isExpiryValid(memData.expiryDate, now)) {
+                return true;
               }
             }
           } catch (e) {}
@@ -198,7 +198,7 @@ const Utils = {
   },
 
   formatVIPName(name, patientIdOrObj = 'SELF') {
-    if (!name) return '';
+    if (name === null || name === undefined || name === '') return '';
     const isVip = this.isPatientVIP(patientIdOrObj);
     const safeName = this.escapeHtml(name);
     if (isVip) {
@@ -398,18 +398,16 @@ const ConflictValidator = {
       return false;
     }
 
-    if (paramClean.length >= 4 && targetClean.length >= 4) {
-      if (paramClean.includes(targetClean) || targetClean.includes(paramClean)) {
-        return true;
-      }
+    const shorter = paramClean.length <= targetClean.length ? paramClean : targetClean;
+    const longer = paramClean.length <= targetClean.length ? targetClean : paramClean;
+
+    if (shorter.length < 3) return false;
+    if (/^(t3|t4|tsh|hb|wbc|rbc|fbs|rbs|ppbs|cbc|lft|kft|rft|ldl|hdl|esr|pcv|mpv|pct|pdw)$/i.test(shorter) && longer !== shorter) {
+      return false;
     }
 
-    const escP = this.escapeRegExp(paramClean);
-    const escT = this.escapeRegExp(targetClean);
-    const pInT = new RegExp(`(^|[^a-z0-9])${escP}([^a-z0-9]|$)`, 'i').test(targetClean);
-    const tInP = new RegExp(`(^|[^a-z0-9])${escT}([^a-z0-9]|$)`, 'i').test(paramClean);
-
-    return pInT || tInP;
+    const escS = this.escapeRegExp(shorter);
+    return new RegExp(`(^|[^a-z0-9])${escS}([^a-z0-9]|$)`, 'i').test(longer);
   },
 
   getAllSheetTests() {

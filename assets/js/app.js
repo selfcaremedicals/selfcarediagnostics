@@ -1,6 +1,6 @@
 /* file: assets/js/app.js */
 /**
- * Selfcare Diagnostics - Main Application Controller v4.8.0
+ * Selfcare Diagnostics - Main Application Controller v4.8.1
  */
 
 const App = {
@@ -158,7 +158,8 @@ const App = {
         if (memberObj.isVip === true) return true;
         if (memberObj.membership === 'Membership') {
           if (!memberObj.expiryDate) return true;
-          return new Date(memberObj.expiryDate) > now;
+          const exp = new Date(memberObj.expiryDate);
+          return !isNaN(exp.getTime()) && exp > now;
         }
         return false;
       }
@@ -174,7 +175,9 @@ const App = {
       try {
         const mem = JSON.parse(rawMem);
         if (mem && (mem.status === 'Membership' || mem.isMember)) {
-          return mem.expiryDate ? new Date(mem.expiryDate) > now : true;
+          if (!mem.expiryDate) return true;
+          const exp = new Date(mem.expiryDate);
+          return !isNaN(exp.getTime()) && exp > now;
         }
       } catch (e) {}
     }
@@ -184,7 +187,10 @@ const App = {
       if (pRaw) {
         const p = JSON.parse(pRaw);
         if (p.membership === 'Membership') {
-          return p.membershipExpiry || p.vipExpiry ? new Date(p.membershipExpiry || p.vipExpiry) > now : true;
+          const expRaw = p.membershipExpiry || p.vipExpiry;
+          if (!expRaw) return true;
+          const exp = new Date(expRaw);
+          return !isNaN(exp.getTime()) && exp > now;
         }
       }
     } catch (e) {}
@@ -223,7 +229,7 @@ const App = {
     }
 
     const expDate = new Date(expiryStr);
-    const isValid = expDate > new Date();
+    const isValid = !isNaN(expDate.getTime()) && expDate > new Date();
 
     const dStr = expDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     const tStr = expDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
@@ -236,7 +242,7 @@ const App = {
   },
 
   formatVipName(name, isVip = false) {
-    const safeName = (typeof Utils !== 'undefined' && Utils.escapeHtml) ? Utils.escapeHtml(name) : name;
+    const safeName = (typeof Utils !== 'undefined' && Utils.escapeHtml) ? Utils.escapeHtml(name) : String(name ?? '');
     if (isVip && !this.isStaffSessionActive()) {
       return `${safeName} <span class="vip-instant-crown" title="Active VIP Member" style="color:#F59E0B; font-size:16px; margin-left:4px; vertical-align:middle; filter:drop-shadow(0 1px 2px rgba(245,158,11,0.5));">👑</span>`;
     }
@@ -353,14 +359,15 @@ const App = {
     try {
       let localCart = null;
       if (typeof localStorage !== 'undefined') {
-        const activeUser = this.isStaffSessionActive() ? '' : (localStorage.getItem('selfcare_active_user') || '');
+        const staffActive = this.isStaffSessionActive();
+        const activeUser = staffActive ? '' : (localStorage.getItem('selfcare_active_user') || '');
         let raw = null;
 
-        if (activeUser) {
+        if (!staffActive && activeUser) {
           raw = localStorage.getItem(`selfcare_cart_${activeUser}`);
         }
 
-        if (raw === null) {
+        if (raw === null && !staffActive) {
           raw = localStorage.getItem('selfcare_cart') ?? localStorage.getItem('cart');
         }
 
@@ -381,6 +388,7 @@ const App = {
 
   async loadCart() {
     this.loadCartDirect();
+    if (this.isStaffSessionActive()) return;
     if (this.cart.length === 0 && typeof OfflineDB !== 'undefined' && OfflineDB.getCart) {
       try {
         const dbCart = await OfflineDB.getCart();
@@ -463,18 +471,18 @@ const App = {
       const source = Array.isArray(newCart) ? newCart : this.cart;
       this.cart = this.normalizeCartItems(source).filter(i => !i.isExistingLocked && !i.isExistingBookingItem);
       const cartStr = JSON.stringify(this.cart);
-      if (typeof localStorage !== 'undefined') {
+      if (typeof localStorage !== 'undefined' && !this.isStaffSessionActive()) {
         localStorage.setItem('cart', cartStr);
         localStorage.setItem('selfcare_cart', cartStr);
 
-        const activeUser = this.isStaffSessionActive() ? '' : (localStorage.getItem('selfcare_active_user') || '');
+        const activeUser = localStorage.getItem('selfcare_active_user') || '';
         if (activeUser) {
           localStorage.setItem(`selfcare_cart_${activeUser}`, cartStr);
         }
       }
       this.updateCartUI();
 
-      if (typeof OfflineDB !== 'undefined' && OfflineDB.saveCart) {
+      if (!this.isStaffSessionActive() && typeof OfflineDB !== 'undefined' && OfflineDB.saveCart) {
         OfflineDB.saveCart(this.cart).catch(() => {});
       }
     } catch (e) {}

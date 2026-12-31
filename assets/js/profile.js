@@ -1,11 +1,11 @@
 /* file: assets/js/profile.js */
 /**
- * Selfcare Diagnostics - My Account Controller v19.7.0
+ * Selfcare Diagnostics - My Account Controller v19.7.1
  * Features:
  * - Strict 1-Mobile / 1-Email / 1-UserID Role Rule: Existing Customers & active FamilyMembers cannot be duplicated
  * - Keeps Add Member visible across accounts while strictly blocking existing UserID, mobile & email conflicts
- * - Hydrates profile directly from Auth.checkSession() on init (zero-PII localStorage safe)
- * - Online Backend Source-of-Truth for conflict checks & FamilyMembers sync (clears stale local Jazeerah cache)
+ * - Hydrates profile directly from Auth.checkSession() on init (zero-PII localStorage & staff-session safe)
+ * - Online Backend Source-of-Truth for conflict checks & FamilyMembers sync
  * - Exact conflict messages for mobile, email, and UserID conflicts
  * - Supports Salutation & Local Timezone DOB parsing/formatting
  * - Instantly calculates exact Age from DOB on input & dynamically updates age
@@ -19,6 +19,20 @@ const ProfilePage = {
   _isSavingMember: false,
   _isSavingProfile: false,
   _hydratedFromBackend: false,
+
+  isStaffSessionActive() {
+    try {
+      if (typeof App !== 'undefined' && typeof App.isStaffSessionActive === 'function') {
+        return App.isStaffSessionActive();
+      }
+      if (typeof Auth !== 'undefined' && typeof Auth.isStaffSession === 'function') {
+        return Auth.isStaffSession();
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  },
 
   formatConflictMessage(name) {
     const cleanName = String(name || 'Existing User').trim();
@@ -46,7 +60,7 @@ const ProfilePage = {
   isActiveMembershipStatus(status) {
     if (!status) return false;
     const s = String(status).trim().toLowerCase();
-    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none') return false;
+    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none' || s === 'expired') return false;
     return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
   },
 
@@ -188,6 +202,8 @@ const ProfilePage = {
   },
 
   resolveSessionMobile() {
+    if (this.isStaffSessionActive()) return '';
+
     const candidates = [];
 
     if (typeof Auth !== 'undefined' && typeof Auth.getUser === 'function') {
@@ -414,7 +430,7 @@ const ProfilePage = {
 
   loadAccountData() {
     const resolvedMobile = this.resolveSessionMobile();
-    const storedUser = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
+    const storedUser = (!this.isStaffSessionActive() && typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
 
     let vaultProfile = {};
     if (resolvedMobile) {
@@ -425,10 +441,12 @@ const ProfilePage = {
     }
 
     let permanentUser = {};
-    try {
-      const rawPerm = localStorage.getItem('selfcare_permanent_user') || localStorage.getItem('selfcare_customer_profile');
-      if (rawPerm) permanentUser = JSON.parse(rawPerm);
-    } catch (e) {}
+    if (!this.isStaffSessionActive()) {
+      try {
+        const rawPerm = localStorage.getItem('selfcare_permanent_user') || localStorage.getItem('selfcare_customer_profile');
+        if (rawPerm) permanentUser = JSON.parse(rawPerm);
+      } catch (e) {}
+    }
 
     const merged = { ...permanentUser, ...storedUser, ...vaultProfile };
     const normalizedDob = this.normalizeDobInput(merged.dob || merged.DOB || merged.dateOfBirth || merged.DateOfBirth || '');
@@ -455,13 +473,13 @@ const ProfilePage = {
     };
 
     try {
-      const rawMem = (resolvedMobile && localStorage.getItem(`selfcare_membership_${resolvedMobile}`)) || localStorage.getItem('selfcare_membership');
+      const rawMem = (resolvedMobile && localStorage.getItem(`selfcare_membership_${resolvedMobile}`)) || (!this.isStaffSessionActive() ? localStorage.getItem('selfcare_membership') : null);
       if (rawMem) this.membershipInfo = JSON.parse(rawMem);
     } catch (e) {}
 
     try {
       let savedFam = resolvedMobile ? localStorage.getItem(`selfcare_family_${resolvedMobile}`) : null;
-      if (!savedFam) savedFam = localStorage.getItem('selfcare_family_members');
+      if (!savedFam && !this.isStaffSessionActive()) savedFam = localStorage.getItem('selfcare_family_members');
       const parsedFam = savedFam ? JSON.parse(savedFam) : [];
       if (Array.isArray(parsedFam)) this.hydrateFamilyMembers(parsedFam, resolvedMobile, false);
     } catch (e) {
@@ -947,11 +965,13 @@ const ProfilePage = {
         Auth.setMemoryUser(this.currentUser);
       }
 
-      const serialized = JSON.stringify(this.currentUser);
-      localStorage.setItem('selfcare_active_user', activeMobile);
-      localStorage.setItem(`selfcare_profile_${activeMobile}`, serialized);
-      localStorage.setItem('selfcare_customer_profile', serialized);
-      localStorage.setItem('selfcare_permanent_user', serialized);
+      if (!this.isStaffSessionActive()) {
+        const serialized = JSON.stringify(this.currentUser);
+        localStorage.setItem('selfcare_active_user', activeMobile);
+        localStorage.setItem(`selfcare_profile_${activeMobile}`, serialized);
+        localStorage.setItem('selfcare_customer_profile', serialized);
+        localStorage.setItem('selfcare_permanent_user', serialized);
+      }
 
       if (navigator.onLine && typeof Api !== 'undefined') {
         const cloudPayload = {
@@ -1014,7 +1034,7 @@ const ProfilePage = {
       return;
     }
 
-    const esc = (str) => (typeof Utils !== 'undefined' && Utils.escapeHtml) ? Utils.escapeHtml(str) : String(str || '');
+    const esc = (str) => (typeof Utils !== 'undefined' && Utils.escapeHtml) ? Utils.escapeHtml(str) : String(str ?? '');
 
     container.innerHTML = this.familyMembers.map(m => {
       const isMemberVip = this.isMemberVIP(m);
@@ -1297,6 +1317,11 @@ const ProfilePage = {
 
   updateCartBadgeUI() {
     const badges = document.querySelectorAll('.cart-badge');
+    if (this.isStaffSessionActive()) {
+      badges.forEach(b => { b.textContent = '0'; b.style.display = 'none'; });
+      return;
+    }
+
     const activeUser = this.resolveSessionMobile();
     let raw = activeUser ? localStorage.getItem(`selfcare_cart_${activeUser}`) : null;
     if (raw === null) raw = localStorage.getItem('selfcare_cart') ?? localStorage.getItem('cart');

@@ -10,12 +10,6 @@
 (function () {
   'use strict';
 
-  /* ==========================================================================
-     CONFIGURATION
-     To fix the policy date manually, set FIXED_LAST_UPDATED to a string, e.g.:
-     const FIXED_LAST_UPDATED = "March 15, 2026";
-     If set to null, it dynamically formats today's date in Indian English.
-     ========================================================================== */
   const FIXED_LAST_UPDATED = null;
 
   document.addEventListener('DOMContentLoaded', initPrivacyPage);
@@ -28,28 +22,31 @@
     setupTableOfContents();
   }
 
-  /* 1. DATE FORMATTING */
+  function prefersReducedMotion() {
+    return typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
   function renderDates() {
     const updatedEl = document.getElementById('last-updated-date');
     const yearEl = document.getElementById('footer-year');
-
     const today = new Date();
 
-    if (yearEl) {
-      yearEl.textContent = today.getFullYear();
-    }
+    if (yearEl) yearEl.textContent = today.getFullYear();
 
     if (updatedEl) {
       if (FIXED_LAST_UPDATED && typeof FIXED_LAST_UPDATED === 'string') {
         updatedEl.textContent = FIXED_LAST_UPDATED;
       } else {
-        const options = { day: '2-digit', month: 'long', year: 'numeric' };
-        updatedEl.textContent = today.toLocaleDateString('en-IN', options);
+        updatedEl.textContent = today.toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'long',
+          year: 'numeric'
+        });
       }
     }
   }
 
-  /* 2. STICKY HEADER SCROLL SHADOW */
   function setupHeaderScroll() {
     const header = document.getElementById('policy-header');
     if (!header) return;
@@ -58,11 +55,7 @@
     window.addEventListener('scroll', function () {
       if (!ticking) {
         window.requestAnimationFrame(function () {
-          if (window.scrollY > 15) {
-            header.classList.add('scrolled');
-          } else {
-            header.classList.remove('scrolled');
-          }
+          header.classList.toggle('scrolled', window.scrollY > 15);
           ticking = false;
         });
         ticking = true;
@@ -70,7 +63,6 @@
     }, { passive: true });
   }
 
-  /* 3. BACK TO TOP BUTTON */
   function setupBackToTop() {
     const btn = document.getElementById('btn-back-to-top');
     if (!btn) return;
@@ -79,11 +71,7 @@
     window.addEventListener('scroll', function () {
       if (!ticking) {
         window.requestAnimationFrame(function () {
-          if (window.scrollY > 400) {
-            btn.classList.add('visible');
-          } else {
-            btn.classList.remove('visible');
-          }
+          btn.classList.toggle('visible', window.scrollY > 400);
           ticking = false;
         });
         ticking = true;
@@ -93,12 +81,11 @@
     btn.addEventListener('click', function () {
       window.scrollTo({
         top: 0,
-        behavior: 'smooth'
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth'
       });
     });
   }
 
-  /* 4. PRINT BUTTON */
   function setupPrintButton() {
     const printBtn = document.getElementById('btn-print-policy');
     if (printBtn) {
@@ -108,25 +95,30 @@
     }
   }
 
-  /* 5. TABLE OF CONTENTS CONTROLLER (Scrollspy + Smooth Offset Scroll + Mobile Toggle) */
   function setupTableOfContents() {
-    const tocLinks = document.querySelectorAll('.toc-link');
-    const sections = document.querySelectorAll('.policy-card');
+    const tocLinks = Array.from(document.querySelectorAll('.toc-link'));
+    const sections = Array.from(document.querySelectorAll('.policy-card'));
     const mobileToggle = document.getElementById('toc-mobile-toggle');
     const tocNav = document.getElementById('toc-nav-list');
     const toggleText = document.getElementById('toc-toggle-text');
 
-    // A. Mobile Collapse Toggle
+    function setActiveLink(targetId) {
+      tocLinks.forEach(function (link) {
+        const isMatch = link.getAttribute('href') === '#' + targetId;
+        link.classList.toggle('active', isMatch);
+        if (isMatch && typeof link.scrollIntoViewIfNeeded === 'function') {
+          link.scrollIntoViewIfNeeded(false);
+        }
+      });
+    }
+
     if (mobileToggle && tocNav) {
       mobileToggle.addEventListener('click', function () {
         const isOpen = tocNav.classList.toggle('open');
-        mobileToggle.setAttribute('aria-expanded', isOpen);
-        if (toggleText) {
-          toggleText.textContent = isOpen ? 'Hide Sections' : 'Show Sections';
-        }
+        mobileToggle.setAttribute('aria-expanded', String(isOpen));
+        if (toggleText) toggleText.textContent = isOpen ? 'Hide Sections' : 'Show Sections';
       });
 
-      // Close mobile TOC when link clicked
       tocLinks.forEach(function (link) {
         link.addEventListener('click', function () {
           if (window.innerWidth < 992 && tocNav.classList.contains('open')) {
@@ -138,71 +130,58 @@
       });
     }
 
-    // B. Smooth Scroll with Header Height Offset
     tocLinks.forEach(function (link) {
       link.addEventListener('click', function (e) {
-        const targetId = this.getAttribute('href');
-        if (!targetId || !targetId.startsWith('#')) return;
+        const href = this.getAttribute('href');
+        if (!href || !href.startsWith('#') || href.length === 1) return;
 
-        const targetEl = document.querySelector(targetId);
-        if (targetEl) {
-          e.preventDefault();
-          const headerOffset = 80;
-          const elementPosition = targetEl.getBoundingClientRect().top;
-          const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
+        const id = href.slice(1);
+        const targetEl = document.getElementById(id);
+        if (!targetEl) return;
 
-          window.scrollTo({
-            top: offsetPosition,
-            behavior: 'smooth'
-          });
+        e.preventDefault();
+        const headerOffset = 80;
+        const offsetPosition = targetEl.getBoundingClientRect().top + window.pageYOffset - headerOffset;
 
-          // Focus target element for screen readers & keyboard accessibility
-          targetEl.setAttribute('tabindex', '-1');
-          targetEl.focus({ preventScroll: true });
+        window.scrollTo({
+          top: Math.max(0, offsetPosition),
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth'
+        });
 
-          // Update active link immediately on click
-          tocLinks.forEach(l => l.classList.remove('active'));
-          this.classList.add('active');
+        targetEl.setAttribute('tabindex', '-1');
+        targetEl.focus({ preventScroll: true });
+        setActiveLink(id);
 
-          // Update URL hash without jumping
-          if (history.pushState) {
-            history.pushState(null, null, targetId);
-          }
+        if (history.pushState) {
+          history.pushState(null, null, href);
         }
       });
     });
 
-    // C. IntersectionObserver Scrollspy for TOC Highlighting
     if ('IntersectionObserver' in window && sections.length > 0) {
-      const observerOptions = {
+      const visibleIds = new Set();
+      const observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.target.id) return;
+          if (entry.isIntersecting) visibleIds.add(entry.target.id);
+          else visibleIds.delete(entry.target.id);
+        });
+
+        const firstVisible = sections.find(function (sec) {
+          return visibleIds.has(sec.id);
+        });
+        if (firstVisible) {
+          setActiveLink(firstVisible.id);
+        }
+      }, {
         root: null,
         rootMargin: '-85px 0px -65% 0px',
         threshold: 0
-      };
-
-      const observer = new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          if (entry.isIntersecting) {
-            const currentId = entry.target.getAttribute('id');
-            tocLinks.forEach(function (link) {
-              if (link.getAttribute('href') === '#' + currentId) {
-                link.classList.add('active');
-                // Ensure active link is visible in scrollable TOC sidebar
-                if (link.scrollIntoViewIfNeeded) {
-                  link.scrollIntoViewIfNeeded(false);
-                }
-              } else {
-                link.classList.remove('active');
-              }
-            });
-          }
-        });
-      }, observerOptions);
+      });
 
       sections.forEach(function (sec) {
         observer.observe(sec);
       });
     }
   }
-
 })();

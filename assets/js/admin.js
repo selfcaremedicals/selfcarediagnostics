@@ -1,6 +1,6 @@
 /* file: assets/js/admin.js */
 /**
- * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.4
+ * Selfcare Diagnostics - Mobile-First Master Admin OS v10.2.5
  * Features:
  * 1. Today Collections (Automatic Technician Assign + Live Notifications)
  * 2. Technician Details (Area, Role, Accepted/Rejected count, Cash in Hand -> 0 = "Cash Settled" persisted in Backend Sheet, Wallet Withdraw Requests)
@@ -16,6 +16,21 @@ const AdminApp = {
   currentPackageMappingId: null,
   unreadNotificationsCount: 0,
   _staffIdRequestSeq: 0,
+
+  unwrapListResponse(res, keys = []) {
+    if (Array.isArray(res)) return res;
+    if (!res || typeof res !== 'object') return [];
+    for (const k of keys) {
+      if (Array.isArray(res[k])) return res[k];
+    }
+    if (Array.isArray(res.data)) return res.data;
+    if (res.data && typeof res.data === 'object') {
+      for (const k of keys) {
+        if (Array.isArray(res.data[k])) return res.data[k];
+      }
+    }
+    return [];
+  },
 
   getLocalYmd(dateObj = new Date()) {
     const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
@@ -128,8 +143,8 @@ const AdminApp = {
           phone: '7010174890',
           mobile: '7010174890',
           zone: 'Vettuvankeni, ECR & OMR',
-          pass: 'Admin@123',
-          password: 'Admin@123',
+          pass: '',
+          password: '',
           upiId: '',
           status: 'Active',
           active: true,
@@ -191,8 +206,7 @@ const AdminApp = {
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       try {
         const res = await Api.request('getAllBookings', {}, false);
-        const list = res?.bookings || res?.data || (Array.isArray(res) ? res : []);
-        if (Array.isArray(list)) cloudList = list;
+        cloudList = this.unwrapListResponse(res, ['bookings']);
       } catch (e) {}
     }
 
@@ -272,8 +286,7 @@ const AdminApp = {
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       try {
         const res = await Api.request('getAllCustomers', {}, false);
-        const list = res?.customers || res?.users || res?.data || (Array.isArray(res) ? res : []);
-        if (Array.isArray(list)) cloudCustomers = list;
+        cloudCustomers = this.unwrapListResponse(res, ['customers', 'users']);
       } catch (e) {}
     }
 
@@ -336,7 +349,7 @@ const AdminApp = {
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       try {
         const res = await Api.request('getTechnicians', {}, false);
-        const list = res?.technicians || res?.data || (Array.isArray(res) ? res : []);
+        const list = this.unwrapListResponse(res, ['technicians']);
         if (Array.isArray(list) && list.length > 0) {
           this.syncDualStaffStorage(list);
         }
@@ -349,8 +362,7 @@ const AdminApp = {
     if (navigator.onLine && typeof Api !== 'undefined' && Api.request) {
       try {
         const res = await Api.request('getWithdrawRequests', {}, false);
-        const list = res?.requests || res?.data || (Array.isArray(res) ? res : []);
-        if (Array.isArray(list)) cloudReqs = list;
+        cloudReqs = this.unwrapListResponse(res, ['requests']);
       } catch (e) {}
     }
 
@@ -366,12 +378,14 @@ const AdminApp = {
   },
 
   async loadAllTests() {
-    let cloudTests = null;
+    let cloudTests = [];
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
-        cloudTests = await Api.request('getAdminTests', {}, false).catch(() => null);
-        if (!Array.isArray(cloudTests) || cloudTests.length === 0) {
-          cloudTests = await Api.getTests?.();
+        const res = await Api.request('getAdminTests', {}, false).catch(() => null);
+        cloudTests = this.unwrapListResponse(res, ['tests']);
+        if (cloudTests.length === 0 && typeof Api.getTests === 'function') {
+          const fallbackRes = await Api.getTests().catch(() => null);
+          cloudTests = this.unwrapListResponse(fallbackRes, ['tests']);
         }
       } catch (err) {}
     }
@@ -399,12 +413,14 @@ const AdminApp = {
   },
 
   async loadAllPackages() {
-    let cloudPkgs = null;
+    let cloudPkgs = [];
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
-        cloudPkgs = await Api.request('getAdminPackages', {}, false).catch(() => null);
-        if (!Array.isArray(cloudPkgs) || cloudPkgs.length === 0) {
-          cloudPkgs = await Api.getPackages?.();
+        const res = await Api.request('getAdminPackages', {}, false).catch(() => null);
+        cloudPkgs = this.unwrapListResponse(res, ['packages']);
+        if (cloudPkgs.length === 0 && typeof Api.getPackages === 'function') {
+          const fallbackRes = await Api.getPackages().catch(() => null);
+          cloudPkgs = this.unwrapListResponse(fallbackRes, ['packages']);
         }
       } catch (err) {}
     }
@@ -1084,7 +1100,7 @@ const AdminApp = {
             <span class="status-pill status-assigned">${role} • ${t.status}</span>
           </div>
           <div style="font-size:11.5px; margin:4px 0;">
-            ID: <code>${t.id}</code> • Pass: <code style="background:#FEF3C7; padding:1px 5px; border-radius:4px;">${t.pass}</code>
+            ID: <code>${t.id}</code> • Pass: <code style="background:#FEF3C7; padding:1px 5px; border-radius:4px;">${t.pass || 'Hashed'}</code>
           </div>
           <div style="font-size:11px; color:#078866; font-weight:700;">📍 ${t.zone} • 📱 ${t.phone}</div>
           <div style="display:flex; gap:8px; margin-top:8px;">
@@ -1155,11 +1171,12 @@ const AdminApp = {
     if (!techs[idx]) return;
 
     const role = (document.getElementById('edit-tech-role')?.value || this.inferStaffRole(techs[idx])).trim().toLowerCase();
+    const nextPass = document.getElementById('edit-tech-pass').value.trim();
     const updated = {
       ...techs[idx],
       role,
-      pass: document.getElementById('edit-tech-pass').value.trim(),
-      password: document.getElementById('edit-tech-pass').value.trim(),
+      pass: nextPass || techs[idx].pass || '',
+      password: nextPass || techs[idx].password || '',
       name: document.getElementById('edit-tech-name').value.trim(),
       phone: document.getElementById('edit-tech-phone').value.trim(),
       mobile: document.getElementById('edit-tech-phone').value.trim(),
@@ -1697,8 +1714,9 @@ const AdminApp = {
   },
 
   shareOnWhatsApp() {
+    const phone = (typeof Config !== 'undefined' && Config.SUPPORT_PHONE) ? Config.SUPPORT_PHONE : '917010174890';
     const text = encodeURIComponent(document.getElementById('social-share-msg').value);
-    window.open(`https://wa.me/917010174890?text=${text}`, '_blank');
+    window.open(`https://wa.me/${phone}?text=${text}`, '_blank');
   },
 
   copyInstagramCaption() {
@@ -1772,7 +1790,9 @@ const AdminApp = {
       'selfcare_active_tech',
       'selfcare_active_technician',
       'selfcare_captain_session',
-      'selfcare_tech_workspace'
+      'selfcare_tech_workspace',
+      'selfcare_bookings_db',
+      'selfcare_admin_customers_cache'
     ].forEach(k => localStorage.removeItem(k));
     window.location.replace('login.html?logout=true');
   }
