@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v27.6.0
+ * Selfcare Diagnostics - Service Worker v27.7.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '27.6.0';
+const CACHE_VERSION = '27.7.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -82,7 +82,7 @@ const ASSETS_TO_CACHE = [
   './assets/js/packages.js',
   './assets/js/cart.js?v=17.4.2',
   './assets/js/refer.js?v=16.2.1',
-  './assets/js/reports.js?v=7.0.2',
+  './assets/js/reports.js?v=8.1.0',
   './assets/js/bookings.js?v=9.3.3',
   './assets/js/admin.js?v=10.2.4',
   './assets/js/technician.js?v=8.0.5',
