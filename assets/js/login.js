@@ -1,6 +1,6 @@
 /* file: assets/js/login.js */
 /**
- * Selfcare Diagnostics - Healthcare Authentication Controller v11.1.2
+ * Selfcare Diagnostics - Healthcare Authentication Controller v11.2.0
  * - Customer Login: Email OTP only (6-digit, single-use, expiring, 60s resend cooldown)
  * - Customer Sign Up: Strict order (Name, DOB, auto Age, Gender, +91 Mobile, Email) + Email OTP
  * - Surfaces automatic FamilyMember -> Customer upgrade & history migration feedback
@@ -106,15 +106,24 @@ const LoginPage = {
     return null;
   },
 
+  normalizeStaffRole(rawRole) {
+    const r = String(rawRole || '').toLowerCase().trim();
+    if (r === 'admin') return 'admin';
+    if (r === 'homecollection' || r === 'home_collection' || r === 'captain') return 'homecollection';
+    if (r === 'hclab' || r === 'clinic' || r === 'small_lab') return 'hclab';
+    return 'technician';
+  },
+
   resolveRedirectForSession(session) {
     const role = String(session?.role || '').toLowerCase();
     const accountType = String(session?.accountType || '').toUpperCase();
 
     let defaultPage = 'customer.html';
     if (accountType === 'STAFF') {
-      if (role === 'admin') defaultPage = 'admin.html';
-      else if (role === 'homecollection' || role === 'home_collection' || role === 'captain') defaultPage = 'home-collection.html';
-      else if (role === 'hclab') defaultPage = 'hclab.html';
+      const normRole = this.normalizeStaffRole(role);
+      if (normRole === 'admin') defaultPage = 'admin.html';
+      else if (normRole === 'homecollection') defaultPage = 'home-collection.html';
+      else if (normRole === 'hclab') defaultPage = 'hclab.html';
       else defaultPage = 'technician.html';
     }
 
@@ -145,11 +154,12 @@ const LoginPage = {
     const lower = String(file || '').toLowerCase();
     if (!lower || lower === 'login.html' || lower === 'index.html') return false;
     if (accountType === 'STAFF') {
-      if (role === 'admin') return true;
-      if (role === 'homecollection' || role === 'home_collection' || role === 'captain') {
+      const normRole = this.normalizeStaffRole(role);
+      if (normRole === 'admin') return true;
+      if (normRole === 'homecollection') {
         return ['home-collection.html', 'newbookings.html', 'wallet.html', 'ild.html', 'pdf.html', 'upi-pay.html'].includes(lower);
       }
-      if (role === 'hclab') return ['hclab.html', 'pdf.html'].includes(lower);
+      if (normRole === 'hclab') return ['hclab.html', 'pdf.html'].includes(lower);
       return ['technician.html', 'pdf.html'].includes(lower);
     }
     return ['customer.html', 'bookings.html', 'reports.html', 'profile.html', 'cart.html', 'tests.html', 'packages.html', 'refer.html', 'membership.html', 'blood.html', 'pdf.html'].includes(lower);
@@ -204,7 +214,7 @@ const LoginPage = {
     }
   },
 
-  setButtonLoading(btnId, isLoading, loadingText, defaultHtml) {
+  setButtonLoading(btnId, isLoading, loadingText, defaultHtml = '') {
     const btn = document.getElementById(btnId);
     if (!btn) return;
     if (isLoading) {
@@ -656,15 +666,16 @@ const LoginPage = {
         Auth.saveSessionToken(token, {
           accountType: res.accountType || 'CUSTOMER',
           scope: res.scope || 'MAIN',
-          role: res.role || 'customer'
+          role: res.role || 'customer',
+          activeId: res.activeId || ''
         });
       }
 
       this.showSuccess('Signed in securely. Redirecting…');
       const target = this.resolveRedirectForSession({
         authenticated: true,
-        accountType: 'CUSTOMER',
-        role: 'customer'
+        accountType: res.accountType || 'CUSTOMER',
+        role: res.role || 'customer'
       });
       setTimeout(() => this.safeReplace(target), 250);
     } catch (err) {
@@ -786,7 +797,8 @@ const LoginPage = {
         Auth.saveSessionToken(token, {
           accountType: 'CUSTOMER',
           scope: 'MAIN',
-          role: 'customer'
+          role: 'customer',
+          activeId: res.activeId || ''
         });
       }
 
@@ -816,8 +828,9 @@ const LoginPage = {
 
     this.setButtonLoading('btn-staff-login', true, 'Signing in…');
     try {
+      const normalizedRole = this.normalizeStaffRole(role);
       const res = await this.apiPost('staffLogin', {
-        role,
+        role: normalizedRole,
         userId,
         id: userId,
         password
@@ -826,12 +839,13 @@ const LoginPage = {
       const token = String(res?.sessionToken || res?.token || '').trim();
       if (!token) throw new Error('Invalid staff session response.');
 
-      const resolvedRole = String(res?.role || role).toLowerCase();
+      const resolvedRole = this.normalizeStaffRole(res?.role || normalizedRole);
       if (typeof Auth !== 'undefined' && typeof Auth.saveSessionToken === 'function') {
         Auth.saveSessionToken(token, {
           accountType: 'STAFF',
           scope: 'STAFF',
-          role: resolvedRole
+          role: resolvedRole,
+          activeId: res.activeId || userId
         });
       }
 

@@ -1,10 +1,14 @@
 /* file: assets/js/blood.js */
 /**
- * Selfcare Diagnostics - Emergency Blood Connect Controller v15.5.0
- * Backend Cloud Synchronized Edition with Exclusive Donor PIN Showcase & 30-Day Auto-Expiry
+ * Selfcare Diagnostics - Emergency Blood Connect Controller v15.6.0
+ * - Instant <1s context hydration via token-scoped scd_profile_snapshot_v1
+ * - Backend Cloud Synchronized Edition with Exclusive Donor PIN Showcase & 30-Day Auto-Expiry
  */
 
 const BloodPage = {
+  PROFILE_SNAPSHOT_KEY: 'scd_profile_snapshot_v1',
+  SNAPSHOT_TTL_MS: 10 * 60 * 1000,
+
   currentTab: 'requests', // 'requests' | 'donors' | 'history'
   historySubTab: 'requests', // 'requests' | 'donations'
   bloodRequests: [],
@@ -21,6 +25,32 @@ const BloodPage = {
       this.syncLiveCloudData();
     } catch (err) {
       console.error('[BloodConnect] Init error:', err);
+    }
+  },
+
+  getSessionTokenPrefix() {
+    try {
+      const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+        ? String(Auth.getSessionToken() || '').trim()
+        : String(localStorage.getItem('scd_session_token') || '').trim();
+      return token ? token.slice(0, 16) : '';
+    } catch (e) {
+      return '';
+    }
+  },
+
+  loadProfileSnapshot() {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return null;
+      const raw = localStorage.getItem(this.PROFILE_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.token !== prefix) return null;
+      if (Date.now() - Number(parsed.ts || 0) > this.SNAPSHOT_TTL_MS) return null;
+      return parsed.currentUser || null;
+    } catch (e) {
+      return null;
     }
   },
 
@@ -47,9 +77,6 @@ const BloodPage = {
     }
   },
 
-  /**
-   * PERMANENT RAPIDO-LIKE DONOR PIN (Fixed forever for this user)
-   */
   ensurePermanentDonorPin() {
     let pin = localStorage.getItem('selfcare_donor_permanent_pin');
     if (!pin || pin.length !== 4) {
@@ -63,14 +90,12 @@ const BloodPage = {
     return localStorage.getItem('selfcare_donor_permanent_pin') || this.ensurePermanentDonorPin();
   },
 
-  /**
-   * ACCURATE LOGGED-IN USER PHONE & PROFILE DETAILS
-   */
   getMyPhone() {
     let ph = '';
     try {
-      const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
-      ph = user.mobile || localStorage.getItem('selfcare_active_user') || '';
+      const snapUser = this.loadProfileSnapshot() || {};
+      const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || snapUser;
+      ph = user.mobile || snapUser.mobile || localStorage.getItem('selfcare_active_user') || '';
       if (!ph) {
         const storedDonor = JSON.parse(localStorage.getItem('selfcare_my_donor_profile') || '{}');
         ph = storedDonor.phone || '';
@@ -91,13 +116,15 @@ const BloodPage = {
     };
 
     try {
+      const snapUser = this.loadProfileSnapshot() || {};
       const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
-      if (user.name) profile.name = user.name;
-      if (user.bloodGroup) profile.bloodGroup = user.bloodGroup;
-      if (user.age) profile.age = user.age;
-      if (user.gender) profile.gender = user.gender;
-      if (user.location) profile.district = user.location;
-      if (user.address) profile.area = user.address;
+      const merged = { ...snapUser, ...user };
+      if (merged.name) profile.name = merged.name;
+      if (merged.bloodGroup) profile.bloodGroup = merged.bloodGroup;
+      if (merged.age) profile.age = merged.age;
+      if (merged.gender) profile.gender = merged.gender;
+      if (merged.location) profile.district = merged.location;
+      if (merged.address) profile.area = merged.address;
 
       const storedDonor = JSON.parse(localStorage.getItem('selfcare_my_donor_profile') || '{}');
       if (storedDonor.name) profile.name = storedDonor.name;
@@ -118,10 +145,6 @@ const BloodPage = {
     return prof.name || 'Voluntary Donor';
   },
 
-  /**
-   * STRICT POST OWNER CHECK:
-   * Returns true ONLY if the current logged-in phone matches the attender's phone.
-   */
   isMyCreatedRequest(reqAttenderPhone) {
     const myPhone = this.getMyPhone();
     if (!myPhone) return false;
@@ -141,9 +164,6 @@ const BloodPage = {
     return null;
   },
 
-  /**
-   * DYNAMIC DONATION HISTORY FOR LOGGED-IN DONOR
-   */
   getMyDonationHistory() {
     const myPhone = this.getMyPhone();
     if (!myPhone) return [];
@@ -172,9 +192,6 @@ const BloodPage = {
     return history;
   },
 
-  /**
-   * 1 MONTH (30 DAYS) EXPIRY & DATE/TIME FORMATTER ENGINE
-   */
   getRequestDateInfo(createdAtStr) {
     const created = createdAtStr ? new Date(createdAtStr) : new Date();
     const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
@@ -198,9 +215,6 @@ const BloodPage = {
     };
   },
 
-  /**
-   * ZERO-TYPING SMART AUTO-FILL ENGINE & ANTI-TAMPER COOLDOWN FIELD LOCK
-   */
   populateUserContext() {
     try {
       const prof = this.getMyProfile();
@@ -239,13 +253,8 @@ const BloodPage = {
       if (donArea && prof.area) donArea.value = prof.area;
 
       const todayStr = new Date().toISOString().split('T')[0];
-      if (donLastDate) {
-        donLastDate.max = todayStr;
-      }
-
-      if (donLastDate && prof.lastDonationDate) {
-        donLastDate.value = prof.lastDonationDate;
-      }
+      if (donLastDate) donLastDate.max = todayStr;
+      if (donLastDate && prof.lastDonationDate) donLastDate.value = prof.lastDonationDate;
 
       const myPhone = this.getMyPhone();
       const existingDonor = this.bloodDonors.find(d => String(d.phone || '').replace(/\D/g, '').slice(-10) === myPhone);
@@ -315,14 +324,11 @@ const BloodPage = {
     }
   },
 
-  /**
-   * TWO-WAY REALTIME CLOUD SYNC WITH GOOGLE SHEETS
-   */
   async syncLiveCloudData() {
     if (!navigator.onLine || typeof Api === 'undefined' || typeof Api.request !== 'function') return;
 
     try {
-      const res = await Api.request('getBloodData', {}, false).catch(() => null);
+      const res = await Api.request('getBloodData', {}, true).catch(() => null);
       if (res && res.status === 'success') {
         if (Array.isArray(res.requests)) {
           this.bloodRequests = res.requests;
@@ -451,7 +457,6 @@ const BloodPage = {
 
     const myPhone = this.getMyPhone();
 
-    // 1 Month (30 Days) mudinjudha filter pannum, auto-disappear aagidum
     let list = this.bloodRequests.filter(r => {
       const needed = parseInt(r.unitsNeeded || 1, 10);
       const donated = parseInt(r.unitsDonated || 0, 10);
@@ -517,7 +522,6 @@ const BloodPage = {
             <span class="urgency-pill ${urgencyClass}">${urgencyLabel}</span>
           </div>
 
-          <!-- 🕒 POSTED DATE & ⏳ END DATE STRIP -->
           <div class="request-validity-strip">
             <span class="validity-item">
               📅 <strong>Posted:</strong> ${dateInfo.postedDate}, ${dateInfo.postedTime}
@@ -930,9 +934,6 @@ const BloodPage = {
     this.openPatientDetails(reqId);
   },
 
-  /**
-   * 🛡️ COOLDOWN OUTREACH INTERCEPTOR
-   */
   contactDonor(type, phone, name, daysRemaining, whatsappText = '') {
     this.triggerHaptic();
 
@@ -1151,10 +1152,9 @@ const BloodPage = {
 
       if (diffDays >= requiredGapDays) {
         return { canDonate: true, badgeText: 'Available', daysRemaining: 0 };
-      } else {
-        const remaining = requiredGapDays - diffDays;
-        return { canDonate: false, badgeText: `⏳ Cooldown (${remaining}d left)`, daysRemaining: remaining };
       }
+      const remaining = requiredGapDays - diffDays;
+      return { canDonate: false, badgeText: `⏳ Cooldown (${remaining}d left)`, daysRemaining: remaining };
     } catch (e) {
       return { canDonate: true, badgeText: 'Available', daysRemaining: 0 };
     }
@@ -1338,7 +1338,7 @@ const BloodPage = {
       myProfile = JSON.parse(localStorage.getItem('selfcare_my_donor_profile'));
     } catch (e) {}
 
-    const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
+    const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || this.loadProfileSnapshot() || {};
     const name = myProfile?.name || user.name || 'Valued Lifesaver';
     const group = myProfile?.bloodGroup || user.bloodGroup || 'O +ve';
 
@@ -1432,7 +1432,7 @@ const BloodPage = {
           link.click();
 
           const text = encodeURIComponent(
-            `Proud to be a voluntary blood donor with Selfcare Diagnostics! 🩸 (Attached is my Lifesaver Certificate). Join: https://selfcarediagnostics.in/blood.html`
+            'Proud to be a voluntary blood donor with Selfcare Diagnostics! 🩸 (Attached is my Lifesaver Certificate). Join: https://selfcarediagnostics.in/blood.html'
           );
           setTimeout(() => {
             window.location.href = `https://wa.me/?text=${text}`;

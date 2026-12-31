@@ -1,6 +1,6 @@
 /* file: assets/js/api.js */
 /**
- * Selfcare Diagnostics - Direct Google Apps Script API Client v8.3.0
+ * Selfcare Diagnostics - Direct Google Apps Script API Client v8.5.0
  * - Attaches opaque sessionToken automatically (zero localStorage PII/credentials)
  * - Handles UNAUTHORIZED / 401 session revocation cleanly without redirect loops
  * - Adds in-memory caching + single-call getAccountBootstrap & getReportsBootstrap
@@ -105,6 +105,16 @@ const Api = {
     ].forEach((prefix) => this.invalidateCache(prefix));
   },
 
+  buildCacheKey(action, payloadData) {
+    const metaOnly = {};
+    Object.keys(payloadData || {}).forEach((k) => {
+      if (k !== 'base64Data' && k !== 'base64') {
+        metaOnly[k] = payloadData[k];
+      }
+    });
+    return `${action}_${JSON.stringify(metaOnly)}`;
+  },
+
   handleUnauthorized(action) {
     if (action === 'logoutSession') return;
     if (typeof Auth !== 'undefined' && typeof Auth.clearLocalAuth === 'function') {
@@ -148,7 +158,7 @@ const Api = {
       ...(resolvedToken ? { sessionToken: resolvedToken } : {})
     };
 
-    const cacheKey = `${action}_${JSON.stringify(payloadData)}`;
+    const cacheKey = this.buildCacheKey(action, payloadData);
 
     if (allowCache && this.responseCache.has(cacheKey)) {
       const cached = this.responseCache.get(cacheKey);

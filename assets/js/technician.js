@@ -1,6 +1,6 @@
 /* file: assets/js/technician.js */
 /**
- * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.1.0
+ * Selfcare Diagnostics - Pure Lab Reception & Billing Engine v8.1.1
  * Features:
  * 1. Pure Lab Desk Billing ONLY (Isolated from Customer & Home Collection navigation).
  * 2. Multi-Patient Collapsible Dropdown Queue + Per-Patient Select Checkbox + Select-to-Print.
@@ -392,7 +392,7 @@ const TechnicianApp = {
         type: isWithLogo ? 'with_logo' : 'without_logo',
         print: '1'
       });
-      window.open(`pdf.html?${q.toString()}`, '_blank');
+      window.location.href = `pdf.html?${q.toString()}`;
       return;
     }
 
@@ -1327,14 +1327,16 @@ const TechnicianApp = {
 
       if (typeof Api !== 'undefined') {
         try {
-          const resT = await (Api.request ? Api.request('getAdminTests', {}, false).catch(() => null) : null) ||
+          const resT = await (Api.request ? Api.request('getAdminTests', {}, false).catch((e) => { console.warn('[LabDesk] getAdminTests notice:', e?.message || e); return null; }) : null) ||
                        await (Api.getTests ? Api.getTests() : Api.request('getTests'));
           freshTests = resT?.tests || resT?.data?.tests || (Array.isArray(resT?.data) ? resT.data : (Array.isArray(resT) ? resT : []));
 
-          const resP = await (Api.request ? Api.request('getAdminPackages', {}, false).catch(() => null) : null) ||
+          const resP = await (Api.request ? Api.request('getAdminPackages', {}, false).catch((e) => { console.warn('[LabDesk] getAdminPackages notice:', e?.message || e); return null; }) : null) ||
                        await (Api.getPackages ? Api.getPackages() : Api.request('getPackages'));
           freshPkgs = resP?.packages || resP?.data?.packages || (Array.isArray(resP?.data) ? resP.data : (Array.isArray(resP) ? resP : []));
-        } catch (apiErr) {}
+        } catch (apiErr) {
+          console.warn('[LabDesk] Catalogue fetch notice:', apiErr?.message || apiErr);
+        }
       }
 
       if (freshTests.length > 0 || freshPkgs.length > 0) {

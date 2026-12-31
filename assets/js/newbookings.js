@@ -64,12 +64,51 @@ const NewBookingsApp = {
     }
   },
 
+  getSessionToken() {
+    if (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function') {
+      return Auth.getSessionToken();
+    }
+    try {
+      return String(localStorage.getItem('scd_session_token') || '').trim();
+    } catch (e) {
+      return '';
+    }
+  },
+
+  async apiCall(action, payload = {}) {
+    if (typeof Api === 'undefined') throw new Error('Api client not available');
+    const sessionToken = this.getSessionToken();
+    const body = sessionToken && !payload.sessionToken ? { ...payload, sessionToken } : payload;
+    if (action === 'getTests' && typeof Api.getTests === 'function') return Api.getTests();
+    if (action === 'getPackages' && typeof Api.getPackages === 'function') return Api.getPackages();
+    if (action === 'createBooking' && typeof Api.createBooking === 'function') return Api.createBooking(body);
+    if (typeof Api.request === 'function') return Api.request(action, body);
+    throw new Error(`Unsupported API action: ${action}`);
+  },
+
   async init() {
-    this.currentCaptain = this.getCaptainSession();
+    if (sessionStorage.getItem('scd_nb_auth_redirecting') === '1') {
+      sessionStorage.removeItem('scd_nb_auth_redirecting');
+    }
+
+    this.currentCaptain = await this.resolveCaptainSession();
     if (!this.currentCaptain) {
-      window.location.replace('login.html?portal=staff');
+      const bounceCount = Number(sessionStorage.getItem('scd_nb_bounce_count') || '0');
+      if (bounceCount >= 1) {
+        sessionStorage.removeItem('scd_nb_bounce_count');
+        this.safeToast('Staff session missing. Please sign in to Home Collection.', 'error');
+        window.location.replace('home-collection.html');
+        return;
+      }
+      sessionStorage.setItem('scd_nb_bounce_count', String(bounceCount + 1));
+      sessionStorage.setItem('scd_nb_auth_redirecting', '1');
+      const nextUrl = encodeURIComponent('newbookings.html');
+      window.location.replace(`login.html?portal=staff&redirect=${nextUrl}`);
       return;
     }
+
+    sessionStorage.removeItem('scd_nb_bounce_count');
+    sessionStorage.removeItem('scd_nb_auth_redirecting');
 
     const capNameEl = document.getElementById('nb-captain-name');
     if (capNameEl) capNameEl.textContent = this.currentCaptain.name;
@@ -88,20 +127,37 @@ const NewBookingsApp = {
     });
   },
 
-  getCaptainSession() {
-    try {
-      const raw = localStorage.getItem('selfcare_captain_session') || localStorage.getItem('selfcare_active_tech');
-      if (!raw) return null;
-      const p = JSON.parse(raw);
-      const id = p?.id || p?.staffId || p?.captainId;
-      if (!id) return null;
-      return { id, name: p.name || p.technicianName || 'Selfcare Captain', mobile: p.mobile || '' };
-    } catch (e) {
-      return null;
+  async resolveCaptainSession() {
+    const token = this.getSessionToken();
+    if (!token) return null;
+
+    if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
+      try {
+        const sess = await Auth.checkSession();
+        if (sess && sess.authenticated) {
+          const role = String(sess.role || '').toLowerCase();
+          const acct = String(sess.accountType || '').toUpperCase();
+          if (acct === 'STAFF' || ['admin', 'homecollection', 'captain'].includes(role)) {
+            const activeId = String(sess.activeId || sess.user?.staffId || sess.user?.userId || role || 'STAFF').trim();
+            const name = String(sess.user?.name || sess.staff?.name || 'Selfcare Captain').trim();
+            return { id: activeId, name, mobile: String(sess.user?.mobile || '') };
+          }
+        }
+      } catch (e) {}
     }
+
+    const hint = (typeof Auth !== 'undefined' && typeof Auth.getSessionHint === 'function')
+      ? Auth.getSessionHint()
+      : null;
+    if (hint && (hint.accountType === 'STAFF' || ['admin', 'homecollection', 'captain'].includes(String(hint.role || '').toLowerCase()))) {
+      return { id: String(hint.role || 'STAFF').toUpperCase(), name: 'Selfcare Captain', mobile: '' };
+    }
+
+    return null;
   },
 
   refreshWalletBadge() {
+    if (!this.currentCaptain?.id) return;
     try {
       const w = JSON.parse(localStorage.getItem(`selfcare_hc_wallet_${this.currentCaptain.id}`) || '{}');
       const pill = document.getElementById('nb-captain-earning-pill');
@@ -400,7 +456,7 @@ const NewBookingsApp = {
       const p = batch[i];
       const rec = await this.finalizeAndStoreBooking({
         ...p,
-        cashTendered: i === 0 ? this.activeCashTendered : 0,
+        cashTendered: Number(p.finalAmount || 0),
         changeReturned: i === batch.length - 1 ? this.activeChangeReturned : 0,
         paymentMode: this.currentPaymentMode === 'LINK' ? 'ONLINE_RAZORPAY' : 'CASH',
         paymentStatus: 'PAID',
@@ -484,8 +540,8 @@ const NewBookingsApp = {
 
   async loadCatalogueData() {
     try {
-      const cachedTests = JSON.parse(localStorage.getItem('selfcare_tests_admin_db') || localStorage.getItem('cache_tests') || '[]');
-      const cachedPkgs = JSON.parse(localStorage.getItem('selfcare_packages_admin_db') || localStorage.getItem('cache_packages') || '[]');
+      const cachedTests = JSON.parse(localStorage.getItem('cache_tests') || '[]');
+      const cachedPkgs = JSON.parse(localStorage.getItem('cache_packages') || '[]');
       if (cachedTests.length > 0 || cachedPkgs.length > 0) {
         this.catalogueList = [
           ...cachedTests.map(t => ({ ...t, itemType: 'test' })),
@@ -496,8 +552,8 @@ const NewBookingsApp = {
       }
       if (navigator.onLine && typeof Api !== 'undefined') {
         const [resT, resP] = await Promise.all([
-          (Api.getTests ? Api.getTests() : Api.request('getTests')).catch(() => null),
-          (Api.getPackages ? Api.getPackages() : Api.request('getPackages')).catch(() => null)
+          this.apiCall('getTests').catch(() => null),
+          this.apiCall('getPackages').catch(() => null)
         ]);
         const freshT = resT?.tests || resT?.data?.tests || (Array.isArray(resT?.data) ? resT.data : (Array.isArray(resT) ? resT : []));
         const freshP = resP?.packages || resP?.data?.packages || (Array.isArray(resP?.data) ? resP.data : (Array.isArray(resP) ? resP : []));
@@ -663,7 +719,7 @@ const NewBookingsApp = {
     let labelText = `Coupon (${code})`;
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
-        const res = await Api.request('validateCoupon', { code });
+        const res = await this.apiCall('validateCoupon', { code });
         const d = res?.data || res;
         if (d && d.valid) {
           discountPercent = Number(d.percent || d.discountPercent || 10);
@@ -682,7 +738,7 @@ const NewBookingsApp = {
   async fetchTodayBookingsForHousehold(mobile) {
     if (!navigator.onLine || typeof Api === 'undefined' || mobile.length !== 10) return;
     try {
-      const res = await Api.request('getBookingsByPatient', { patientPhone: mobile, mobile });
+      const res = await this.apiCall('getBookingsByPatient', { patientPhone: mobile, mobile });
       const list = res?.bookings || res?.data?.bookings || (Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []));
       const todayYmd = this.getLocalYmd(new Date());
       this.todayCloudBookingsCache = list.filter(b => {
@@ -1053,9 +1109,9 @@ const NewBookingsApp = {
     if (navigator.onLine && typeof Api !== 'undefined') {
       try {
         const [profRes, famRes, memRes] = await Promise.all([
-          Api.request('getProfile', { userId: mobile, mobile }).catch(() => null),
-          Api.request('getFamilyMembers', { userId: mobile, mobile }).catch(() => null),
-          Api.request('getMembershipStatus', { userId: mobile, mobile }).catch(() => null)
+          this.apiCall('getProfile', { userId: mobile, mobile }).catch(() => null),
+          this.apiCall('getFamilyMembers', { userId: mobile, mobile }).catch(() => null),
+          this.apiCall('getMembershipStatus', { userId: mobile, mobile }).catch(() => null)
         ]);
         const u = profRes?.data || profRes?.profile || profRes?.user;
         const paidFamIds = Array.isArray(memRes?.paidFamilyMemberIds) ? memRes.paidFamilyMemberIds : [];
@@ -1094,8 +1150,6 @@ const NewBookingsApp = {
           this.isExistingMobile = true;
           this.verifiedNotInBackend = false;
           this.lookupMembersList = cloudMembers;
-          localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify({ ...cloudMembers[0], mobile, familyMembers: cloudMembers.slice(1) }));
-          localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(cloudMembers.slice(1)));
           this.applySelectedPersonToForm(cloudMembers[0], mobile, true);
           if (cloudMembers.length > 1 && this.familyPopupShownForMobile !== mobile) {
             this.openFamilyMemberSelectModal(false);
@@ -1196,7 +1250,7 @@ const NewBookingsApp = {
     for (let i = 0; i < batch.length; i++) {
       const rec = await this.finalizeAndStoreBooking({
         ...batch[i],
-        cashTendered: i === 0 ? this.activeCashTendered : 0,
+        cashTendered: Number(batch[i].finalAmount || 0),
         changeReturned: i === batch.length - 1 ? changeReturned : 0,
         paymentMode: this.currentPaymentMode === 'LINK' ? 'ONLINE_RAZORPAY' : 'CASH',
         paymentStatus: 'PAID',
@@ -1227,7 +1281,7 @@ const NewBookingsApp = {
 
     this.safeToast('Generating 5-Minute Razorpay Link (GPay / Card / UPI)...', 'info');
     try {
-      const res = await Api.request('createPaymentLink', {
+      const res = await this.apiCall('createPaymentLink', {
         amount: totalPayable, bookingId: data.bookingId, mobile: data.mobile,
         patientName: data.name, email: data.email, upi_link: false,
         methods: { upi: true, card: true, emi: true, netbanking: true, wallet: true },
@@ -1265,7 +1319,7 @@ const NewBookingsApp = {
     this.linkPollingInterval = setInterval(async () => {
       if (!this.activePaymentLinkId || this.isFinalizingOnlineBill) return;
       try {
-        const res = await Api.request('checkPaymentLinkStatus', { paymentLinkId: this.activePaymentLinkId, bookingId: this.pendingBookingData?.bookingId || '' });
+        const res = await this.apiCall('checkPaymentLinkStatus', { paymentLinkId: this.activePaymentLinkId, bookingId: this.pendingBookingData?.bookingId || '' });
         const st = res?.data || res;
         if (st && st.isPaid) await this.completeOnlinePaidBill(st.paymentId || '');
         else if (st && st.isExpired) this.handlePaymentLinkExpired();
@@ -1276,7 +1330,7 @@ const NewBookingsApp = {
   async manualCheckLinkPayment() {
     if (!this.activePaymentLinkId || this.isFinalizingOnlineBill) return;
     try {
-      const res = await Api.request('checkPaymentLinkStatus', { paymentLinkId: this.activePaymentLinkId, bookingId: this.pendingBookingData?.bookingId || '' });
+      const res = await this.apiCall('checkPaymentLinkStatus', { paymentLinkId: this.activePaymentLinkId, bookingId: this.pendingBookingData?.bookingId || '' });
       const st = res?.data || res;
       if (st && st.isPaid) await this.completeOnlinePaidBill(st.paymentId || '');
       else this.safeToast('Payment not yet completed by customer', 'info');
@@ -1328,59 +1382,9 @@ const NewBookingsApp = {
   syncCustomerAndFamilyLocalCache(data) {
     const mobile = String(data.mobile || '').replace(/\D/g, '').slice(-10);
     if (mobile.length !== 10) return { targetSheet: 'customers', memberId: '' };
-
-    const normDob = this.normalizeDobForDateInput(data.dob || '');
-    const liveAge = normDob ? this.calculateAgeFromDob(normDob) : (data.age || '');
-
-    let existingProfile = null;
-    try { existingProfile = JSON.parse(localStorage.getItem(`selfcare_profile_${mobile}`) || 'null'); } catch (e) {}
-
-    let familyList = [];
-    try {
-      const famRaw = JSON.parse(localStorage.getItem(`selfcare_family_${mobile}`) || '[]');
-      if (Array.isArray(famRaw)) familyList = famRaw;
-    } catch (e) {}
-
-    const primaryNameNorm = String(existingProfile?.name || existingProfile?.FullName || '').trim().toLowerCase();
-    const currentNameNorm = String(data.rawName || '').trim().toLowerCase();
-
-    if (!existingProfile || !primaryNameNorm) {
-      const primaryRecord = {
-        id: `SCD_CUST_${mobile.slice(-6)}`, name: data.rawName, salutation: data.salutation,
-        mobile, dob: normDob, age: liveAge, gender: data.gender, email: data.email || '',
-        address: data.address || '', gpsLocation: data.gpsLocation || '',
-        membership: existingProfile?.membership || 'Regular', familyMembers: familyList
-      };
-      localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(primaryRecord));
-      return { targetSheet: 'customers', memberId: primaryRecord.id };
-    }
-
-    if (primaryNameNorm === currentNameNorm) {
-      const updatedPrimary = {
-        ...existingProfile, name: data.rawName, salutation: data.salutation, mobile,
-        dob: normDob || existingProfile.dob || '', age: liveAge, gender: data.gender,
-        email: data.email || existingProfile.email || '', address: data.address || existingProfile.address || '',
-        gpsLocation: data.gpsLocation || existingProfile.gpsLocation || '', familyMembers: familyList
-      };
-      localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify(updatedPrimary));
-      return { targetSheet: 'customers', memberId: updatedPrimary.id || `SCD_CUST_${mobile.slice(-6)}` };
-    }
-
-    const famIdx = familyList.findIndex(fm => String(fm?.name || '').trim().toLowerCase() === currentNameNorm);
-    const memberId = famIdx >= 0 ? (familyList[famIdx].memberId || familyList[famIdx].id || `FAM_${mobile.slice(-4)}_${famIdx + 1}`) : `FAM_${mobile.slice(-4)}_${familyList.length + 1}`;
-    const famRecord = {
-      id: memberId, memberId, parentMobile: mobile, name: data.rawName, salutation: data.salutation,
-      relation: famIdx >= 0 ? (familyList[famIdx].relation || 'Family Member') : 'Family Member',
-      dob: normDob || (famIdx >= 0 ? familyList[famIdx].dob || '' : ''),
-      age: liveAge, gender: data.gender, email: data.email || (famIdx >= 0 ? familyList[famIdx].email || '' : '')
-    };
-
-    if (famIdx >= 0) familyList[famIdx] = { ...familyList[famIdx], ...famRecord };
-    else familyList.push(famRecord);
-
-    localStorage.setItem(`selfcare_family_${mobile}`, JSON.stringify(familyList));
-    localStorage.setItem(`selfcare_profile_${mobile}`, JSON.stringify({ ...existingProfile, familyMembers: familyList }));
-    return { targetSheet: 'familyMembers', memberId };
+    const isPrimary = this.customerClassification !== 'EXISTING_FAMILY';
+    const memberId = data.memberId || (isPrimary ? `SCD_CUST_${mobile.slice(-6)}` : `FAM_${mobile.slice(-4)}_1`);
+    return { targetSheet: isPrimary ? 'customers' : 'familyMembers', memberId };
   },
 
   async syncCustomerAndFamilyBackend(data, syncMeta) {
@@ -1396,9 +1400,9 @@ const NewBookingsApp = {
     };
 
     if (syncMeta.targetSheet === 'customers') {
-      await Api.request('upsertCustomerProfile', payload).catch(() => Api.request('saveProfile', payload));
+      await this.apiCall('upsertCustomerProfile', payload).catch(() => this.apiCall('saveProfile', payload));
     } else {
-      await Api.request('addFamilyMember', payload).catch(() => Api.request('upsertFamilyMember', payload));
+      await this.apiCall('addFamilyMember', payload).catch(() => this.apiCall('upsertFamilyMember', payload));
     }
   },
 
@@ -1429,7 +1433,7 @@ const NewBookingsApp = {
       if (!doc) return '';
       const base64 = doc.output('datauristring').split(',')[1] || '';
       const fileName = `${String(b.patientName || 'Customer').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_')}_${b.bookingId}.pdf`;
-      const res = await Api.request('uploadFileToDrive', { folderId: this.RECEIPT_DRIVE_FOLDER_ID, fileName, mimeType: 'application/pdf', base64, bookingId: b.bookingId, patientName: b.patientName, patientPhone: b.patientPhone, fileCategory: 'RECEIPT' });
+      const res = await this.apiCall('uploadFileToDrive', { folderId: this.RECEIPT_DRIVE_FOLDER_ID, fileName, mimeType: 'application/pdf', base64, bookingId: b.bookingId, patientName: b.patientName, patientPhone: b.patientPhone, fileCategory: 'RECEIPT' });
       return res?.fileUrl || res?.data?.fileUrl || '';
     } catch (e) { return ''; }
   },
@@ -1495,8 +1499,8 @@ const NewBookingsApp = {
     if (navigator.onLine && typeof Api !== 'undefined') {
       const syncResults = await Promise.allSettled([
         this.syncCustomerAndFamilyBackend({ ...data, dob: normDob, age: liveAge }, syncMeta),
-        (typeof Api.createBooking === 'function' ? Api.createBooking(bookingRecord) : Api.request('createBooking', bookingRecord)),
-        Api.request('completeHomeCollection', {
+        this.apiCall('createBooking', bookingRecord),
+        this.apiCall('completeHomeCollection', {
           bookingId: bookingRecord.bookingId, captainId: this.currentCaptain.id, captainName: this.currentCaptain.name,
           techId: this.currentCaptain.id, techName: this.currentCaptain.name, techEarning: fee,
           isSameDayHouseholdAddon: Boolean(data.isSameDayHouseholdAddon), linkedBookingId: data.linkedBookingId || '',

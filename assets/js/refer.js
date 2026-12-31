@@ -1,9 +1,15 @@
 /* file: assets/js/refer.js */
 /**
- * Selfcare Diagnostics - Refer & Earn Controller v16.2.2
+ * Selfcare Diagnostics - Refer & Earn Controller v16.3.0
+ * - Instant <1s paint via token-scoped scd_profile_snapshot_v1 + scd_referral_snapshot_v1
+ * - Non-blocking background Auth.checkSession() & getReferralData sync
  */
 
 const ReferPage = {
+  PROFILE_SNAPSHOT_KEY: 'scd_profile_snapshot_v1',
+  REFERRAL_SNAPSHOT_KEY: 'scd_referral_snapshot_v1',
+  SNAPSHOT_TTL_MS: 10 * 60 * 1000,
+
   currentMobile: '',
   referralCode: '',
   MAX_DISCOUNT_CAP: 2499,
@@ -22,6 +28,61 @@ const ReferPage = {
     return digits.length >= 10 ? digits.slice(-10) : '';
   },
 
+  getSessionTokenPrefix() {
+    try {
+      const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+        ? String(Auth.getSessionToken() || '').trim()
+        : String(localStorage.getItem('scd_session_token') || '').trim();
+      return token ? token.slice(0, 16) : '';
+    } catch (e) {
+      return '';
+    }
+  },
+
+  loadProfileSnapshot() {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return null;
+      const raw = localStorage.getItem(this.PROFILE_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.token !== prefix) return null;
+      if (Date.now() - Number(parsed.ts || 0) > this.SNAPSHOT_TTL_MS) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  loadReferralSnapshot(mobile) {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return null;
+      const raw = localStorage.getItem(this.REFERRAL_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.token !== prefix) return null;
+      if (mobile && parsed.mobile && parsed.mobile !== mobile) return null;
+      if (Date.now() - Number(parsed.ts || 0) > this.SNAPSHOT_TTL_MS) return null;
+      return parsed.data || null;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  saveReferralSnapshot() {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return;
+      localStorage.setItem(this.REFERRAL_SNAPSHOT_KEY, JSON.stringify({
+        token: prefix,
+        mobile: this.currentMobile || '',
+        ts: Date.now(),
+        data: this.referralData
+      }));
+    } catch (e) {}
+  },
+
   getBaseAppUrl() {
     if (typeof Config !== 'undefined' && Config.APP_BASE_URL) {
       return String(Config.APP_BASE_URL).replace(/\/+$/, '');
@@ -36,31 +97,38 @@ const ReferPage = {
     return `+91 ${raw}`;
   },
 
-  async init() {
+  init() {
     try {
       this.loadUserSession();
       this.generateReferralCode();
       this.loadReferralData();
       this.renderUI();
 
-      if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
-        const sess = await Auth.checkSession().catch(() => null);
-        if (sess && sess.authenticated && sess.user && sess.user.mobile) {
-          const clean = this.cleanMobile(sess.user.mobile);
-          if (clean && clean !== this.currentMobile) {
-            this.currentMobile = clean;
-            localStorage.setItem('selfcare_active_user', clean);
-            this.generateReferralCode();
-            this.loadReferralData();
-            this.renderUI();
-          }
-        }
+      if (navigator.onLine) {
+        this.hydrateFromBackendBackground().catch((err) => {
+          console.warn('[ReferPage] Background hydrate notice:', err);
+        });
       }
-
-      await this.syncWithCloud();
     } catch (err) {
       console.error('[ReferPage] Init error:', err);
     }
+  },
+
+  async hydrateFromBackendBackground() {
+    if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
+      const sess = await Auth.checkSession().catch(() => null);
+      if (sess && sess.authenticated && sess.user && sess.user.mobile) {
+        const clean = this.cleanMobile(sess.user.mobile);
+        if (clean && clean !== this.currentMobile) {
+          this.currentMobile = clean;
+          localStorage.setItem('selfcare_active_user', clean);
+          this.generateReferralCode();
+          this.loadReferralData();
+          this.renderUI();
+        }
+      }
+    }
+    await this.syncWithCloud();
   },
 
   triggerHaptic() {
@@ -83,6 +151,11 @@ const ReferPage = {
       const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || null;
       if (user) candidates.push(user.mobile, user.Mobile, user.phone, user.Phone, user.userId);
     } catch (e) {}
+
+    const snap = this.loadProfileSnapshot();
+    if (snap && snap.currentUser) {
+      candidates.push(snap.currentUser.mobile, snap.currentUser.userId);
+    }
 
     candidates.push(localStorage.getItem('selfcare_active_user'));
 
@@ -118,6 +191,13 @@ const ReferPage = {
   },
 
   loadReferralData() {
+    const snapData = this.loadReferralSnapshot(this.currentMobile);
+    if (snapData && typeof snapData === 'object') {
+      this.referralData = { ...this.referralData, ...snapData };
+      this.calculateDiscountStatus();
+      return;
+    }
+
     const storageKey = `selfcare_referral_${this.currentMobile || 'guest'}`;
     const raw = localStorage.getItem(storageKey);
 
@@ -151,6 +231,7 @@ const ReferPage = {
     localStorage.setItem(storageKey, JSON.stringify(this.referralData));
     localStorage.setItem('selfcare_active_referral_discount', String(this.referralData.activeDiscountPercent || 0));
     localStorage.setItem('selfcare_referral_max_cap', String(this.MAX_DISCOUNT_CAP));
+    this.saveReferralSnapshot();
   },
 
   calculateDiscountStatus() {
@@ -610,7 +691,7 @@ const ReferPage = {
     if (!navigator.onLine || typeof Api === 'undefined' || typeof Api.request !== 'function' || !this.currentMobile) return;
 
     try {
-      const rawRes = await Api.request('getReferralData', { mobile: this.currentMobile }, false).catch(() => null);
+      const rawRes = await Api.request('getReferralData', { mobile: this.currentMobile }, true).catch(() => null);
       const payload = (rawRes && rawRes.data && typeof rawRes.data === 'object' && !Array.isArray(rawRes.data))
         ? rawRes.data
         : rawRes;

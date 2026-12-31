@@ -1,13 +1,16 @@
 /* file: assets/js/membership.js */
 /**
- * Selfcare Diagnostics - VIP Membership & Razorpay Controller v2.3.1
+ * Selfcare Diagnostics - VIP Membership & Razorpay Controller v2.4.0
  * - Annual CarePass VIP price: ₹99 / person / year
+ * - Instant <1s paint via token-scoped scd_profile_snapshot_v1 + background getAccountBootstrap() sync
  * - Robust session & mobile resolution (matches profile.js)
- * - Hydrates name, mobile & membership from Auth session + getProfile + getMembershipStatus
  * - Supports active VIP status even if MembershipExpiry is blank (legacy/manual rows)
  */
 
 const MembershipPage = {
+  PROFILE_SNAPSHOT_KEY: 'scd_profile_snapshot_v1',
+  PROFILE_SNAPSHOT_TTL_MS: 10 * 60 * 1000,
+
   PER_HEAD_PRICE: 99,
   currentUser: null,
   familyMembers: [],
@@ -46,6 +49,56 @@ const MembershipPage = {
     return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
   },
 
+  unwrapResponse(res) {
+    if (!res || typeof res !== 'object') return res;
+    if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+      return { ...res, ...res.data };
+    }
+    return res;
+  },
+
+  getSessionTokenPrefix() {
+    try {
+      const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+        ? String(Auth.getSessionToken() || '').trim()
+        : String(localStorage.getItem('scd_session_token') || '').trim();
+      return token ? token.slice(0, 16) : '';
+    } catch (e) {
+      return '';
+    }
+  },
+
+  loadProfileSnapshot() {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return null;
+      const raw = localStorage.getItem(this.PROFILE_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.token !== prefix) return null;
+      if (Date.now() - Number(parsed.ts || 0) > this.PROFILE_SNAPSHOT_TTL_MS) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  saveProfileSnapshot(membershipInfo = null) {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return;
+      const prev = this.loadProfileSnapshot() || {};
+      localStorage.setItem(this.PROFILE_SNAPSHOT_KEY, JSON.stringify({
+        token: prefix,
+        ts: Date.now(),
+        currentUser: this.currentUser,
+        familyMembers: this.familyMembers,
+        membershipInfo: membershipInfo || prev.membershipInfo || null
+      }));
+      localStorage.removeItem('scd_reports_snapshot_v1');
+    } catch (e) {}
+  },
+
   resolveSessionMobile() {
     const candidates = [];
 
@@ -56,6 +109,11 @@ const MembershipPage = {
           candidates.push(authUser.mobile, authUser.Mobile, authUser.phone, authUser.Phone, authUser.userId, authUser.UserID);
         }
       } catch (e) {}
+    }
+
+    const snap = this.loadProfileSnapshot();
+    if (snap && snap.currentUser) {
+      candidates.push(snap.currentUser.mobile, snap.currentUser.userId);
     }
 
     if (typeof localStorage !== 'undefined') {
@@ -95,13 +153,21 @@ const MembershipPage = {
     return !isNaN(exp.getTime()) && exp > new Date();
   },
 
-  async init() {
+  init() {
     this.loadUserData();
     this.checkExistingMembership();
     this.renderPrimaryUser();
     this.renderFamilyOptions();
     this.calculateTotal();
 
+    if (navigator.onLine) {
+      this.hydrateFromBackendBackground().catch((err) => {
+        console.warn('Membership background hydrate warning:', err);
+      });
+    }
+  },
+
+  async hydrateFromBackendBackground() {
     if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
       const sess = await Auth.checkSession().catch(() => null);
       if (sess && sess.authenticated) {
@@ -129,15 +195,127 @@ const MembershipPage = {
       }
     }
 
-    await this.syncProfileFromBackend();
-    await this.syncMembershipFromBackend();
+    const bootstrapped = await this.syncAccountBootstrapFast();
+    if (!bootstrapped) {
+      await this.syncProfileFromBackend();
+      await this.syncMembershipFromBackend();
+    }
+  },
+
+  async syncAccountBootstrapFast() {
+    if (typeof Api === 'undefined' || typeof Api.getAccountBootstrap !== 'function') return false;
+    const activeMobile = this.currentUser?.mobile || this.resolveSessionMobile();
+    const activeUserId = this.currentUser?.userId || (activeMobile ? 'SCD_' + activeMobile : '');
+    if (!activeMobile && !activeUserId) return false;
+
+    try {
+      const rawBoot = await Api.getAccountBootstrap({
+        userId: activeUserId,
+        primaryUserId: activeUserId,
+        mobile: activeMobile,
+        primaryMobile: activeMobile
+      }, true).catch(() => null);
+
+      const boot = this.unwrapResponse(rawBoot);
+      if (!boot || typeof boot !== 'object' || (!boot.profile && !boot.familyMembers && !boot.membership)) {
+        return false;
+      }
+
+      const p = (boot.profile && typeof boot.profile === 'object') ? boot.profile : (boot.user || null);
+      const mem = (boot.membership && typeof boot.membership === 'object') ? boot.membership : {};
+
+      if (p) {
+        const resolvedMob = this.cleanMobile(p.mobile || p.Mobile || activeMobile);
+        const resolvedName = (p.name || p.Name || '').trim();
+        const resolvedMem = mem.membership || p.membership || p.Membership || this.currentUser.membership;
+        const resolvedExp = mem.expiryDate || mem.primaryExpiry || p.membershipExpiry || p.MembershipExpiry || this.currentUser.membershipExpiry || '';
+
+        this.currentUser = {
+          ...this.currentUser,
+          userId: p.userId || p.UserID || activeUserId || (resolvedMob ? 'SCD_' + resolvedMob : ''),
+          name: resolvedName || this.currentUser.name,
+          mobile: resolvedMob || this.currentUser.mobile,
+          email: p.email || p.Email || this.currentUser.email,
+          membership: resolvedMem,
+          membershipExpiry: resolvedExp
+        };
+
+        if (resolvedMob) {
+          const serialized = JSON.stringify(this.currentUser);
+          localStorage.setItem('selfcare_active_user', resolvedMob);
+          localStorage.setItem(`selfcare_profile_${resolvedMob}`, serialized);
+          localStorage.setItem('selfcare_customer_profile', serialized);
+          localStorage.setItem('selfcare_permanent_user', serialized);
+        }
+      }
+
+      const isVip = Boolean(mem.isPrimaryVip || mem.isMember || this.isActiveMembershipStatus(mem.membership || this.currentUser.membership));
+      const expiryStr = mem.primaryExpiry || mem.expiryDate || this.currentUser.membershipExpiry || '';
+      if (isVip && this.applyPrimaryVipState(expiryStr)) {
+        const mob = this.currentUser.mobile;
+        if (mob) {
+          localStorage.setItem(`selfcare_membership_${mob}`, JSON.stringify({
+            status: 'Membership',
+            membership: 'Membership',
+            expiryDate: this.primaryExpiry ? this.primaryExpiry.toISOString() : ''
+          }));
+          localStorage.setItem('selfcare_is_vip_member', 'true');
+        }
+      }
+
+      const paidIds = mem.paidFamilyMemberIds || [];
+      const expiryMap = mem.familyExpiryMap || {};
+      const incomingFam = Array.isArray(boot.familyMembers) ? boot.familyMembers : (Array.isArray(mem.familyMembers) ? mem.familyMembers : null);
+
+      if (Array.isArray(incomingFam) && mem.scope !== 'FAMILY') {
+        this.familyMembers = incomingFam
+          .filter((m) => String((m && (m.status || m.Status)) || '').toLowerCase() !== 'migrated')
+          .map((m, idx) => {
+            const mId = m.id || m.MemberID || `FAM_${idx}`;
+            const isCovered = paidIds.includes(mId);
+            return {
+              ...m,
+              id: mId,
+              name: m.name || m.Name || 'Member',
+              relation: m.relation || m.Relation || 'Family',
+              age: m.age || m.Age || '',
+              mobile: this.cleanMobile(m.mobile || m.Mobile || ''),
+              membership: isCovered ? 'Membership' : (m.membership || m.Membership || 'Regular'),
+              expiryDate: isCovered ? (expiryMap[mId] || expiryStr) : (m.expiryDate || m.MembershipExpiry || '')
+            };
+          });
+        this.selectedMemberIds.forEach((id) => {
+          const found = this.familyMembers.find((f) => f.id === id);
+          if (found && this.isMemberVipActive(found)) this.selectedMemberIds.delete(id);
+        });
+        const mob = this.currentUser.mobile;
+        localStorage.setItem('selfcare_family_members', JSON.stringify(this.familyMembers));
+        if (mob) localStorage.setItem(`selfcare_family_${mob}`, JSON.stringify(this.familyMembers));
+      }
+
+      this.saveProfileSnapshot({
+        status: isVip ? 'Membership' : 'Regular',
+        isPrimaryVip: isVip,
+        planName: isVip ? 'CarePass VIP' : 'Regular',
+        expiryDate: expiryStr,
+        coveredMembers: paidIds
+      });
+
+      this.renderPrimaryUser();
+      this.renderFamilyOptions();
+      this.calculateTotal();
+      return true;
+    } catch (e) {
+      return false;
+    }
   },
 
   loadUserData() {
+    const snap = this.loadProfileSnapshot();
     const authUser = (typeof Auth !== 'undefined' && typeof Auth.getUser === 'function') ? Auth.getUser() : null;
     const activeMobile = this.resolveSessionMobile();
 
-    let storedUser = authUser || null;
+    let storedUser = authUser || snap?.currentUser || null;
     if (!storedUser || !storedUser.name) {
       const keys = [
         activeMobile ? `selfcare_profile_${activeMobile}` : null,
@@ -181,7 +359,7 @@ const MembershipPage = {
       }
       const rawFam = (userMobile && localStorage.getItem(`selfcare_family_${userMobile}`))
         || localStorage.getItem('selfcare_family_members');
-      const parsed = rawFam ? JSON.parse(rawFam) : [];
+      const parsed = rawFam ? JSON.parse(rawFam) : (snap?.familyMembers || []);
       this.familyMembers = Array.isArray(parsed)
         ? parsed.filter((m) => String((m && m.status) || '').toLowerCase() !== 'migrated')
         : [];
@@ -244,8 +422,8 @@ const MembershipPage = {
     const activeUserId = this.currentUser.userId || (activeMobile ? 'SCD_' + activeMobile : '');
 
     try {
-      const res = await Api.request('getProfile', { userId: activeUserId, mobile: activeMobile }, false);
-      const data = (res && res.data && typeof res.data === 'object') ? { ...res, ...res.data } : res;
+      const res = await Api.request('getProfile', { userId: activeUserId, mobile: activeMobile }, true);
+      const data = this.unwrapResponse(res);
       const p = (data && data.profile && typeof data.profile === 'object') ? data.profile : null;
       if (!p) return;
 
@@ -276,6 +454,7 @@ const MembershipPage = {
         localStorage.setItem('selfcare_permanent_user', serialized);
       }
 
+      this.saveProfileSnapshot();
       this.renderPrimaryUser();
       this.calculateTotal();
     } catch (err) {
@@ -293,8 +472,8 @@ const MembershipPage = {
           mobile: activeMobile,
           primaryMobile: activeMobile,
           userId: this.currentUser.userId || ('SCD_' + activeMobile)
-        }, false);
-        const data = (res && res.data && typeof res.data === 'object') ? { ...res, ...res.data } : res;
+        }, true);
+        const data = this.unwrapResponse(res);
 
         if (data && (data.status === 'success' || data.success === true || data.isMember !== undefined)) {
           let updated = false;
@@ -345,6 +524,13 @@ const MembershipPage = {
               localStorage.setItem('selfcare_family_members', JSON.stringify(this.familyMembers));
               localStorage.setItem(`selfcare_family_${activeMobile}`, JSON.stringify(this.familyMembers));
             }
+            this.saveProfileSnapshot({
+              status: isVip ? 'Membership' : 'Regular',
+              isPrimaryVip: isVip,
+              planName: isVip ? 'CarePass VIP' : 'Regular',
+              expiryDate: expiryStr,
+              coveredMembers: paidIds
+            });
             this.renderPrimaryUser();
             this.renderFamilyOptions();
             this.calculateTotal();
@@ -686,6 +872,12 @@ const MembershipPage = {
     this.selectedMemberIds.clear();
     localStorage.setItem('selfcare_family_members', JSON.stringify(this.familyMembers));
     localStorage.setItem(`selfcare_family_${activeMobile}`, JSON.stringify(this.familyMembers));
+    this.saveProfileSnapshot({
+      status: 'Membership',
+      isPrimaryVip: true,
+      planName: 'CarePass VIP',
+      expiryDate: expiry.toISOString()
+    });
 
     if (navigator.onLine && typeof Api !== 'undefined' && typeof Api.request === 'function') {
       try {
@@ -800,6 +992,7 @@ const MembershipPage = {
     const serialized = JSON.stringify(this.familyMembers);
     localStorage.setItem('selfcare_family_members', serialized);
     if (activeMobile) localStorage.setItem(`selfcare_family_${activeMobile}`, serialized);
+    this.saveProfileSnapshot();
 
     this.toggleAddMemberModal(false);
     this.renderFamilyOptions();

@@ -36,8 +36,38 @@ const WalletApp = {
     return String(cfgKey || '').trim() || 'rzp_live_Tq9S3sQhh5B3hW';
   },
 
-  init() {
-    this.currentCaptain = this.getSavedCaptainSession();
+  async hydrateCaptainFromAuth() {
+    if (typeof Auth === 'undefined' || typeof Auth.checkSession !== 'function') return null;
+    try {
+      const sess = await Auth.checkSession().catch(() => null);
+      if (!sess || !sess.authenticated || String(sess.accountType || '').toUpperCase() !== 'STAFF') {
+        return null;
+      }
+      const role = String(sess.role || 'homecollection').toLowerCase();
+      if (role === 'technician' || role === 'lab') {
+        window.location.replace('technician.html');
+        return null;
+      }
+      const id = sess.activeId || sess.user?.staffId || sess.user?.userId || 'SCDTECH001';
+      const prof = JSON.parse(localStorage.getItem(`selfcare_hc_profile_${id}`) || '{}');
+      return {
+        id,
+        name: prof.name || sess.user?.name || 'Selfcare Captain',
+        age: prof.age || '',
+        gender: prof.gender || 'Male',
+        mobile: prof.mobile || '',
+        upiId: prof.upiId || '',
+        upiHolderName: prof.upiHolderName || prof.name || sess.user?.name || 'Selfcare Captain',
+        accountNo: prof.accountNo || '',
+        ifsc: prof.ifsc || ''
+      };
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async init() {
+    this.currentCaptain = this.getSavedCaptainSession() || await this.hydrateCaptainFromAuth();
     if (!this.currentCaptain) {
       window.location.replace('login.html');
       return;
@@ -472,6 +502,10 @@ const WalletApp = {
   async payCodViaRazorpay() {
     const fullDue = Math.max(0, Number(this.wallet.codCashHeld || 0));
     if (fullDue <= 0) return;
+    if (!navigator.onLine) {
+      Utils.showToast('Internet required for Razorpay settlement.', 'error');
+      return;
+    }
     if (typeof Razorpay === 'undefined') {
       Utils.showToast('Razorpay SDK loading... Check internet connection.', 'error');
       return;

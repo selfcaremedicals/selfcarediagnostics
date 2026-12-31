@@ -1,6 +1,6 @@
 /* file: assets/js/auth.js */
 /**
- * Selfcare Diagnostics - Backend-Verified Session & Route Guard v5.1.2
+ * Selfcare Diagnostics - Backend-Verified Session & Route Guard v5.2.1
  * - Zero localStorage PII / passwords / credentials (opaque sessionToken only)
  * - In-memory user profile hydration via backend checkSession()
  * - Lifetime backend sessions until manual logout revokes SessionToken
@@ -60,7 +60,8 @@ const Auth = {
     'selfcare_patient_credentials',
     'selfcare_users_db',
     'selfcare_family_members',
-    'selfcare_is_vip_member'
+    'selfcare_is_vip_member',
+    'selfcare_membership'
   ],
 
   purgeLegacyPiiStorage() {
@@ -72,7 +73,9 @@ const Auth = {
         if (
           key.startsWith('selfcare_profile_') ||
           key.startsWith('selfcare_family_') ||
-          key.startsWith('selfcare_membership_')
+          key.startsWith('selfcare_membership_') ||
+          key.startsWith('selfcare_bookings_') ||
+          key.startsWith('selfcare_cart_')
         ) {
           localStorage.removeItem(key);
         }
@@ -139,7 +142,7 @@ const Auth = {
       const hint = {
         accountType: String(meta.accountType || 'CUSTOMER').toUpperCase(),
         scope: String(meta.scope || (meta.accountType === 'STAFF' ? 'STAFF' : 'MAIN')).toUpperCase(),
-        role: String(meta.role || 'customer').toLowerCase()
+        role: this.normalizeRoleKey(meta.role || 'customer', meta.accountType || '')
       };
       localStorage.setItem(this.SESSION_HINT_KEY, JSON.stringify(hint));
       this._memorySession = { authenticated: true, token: cleanToken, activeId: meta.activeId || '', ...hint };
@@ -169,16 +172,18 @@ const Auth = {
       localStorage.removeItem(this.SESSION_HINT_KEY);
       this.purgeLegacyPiiStorage();
       sessionStorage.removeItem('scd_guard_loop');
+      sessionStorage.removeItem('scd_login_loop');
     } catch (e) {}
   },
 
   normalizeRoleKey(rawRole, accountType = '') {
-    const typeUpper = String(accountType || '').toUpperCase();
+    const typeUpper = String(accountType || '').toUpperCase().trim();
     const role = String(rawRole || '').toLowerCase().trim();
-    if (typeUpper === 'STAFF') {
+
+    if (typeUpper === 'STAFF' || ['admin', 'technician', 'homecollection', 'home_collection', 'captain', 'hclab', 'lab', 'lab_desk'].includes(role)) {
       if (role === 'admin') return 'admin';
       if (role === 'homecollection' || role === 'home_collection' || role === 'captain') return 'homecollection';
-      if (role === 'hclab') return 'hclab';
+      if (role === 'hclab' || role === 'clinic' || role === 'small_lab') return 'hclab';
       return 'technician';
     }
     return 'customer';
@@ -187,6 +192,14 @@ const Auth = {
   getHomePageForRole(role, accountType = '') {
     const key = this.normalizeRoleKey(role, accountType);
     return this.ROLE_HOME_PAGES[key] || 'customer.html';
+  },
+
+  getStaffHomePage() {
+    const role = this.getRole();
+    if (role === 'admin') return 'admin.html';
+    if (role === 'homecollection') return 'home-collection.html';
+    if (role === 'hclab') return 'hclab.html';
+    return 'technician.html';
   },
 
   async apiCall(action, payload = {}) {
@@ -238,7 +251,7 @@ const Auth = {
         }
 
         const accountType = String(res.accountType || 'CUSTOMER').toUpperCase();
-        const role = String(res.role || (accountType === 'STAFF' ? 'technician' : 'customer')).toLowerCase();
+        const role = this.normalizeRoleKey(res.role || (accountType === 'STAFF' ? 'technician' : 'customer'), accountType);
         const activeId = String(res.activeId || '').trim();
         const scope = String(res.scope || (activeId.startsWith('FAM_') ? 'FAMILY' : (accountType === 'STAFF' ? 'STAFF' : 'MAIN'))).toUpperCase();
 
@@ -275,6 +288,22 @@ const Auth = {
           return { authenticated: false, revoked: true, error: err?.message || '' };
         }
 
+        // Offline/transient error: preserve session hint so staff/customer pages don't bounce
+        const hint = this.getSessionHint();
+        if (hint && token) {
+          return {
+            authenticated: true,
+            offline: true,
+            token,
+            accountType: hint.accountType || 'CUSTOMER',
+            scope: hint.scope || 'MAIN',
+            role: hint.role || 'customer',
+            activeId: '',
+            user: this._memoryUser,
+            error: err?.message || ''
+          };
+        }
+
         return { authenticated: false, offline: true, error: err?.message || '' };
       } finally {
         this._sessionPromise = null;
@@ -290,18 +319,18 @@ const Auth = {
   },
 
   isStaffSession() {
-    const role = this._memorySession?.role || this.getSessionHint()?.role || '';
-    const type = this._memorySession?.accountType || this.getSessionHint()?.accountType || '';
+    const role = String(this._memorySession?.role || this.getSessionHint()?.role || '').toLowerCase();
+    const type = String(this._memorySession?.accountType || this.getSessionHint()?.accountType || '').toUpperCase();
     return type === 'STAFF' || ['admin', 'technician', 'homecollection', 'hclab', 'captain', 'lab'].includes(role);
   },
 
   isMainAccount() {
-    const scope = this._memorySession?.scope || this.getSessionHint()?.scope || '';
+    const scope = String(this._memorySession?.scope || this.getSessionHint()?.scope || '').toUpperCase();
     return !this.isStaffSession() && scope === 'MAIN';
   },
 
   isFamilyAccount() {
-    const scope = this._memorySession?.scope || this.getSessionHint()?.scope || '';
+    const scope = String(this._memorySession?.scope || this.getSessionHint()?.scope || '').toUpperCase();
     return !this.isStaffSession() && scope === 'FAMILY';
   },
 
@@ -400,7 +429,8 @@ Auth.purgeLegacyPiiStorage();
 if (typeof window !== 'undefined') {
   window.Auth = Auth;
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted) {
+    const currentFile = Auth.getCurrentPage();
+    if (event.persisted && currentFile !== 'login.html' && currentFile !== 'index.html') {
       Auth.checkRouteGuard();
     }
   });

@@ -1,20 +1,24 @@
 /* file: assets/js/cart.js */
 /**
- * Selfcare Diagnostics - Direct Booking Cart Engine v17.4.3
+ * Selfcare Diagnostics - Direct Booking Cart Engine v17.5.0
  * Features:
- * 1. Persistent Patient Selection: Restores selected patients across tests.html/packages.html round-trips.
- * 2. Instruction-Only When Unassigned: Shows "Select Patient" prompt only when no patient is selected/assigned.
- * 3. Order-Level Home Collection Rules:
+ * 1. Instant <1s Paint via scd_profile_snapshot_v1 + non-blocking background getAccountBootstrap() sync
+ * 2. Persistent Patient Selection: Restores selected patients across tests.html/packages.html round-trips.
+ * 3. Instruction-Only When Unassigned: Shows "Select Patient" prompt only when no patient is selected/assigned.
+ * 4. Order-Level Home Collection Rules:
  *    - VIP only / Lab / Add-on => ₹0
  *    - VIP + Non-VIP => ₹0 if combined >= ₹400 OR non-VIP >= ₹400; else ₹300 (if Non-VIP has FBS+PPBS) / ₹200
  *    - Non-VIP only => ₹0 if combined >= ₹400; else ₹300 (FBS+PPBS) / ₹200 (single order charge)
- * 4. Referral Minimum ₹500: Enforced only when applying/redeeming referral coupon code.
- * 5. MRP & Diagnostics Savings: Display-only in Order Summary; Test Package Price drives totals.
- * 6. Free Home Collection Nudge: Based on Test Package Price (packagePriceTotal < ₹400).
- * 7. Slide 3 <-> Slide 4 Swapped & Favorite Technician (shown for both, access enabled ONLY for VIP).
+ * 5. Referral Minimum ₹500: Enforced only when applying/redeeming referral coupon code.
+ * 6. MRP & Diagnostics Savings: Display-only in Order Summary; Test Package Price drives totals.
+ * 7. Free Home Collection Nudge: Based on Test Package Price (packagePriceTotal < ₹400).
+ * 8. Slide 3 <-> Slide 4 Swapped & Favorite Technician (shown for both, access enabled ONLY for VIP).
  */
 
 const CartPage = {
+  PROFILE_SNAPSHOT_KEY: 'scd_profile_snapshot_v1',
+  PROFILE_SNAPSHOT_TTL_MS: 10 * 60 * 1000,
+
   currentSlide: 1,
   totalSlides: 4,
   cart: [],
@@ -54,6 +58,56 @@ const CartPage = {
   HOME_COLLECTION_THRESHOLD: 400,
   REFERRAL_MIN_BOOKING: 500,
 
+  getSessionTokenPrefix() {
+    try {
+      const token = (typeof Auth !== 'undefined' && typeof Auth.getSessionToken === 'function')
+        ? String(Auth.getSessionToken() || '').trim()
+        : String(localStorage.getItem('scd_session_token') || '').trim();
+      return token ? token.slice(0, 16) : '';
+    } catch (e) {
+      return '';
+    }
+  },
+
+  loadProfileSnapshot() {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return null;
+      const raw = localStorage.getItem(this.PROFILE_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.token !== prefix) return null;
+      if (Date.now() - Number(parsed.ts || 0) > this.PROFILE_SNAPSHOT_TTL_MS) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  syncProfileSnapshot(currentUser, nonSelfMembers) {
+    try {
+      const prefix = this.getSessionTokenPrefix();
+      if (!prefix) return;
+      const existing = this.loadProfileSnapshot() || {};
+      localStorage.setItem(this.PROFILE_SNAPSHOT_KEY, JSON.stringify({
+        token: prefix,
+        ts: Date.now(),
+        currentUser: currentUser || existing.currentUser || null,
+        familyMembers: Array.isArray(nonSelfMembers) ? nonSelfMembers : (existing.familyMembers || []),
+        membershipInfo: existing.membershipInfo || null
+      }));
+      localStorage.removeItem('scd_reports_snapshot_v1');
+    } catch (e) {}
+  },
+
+  unwrapResponse(res) {
+    if (!res || typeof res !== 'object') return res;
+    if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+      return { ...res, ...res.data };
+    }
+    return res;
+  },
+
   getLocalYmd(dateObj = new Date()) {
     const dt = (dateObj instanceof Date && !isNaN(dateObj.getTime())) ? dateObj : new Date();
     const y = dt.getFullYear();
@@ -87,7 +141,8 @@ const CartPage = {
 
   getPrimaryUserMobile() {
     try {
-      const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
+      const snap = this.loadProfileSnapshot();
+      const user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || snap?.currentUser || {};
       return String(user.mobile || user.phone || localStorage.getItem('selfcare_active_user') || '7010174890')
         .replace(/\D/g, '')
         .slice(-10);
@@ -303,6 +358,10 @@ const CartPage = {
       this.updateCartBadgeUI();
 
       this.goToSlide(1, true);
+
+      if (navigator.onLine) {
+        this.syncAccountBootstrapBackground().catch(() => {});
+      }
     } catch (err) {
       console.error('CartPage init error:', err);
       const activeSec = document.getElementById('active-cart-section');
@@ -314,6 +373,137 @@ const CartPage = {
         if (emptySec) emptySec.style.display = 'flex';
         if (activeSec) activeSec.style.display = 'none';
       }
+    }
+  },
+
+  async syncAccountBootstrapBackground() {
+    if (typeof Api === 'undefined' || typeof Api.getAccountBootstrap !== 'function') return;
+
+    if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
+      await Auth.checkSession().catch(() => null);
+    }
+
+    const authUser = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
+    const activeMobile = String(authUser.mobile || this.getPrimaryUserMobile() || '').replace(/\D/g, '').slice(-10);
+    const activeUserId = String(authUser.userId || (activeMobile ? `SCD_${activeMobile}` : '')).trim();
+    if (!activeMobile && !activeUserId) return;
+
+    const rawBoot = await Api.getAccountBootstrap({
+      userId: activeUserId,
+      primaryUserId: activeUserId,
+      mobile: activeMobile,
+      primaryMobile: activeMobile
+    }, true).catch(() => null);
+
+    const boot = this.unwrapResponse(rawBoot);
+    if (!boot || typeof boot !== 'object' || (!boot.profile && !boot.familyMembers && !boot.membership)) return;
+
+    const prof = (boot.profile && typeof boot.profile === 'object') ? boot.profile : (boot.user || authUser || {});
+    const mem = (boot.membership && typeof boot.membership === 'object') ? boot.membership : {};
+    const famRaw = Array.isArray(boot.familyMembers) ? boot.familyMembers : [];
+
+    const resolvedMobile = String(prof.mobile || prof.Mobile || activeMobile || '').replace(/\D/g, '').slice(-10);
+    const isSelfVip = mem.isPrimaryVip === true || mem.isMember === true || String(mem.membership || prof.membership || '').toLowerCase() === 'membership';
+    const selfMembership = isSelfVip ? 'Membership' : 'Regular';
+    const selfExpiry = mem.expiryDate || mem.primaryExpiry || prof.membershipExpiry || null;
+    const salutation = String(prof.salutation || prof.Salutation || '').trim();
+    const rawName = String(prof.name || prof.Name || authUser.name || 'Customer (Self)').trim();
+    const formattedSelfName = (salutation && !rawName.toLowerCase().startsWith(salutation.toLowerCase()))
+      ? `${salutation} ${rawName}`
+      : rawName;
+
+    const selfPatient = {
+      id: 'SELF',
+      name: formattedSelfName,
+      relation: 'Self',
+      mobile: resolvedMobile,
+      email: String(prof.email || prof.Email || '').trim().toLowerCase(),
+      age: this.calculateAge(prof.dob || prof.DOB || prof.age || prof.Age || ''),
+      gender: prof.gender || prof.Gender || 'Male',
+      address: prof.address || prof.Address || this.currentPickupAddress || 'Chennai, Tamil Nadu',
+      location: prof.location || prof.Location || this.currentPickupLocation || 'Not set',
+      membership: selfMembership,
+      expiryDate: selfExpiry
+    };
+
+    const coveredIds = Array.isArray(mem.paidFamilyMemberIds || mem.coveredMembers)
+      ? (mem.paidFamilyMemberIds || mem.coveredMembers).map(x => String(typeof x === 'object' ? (x.id || x.memberId || x.MemberID) : x).toUpperCase())
+      : [];
+
+    const normalizedFam = famRaw.filter(Boolean).map((m, idx) => {
+      const mId = String(m.id || m.MemberID || m.memberId || `FAM_${idx}`).trim();
+      const mSal = String(m.salutation || m.Salutation || '').trim();
+      const mName = String(m.name || m.Name || 'Member').trim();
+      const displayMName = (mSal && !mName.toLowerCase().startsWith(mSal.toLowerCase())) ? `${mSal} ${mName}` : mName;
+      const mIsVip = coveredIds.includes(mId.toUpperCase()) || String(m.membership || m.Membership || '').toLowerCase() === 'membership';
+
+      return {
+        id: mId,
+        name: displayMName,
+        relation: m.relation || m.Relation || 'Family',
+        mobile: String(m.mobile || m.Mobile || '').replace(/\D/g, '').slice(-10),
+        email: String(m.email || m.Email || '').trim().toLowerCase(),
+        age: this.calculateAge(m.dob || m.DOB || m.age || m.Age || ''),
+        gender: m.gender || m.Gender || '',
+        address: m.address || m.Address || '',
+        location: m.location || m.Location || '',
+        membership: mIsVip ? 'Membership' : 'Regular',
+        expiryDate: m.expiryDate || m.MembershipExpiry || null
+      };
+    });
+
+    this.familyMembers = [selfPatient, ...normalizedFam];
+    if (!this.isAddonMode) {
+      this.currentPickupAddress = selfPatient.address;
+      this.currentPickupLocation = selfPatient.location;
+      this.syncPrimaryPatientDetails();
+    }
+
+    if (typeof Auth !== 'undefined' && typeof Auth.setMemoryUser === 'function') {
+      Auth.setMemoryUser({
+        ...authUser,
+        userId: prof.userId || prof.UserID || activeUserId,
+        salutation,
+        name: rawName,
+        mobile: resolvedMobile,
+        email: selfPatient.email,
+        gender: selfPatient.gender,
+        address: selfPatient.address,
+        location: selfPatient.location,
+        membership: selfMembership,
+        membershipExpiry: selfExpiry
+      });
+    }
+
+    if (resolvedMobile) {
+      try {
+        localStorage.setItem('selfcare_active_user', resolvedMobile);
+        localStorage.setItem(`selfcare_family_${resolvedMobile}`, JSON.stringify(normalizedFam));
+        localStorage.setItem('selfcare_family_members', JSON.stringify(normalizedFam));
+      } catch (e) {}
+    }
+
+    this.syncProfileSnapshot({
+      userId: prof.userId || prof.UserID || activeUserId,
+      salutation,
+      name: rawName,
+      mobile: resolvedMobile,
+      email: selfPatient.email,
+      dob: prof.dob || prof.DOB || '',
+      age: selfPatient.age,
+      gender: selfPatient.gender,
+      address: selfPatient.address,
+      location: selfPatient.location,
+      membership: selfMembership,
+      membershipExpiry: selfExpiry
+    }, normalizedFam);
+
+    if (this.cart && this.cart.length > 0) {
+      this.renderPatientChips();
+      this.renderSelectedPatientCard();
+      this.renderItemsList();
+      this.renderFavoriteTechnicianUI();
+      this.calculateBillSummary();
     }
   },
 
@@ -1408,7 +1598,8 @@ const CartPage = {
 
   loadPatientAndAddressData() {
     try {
-      let user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || {};
+      const snap = this.loadProfileSnapshot();
+      let user = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || snap?.currentUser || {};
       const primaryMobile = this.getPrimaryUserMobile();
 
       if (!user || Object.keys(user).length === 0 || !user.name) {
@@ -1424,7 +1615,11 @@ const CartPage = {
         }
       }
 
-      const primaryName = user.name || user.fullName || user.userName || 'Customer (Self)';
+      const salutation = String(user.salutation || user.Salutation || '').trim();
+      const rawPrimaryName = String(user.name || user.fullName || user.userName || 'Customer (Self)').trim();
+      const primaryName = (salutation && !rawPrimaryName.toLowerCase().startsWith(salutation.toLowerCase()))
+        ? `${salutation} ${rawPrimaryName}`
+        : rawPrimaryName;
       const primaryEmail = user.email || '';
       const selfAgeRaw = user.age || user.Age || user.dob || user.DOB || user.dateOfBirth || user.DateOfBirth || user.birthDate || '';
       const calculatedSelfAge = this.calculateAge(selfAgeRaw);
@@ -1451,6 +1646,8 @@ const CartPage = {
         if (rawFam) {
           const parsed = JSON.parse(rawFam);
           if (Array.isArray(parsed)) famList = parsed.filter(Boolean);
+        } else if (Array.isArray(snap?.familyMembers)) {
+          famList = snap.familyMembers.filter(Boolean);
         }
       } catch (e) {}
 
@@ -1458,9 +1655,12 @@ const CartPage = {
         selfPatient,
         ...famList.map(m => {
           const mAgeRaw = m.age || m.Age || m.dob || m.DOB || m.dateOfBirth || m.DateOfBirth || m.birthDate || '';
+          const mSal = String(m.salutation || m.Salutation || '').trim();
+          const mRawName = String(m.name || m.Name || 'Member').trim();
+          const mDisplayName = (mSal && !mRawName.toLowerCase().startsWith(mSal.toLowerCase())) ? `${mSal} ${mRawName}` : mRawName;
           return {
             id: m.id || m.MemberID || `FAM_${Date.now()}_${Math.random()}`,
-            name: m.name || m.Name || 'Member',
+            name: mDisplayName,
             relation: m.relation || m.Relation || 'Family',
             mobile: m.mobile || m.Mobile || '',
             email: m.email || m.Email || '',
@@ -2098,6 +2298,9 @@ const CartPage = {
       target.location = loc || 'Not set';
     }
 
+    const primaryMobile = this.getPrimaryUserMobile();
+    const nonSelf = this.familyMembers.filter(m => m && String(m.id).toUpperCase() !== 'SELF');
+
     if (targetId === 'SELF') {
       this.selectedPatientPhone = phone;
       this.currentPickupAddress = addr;
@@ -2114,13 +2317,14 @@ const CartPage = {
         localStorage.setItem(`selfcare_profile_${phone}`, JSON.stringify(updatedUser));
         localStorage.setItem('selfcare_customer_profile', JSON.stringify(updatedUser));
       } catch (e) {}
-      if (typeof Auth !== 'undefined' && Auth.savePermanentSession) {
-        Auth.savePermanentSession(updatedUser);
+      if (typeof Auth !== 'undefined' && typeof Auth.setMemoryUser === 'function') {
+        Auth.setMemoryUser(updatedUser);
       }
+      this.syncProfileSnapshot(updatedUser, nonSelf);
+    } else {
+      this.syncProfileSnapshot(null, nonSelf);
     }
 
-    const primaryMobile = this.getPrimaryUserMobile();
-    const nonSelf = this.familyMembers.filter(m => m && String(m.id).toUpperCase() !== 'SELF');
     if (nonSelf.length > 0) {
       try {
         localStorage.setItem(`selfcare_family_${primaryMobile}`, JSON.stringify(nonSelf));

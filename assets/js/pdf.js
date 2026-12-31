@@ -306,7 +306,7 @@ const PdfViewerApp = {
       const canvas = await html2canvas(element, {
         scale: 2,
         useCORS: true,
-        allowTaint: true,
+        allowTaint: false,
         backgroundColor: '#FFFFFF',
         logging: false
       });
@@ -331,6 +331,11 @@ const PdfViewerApp = {
 
       pdf.addImage(imgData, 'JPEG', margin, margin, usableW, imgH);
       return pdf.output('blob');
+    } catch (canvasErr) {
+      if (canvasErr && String(canvasErr.name || '').toLowerCase().includes('security')) {
+        throw new Error('Cross-origin image blocked PDF export. Use Print / Save as PDF.');
+      }
+      throw canvasErr;
     } finally {
       element.classList.remove('pdf-exporting-a4');
     }

@@ -1,6 +1,6 @@
 /* file: assets/js/app.js */
 /**
- * Selfcare Diagnostics - Main Application Controller v4.8.1
+ * Selfcare Diagnostics - Main Application Controller v4.9.0
  */
 
 const App = {
@@ -91,7 +91,7 @@ const App = {
 
       if (navigator.serviceWorker?.controller) {
         navigator.serviceWorker.controller.postMessage({
-          type: 'CAPTAIN_STATE_SYNC',
+          type: 'CUSTOMER_PUSH_SYNC',
           customerPhone: mobile,
           notificationsEnabled: true
         });
