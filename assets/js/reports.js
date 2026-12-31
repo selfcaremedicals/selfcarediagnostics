@@ -1,55 +1,116 @@
 /* file: assets/js/reports.js */
 /**
- * Selfcare Diagnostics - Real Health Records Engine v7.0.2
+ * Selfcare Diagnostics - Real Health Records Engine v8.0.0 (Backend-First, Zero localStorage)
  * Features:
- * 1. STRICT STAGE 5 FILTER: Reports show ONLY when status is Report Ready / Completed.
- * 2. STRICT BRANDED REPORT ONLY: Filters out "no branded" / "non-branded" / "unbranded" reports.
- *    Only Branded Report URL is shown and downloadable.
- * 3. Direct pdf.html Redirection: Clicking "Download Report" opens pdf.html with booking & report params.
- * 4. Booking Page Sync: Reads real bookings & health records for self + family members.
+ * 1. Zero localStorage usage: hydrates self profile, family members, membership & bookings directly from backend.
+ * 2. Parallel API calls (Promise.allSettled) for fast initial load and chip rendering.
+ * 3. STRICT STAGE 5 FILTER: Reports show ONLY when status is Report Ready / Completed.
+ * 4. STRICT BRANDED REPORT ONLY: Filters out non-branded / unbranded reports.
+ * 5. Direct pdf.html redirection with booking & report params.
  */
 
 const ReportsPage = {
   patientsList: [],
   selectedPatientIndex: 0,
+  sessionContext: {
+    userId: '',
+    mobile: '',
+    email: '',
+    user: null
+  },
+  _loading: false,
+
+  isStaffSessionActive() {
+    try {
+      if (typeof App !== 'undefined' && typeof App.isStaffSessionActive === 'function') {
+        return App.isStaffSessionActive();
+      }
+      if (typeof Auth !== 'undefined' && typeof Auth.isStaffSession === 'function') {
+        return Auth.isStaffSession();
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  },
+
+  normalizeMobile(raw) {
+    if (!raw) return '';
+    const digits = String(raw).replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  },
+
+  normalizeEmail(raw) {
+    return String(raw || '').trim().toLowerCase();
+  },
+
+  unwrapResponse(res) {
+    if (!res || typeof res !== 'object') return res;
+    if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+      return { ...res, ...res.data };
+    }
+    return res;
+  },
+
+  extractArray(res) {
+    if (!res) return [];
+    if (Array.isArray(res)) return res;
+    if (typeof res === 'object') {
+      for (const k of ['bookings', 'records', 'rows', 'familyMembers', 'members', 'family', 'data']) {
+        if (Array.isArray(res[k])) return res[k];
+      }
+    }
+    return [];
+  },
 
   isActiveMembershipStatus(status) {
     if (!status) return false;
     const s = String(status).trim().toLowerCase();
-    if (s === 'success' || s === 'error' || s === 'regular' || s === 'none') return false;
+    if (['success', 'error', 'regular', 'none', 'expired'].includes(s)) return false;
     return ['membership', 'vip', 'active', 'carepass', 'gold', 'platinum', 'subscribed', 'yes', 'true'].includes(s);
   },
 
-  async init() {
-    try {
-      this.loadRealProfilesAndReports();
-      this.renderPatientChips();
-      this.evaluatePatientRecords();
-      await this.syncLiveCloudReports();
-    } catch (err) {
-      console.error('[Reports] Init error:', err);
-    }
+  isExpiryValid(expiryRaw) {
+    if (!expiryRaw) return true;
+    const expMs = new Date(expiryRaw).getTime();
+    if (isNaN(expMs)) return false;
+    return expMs > Date.now();
+  },
+
+  getSupportWhatsAppNumber() {
+    const raw = (typeof Config !== 'undefined' && (Config.SUPPORT_WHATSAPP || Config.WHATSAPP_NUMBER || Config.ADMIN_WHATSAPP)) || '917010174890';
+    return String(raw).replace(/\D/g, '') || '917010174890';
   },
 
   safeEscape(str) {
+    if (str === null || str === undefined) return '';
     if (typeof Utils !== 'undefined' && Utils.escapeHtml) {
       return Utils.escapeHtml(str);
     }
-    return String(str || '').replace(/[&<>"']/g, m => ({
+    return String(str).replace(/[&<>"']/g, m => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
     }[m]));
   },
 
+  inferDefaultSalutation(gender) {
+    const g = String(gender || '').toLowerCase();
+    if (g === 'female') return 'Ms.';
+    return 'Mr.';
+  },
+
+  formatFullName(salutation, name, fallback = 'Customer') {
+    const cleanName = String(name || '').trim();
+    const cleanSal = String(salutation || '').trim();
+    if (!cleanName) return fallback;
+    if (!cleanSal || cleanName.toLowerCase().startsWith(cleanSal.toLowerCase())) return cleanName;
+    return `${cleanSal} ${cleanName}`;
+  },
+
   isVipPatient(patient) {
-    if (!patient) return false;
-    if (typeof App !== 'undefined' && App.isVipActive) {
-      return App.isVipActive(patient);
-    }
-    if (patient.isVip) return true;
-    if (this.isActiveMembershipStatus(patient.membership)) {
-      return !patient.expiryDate || new Date(patient.expiryDate) > new Date();
-    }
-    return false;
+    if (!patient || this.isStaffSessionActive()) return false;
+    if (!this.isExpiryValid(patient.expiryDate)) return false;
+    if (patient.isVip === true) return true;
+    return this.isActiveMembershipStatus(patient.membership);
   },
 
   isNonBrandedMarker(val) {
@@ -105,21 +166,16 @@ const ReportsPage = {
       ''
     );
 
-    if (this.isNonBrandedMarker(typeFlag)) {
-      return '';
-    }
+    if (this.isNonBrandedMarker(typeFlag)) return '';
 
     const fallbackUrl = String(record.reportUrl || record.reportPdfUrl || record.pdfUrl || '').trim();
-    if (!fallbackUrl || this.isNonBrandedMarker(fallbackUrl)) {
-      return '';
-    }
+    if (!fallbackUrl || this.isNonBrandedMarker(fallbackUrl)) return '';
 
     return fallbackUrl;
   },
 
   isReportCertifiedReady(booking) {
     if (!booking) return false;
-
     const stage = Number(booking.currentStage || 0);
     const bStatus = String(booking.bookingStatus || '').toUpperCase();
     const rStatus = String(booking.reportStatus || '').toUpperCase();
@@ -137,252 +193,255 @@ const ReportsPage = {
     return isStageReady && Boolean(brandedUrl);
   },
 
-  loadRealProfilesAndReports() {
-    let selfName = 'Customer (Self)';
-    let selfGender = 'Not Specified';
-    let currentMobile = '';
-    let selfMembership = 'Regular';
-    let selfExpiry = null;
-
-    const storedUser = (typeof Auth !== 'undefined' && Auth.getUser && Auth.getUser()) || null;
-    if (storedUser) {
-      if (storedUser.name) selfName = storedUser.name;
-      if (storedUser.gender) selfGender = storedUser.gender;
-      currentMobile = storedUser.mobile || storedUser.phone || '';
-      selfMembership = storedUser.membership || 'Regular';
-      selfExpiry = storedUser.vipExpiry || storedUser.membershipExpiry || null;
+  async init() {
+    this.renderLoadingChips();
+    try {
+      await this.loadFromBackend();
+    } catch (err) {
+      console.error('[Reports] Init error:', err);
+      this.patientsList = [];
+      this.renderPatientChips();
+      this.evaluatePatientRecords();
     }
+  },
 
-    if (!currentMobile) {
-      currentMobile = localStorage.getItem('selfcare_active_user') || '';
-    }
-    const cleanMobile = String(currentMobile || '').replace(/\D/g, '').slice(-10);
+  renderLoadingChips() {
+    const container = document.getElementById('patient-chips-list');
+    if (!container) return;
+    container.innerHTML = `
+      <div class="patient-chip active" style="opacity:0.75;">
+        <div class="chip-avatar">⏳</div>
+        <div class="chip-info">
+          <span class="chip-name">Loading profiles…</span>
+          <span class="chip-relation">Syncing backend</span>
+        </div>
+      </div>
+    `;
+  },
 
-    if (!storedUser || !storedUser.name) {
-      const profileKeys = [
-        cleanMobile ? `selfcare_profile_${cleanMobile}` : null,
-        'selfcare_customer_profile',
-        'selfcare_permanent_user'
-      ].filter(Boolean);
+  async resolveBackendSession() {
+    const ctx = { userId: '', mobile: '', email: '', user: null };
+    if (this.isStaffSessionActive()) return ctx;
 
-      for (const k of profileKeys) {
-        try {
-          const p = localStorage.getItem(k);
-          if (!p) continue;
-          const parsed = JSON.parse(p);
-          if (parsed && typeof parsed === 'object') {
-            if (parsed.name || parsed.FullName) selfName = parsed.name || parsed.FullName;
-            if (parsed.gender || parsed.Gender) selfGender = parsed.gender || parsed.Gender;
-            if (parsed.membership || parsed.Membership) selfMembership = parsed.membership || parsed.Membership;
-            if (parsed.vipExpiry || parsed.membershipExpiry) selfExpiry = parsed.vipExpiry || parsed.membershipExpiry;
-            if (selfName && selfName !== 'Customer (Self)') break;
-          }
-        } catch (e) {}
+    if (typeof Auth !== 'undefined' && typeof Auth.checkSession === 'function') {
+      const sess = await Auth.checkSession().catch(() => null);
+      if (sess && sess.authenticated && sess.user) {
+        ctx.user = sess.user;
+        ctx.userId = String(sess.user.userId || sess.user.UserID || sess.activeId || '').trim();
+        ctx.mobile = this.normalizeMobile(sess.user.mobile || sess.user.Mobile || sess.user.phone || '');
+        ctx.email = this.normalizeEmail(sess.user.email || sess.user.Email || '');
+        return ctx;
       }
     }
 
-    let isPrimaryVip = false;
-    if (typeof App !== 'undefined' && App.isVipActive) {
-      isPrimaryVip = App.isVipActive();
-    } else {
-      const isFlag = localStorage.getItem('selfcare_is_vip_member') === 'true';
-      const rawMem = cleanMobile
-        ? (localStorage.getItem(`selfcare_membership_${cleanMobile}`) || localStorage.getItem('selfcare_membership'))
-        : localStorage.getItem('selfcare_membership');
-      if (rawMem) {
-        try {
-          const m = JSON.parse(rawMem);
-          const status = m && (m.status || m.membership || m.Membership);
-          const expStr = m && (m.expiryDate || m.vipExpiry || m.primaryExpiry || '');
-          isPrimaryVip = Boolean(m && (m.isPrimaryVip === true || m.isMember === true || this.isActiveMembershipStatus(status)) && (!expStr || new Date(expStr) > new Date()));
-          if (expStr) selfExpiry = expStr;
-        } catch (e) {}
-      } else {
-        isPrimaryVip = isFlag || this.isActiveMembershipStatus(selfMembership);
+    if (typeof Auth !== 'undefined' && typeof Auth.getUser === 'function') {
+      const u = Auth.getUser();
+      if (u && typeof u === 'object') {
+        ctx.user = u;
+        ctx.userId = String(u.userId || u.UserID || '').trim();
+        ctx.mobile = this.normalizeMobile(u.mobile || u.Mobile || u.phone || '');
+        ctx.email = this.normalizeEmail(u.email || u.Email || '');
       }
     }
 
-    const realPatients = [
-      {
-        id: 'self',
-        name: selfName,
-        relation: 'Self',
-        gender: selfGender,
-        membership: isPrimaryVip ? 'Membership' : 'Regular',
-        expiryDate: selfExpiry,
-        isVip: isPrimaryVip,
-        reports: []
-      }
-    ];
+    return ctx;
+  },
+
+  async callApi(action, payload, fallbackMethod = null) {
+    if (typeof Api === 'undefined') return null;
+    if (typeof Api.request === 'function') {
+      const raw = await Api.request(action, payload, false).catch(() => null);
+      if (raw) return this.unwrapResponse(raw);
+    }
+    if (fallbackMethod && typeof Api[fallbackMethod] === 'function') {
+      const raw = await Api[fallbackMethod](payload.mobile || payload.patientPhone || '').catch(() => null);
+      if (raw) return this.unwrapResponse(raw);
+    }
+    return null;
+  },
+
+  async loadFromBackend() {
+    if (this._loading) return;
+    this._loading = true;
 
     try {
-      let famStored = cleanMobile ? localStorage.getItem(`selfcare_family_${cleanMobile}`) : null;
-      if (!famStored) famStored = localStorage.getItem('selfcare_family_members');
+      const ctx = await this.resolveBackendSession();
+      this.sessionContext = ctx;
 
-      if (famStored) {
-        const famList = JSON.parse(famStored);
-        if (Array.isArray(famList)) {
-          famList.forEach((fm, idx) => {
-            if (fm && fm.name) {
-              const fmMem = fm.membership || fm.Membership;
-              const fmExp = fm.expiryDate || fm.MembershipExpiry || null;
-              const isFamVip = this.isActiveMembershipStatus(fmMem) && (!fmExp || new Date(fmExp) > new Date());
-              realPatients.push({
-                id: fm.id || `fam_${idx}`,
-                name: fm.name,
-                relation: fm.relation || 'Family',
-                gender: fm.gender || 'Not Specified',
-                membership: fmMem || 'Regular',
-                expiryDate: fmExp,
-                isVip: Boolean(isFamVip),
-                reports: []
-              });
-            }
-          });
-        }
+      if (!navigator.onLine || typeof Api === 'undefined') {
+        this.patientsList = [];
+        this.renderPatientChips();
+        this.evaluatePatientRecords();
+        return;
       }
-    } catch (e) {}
 
-    let allStoredBookings = [];
-    const storageKeys = [
-      cleanMobile ? `selfcare_bookings_${cleanMobile}` : null,
-      'selfcare_bookings_db',
-      'selfcare_recent_bookings',
-      'selfcare_all_bookings',
-      'selfcare_health_records'
-    ].filter(Boolean);
+      const queryPayload = {
+        userId: ctx.userId || (ctx.mobile ? `SCD_${ctx.mobile}` : ''),
+        primaryUserId: ctx.userId || (ctx.mobile ? `SCD_${ctx.mobile}` : ''),
+        mobile: ctx.mobile,
+        primaryMobile: ctx.mobile,
+        patientPhone: ctx.mobile,
+        email: ctx.email
+      };
 
-    storageKeys.forEach(key => {
-      try {
-        const raw = localStorage.getItem(key);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          allStoredBookings = allStoredBookings.concat(parsed);
+      const [profileRes, familyRes, membershipRes, bookingsRes] = await Promise.allSettled([
+        this.callApi('getProfile', queryPayload, 'getProfile'),
+        this.callApi('getFamilyMembers', queryPayload, 'getFamilyMembers'),
+        this.callApi('getMembershipStatus', queryPayload, 'getMembership'),
+        this.callApi('getBookingsByPatient', queryPayload, 'getBookingsByPatient')
+      ]);
+
+      const profRaw = profileRes.status === 'fulfilled' ? profileRes.value : null;
+      const profObj =
+        (profRaw && profRaw.profile && typeof profRaw.profile === 'object') ? profRaw.profile :
+        (profRaw && profRaw.user && typeof profRaw.user === 'object') ? profRaw.user :
+        (ctx.user || profRaw || {});
+
+      const selfMobile = this.normalizeMobile(profObj.mobile || profObj.Mobile || ctx.mobile);
+      const selfEmail = this.normalizeEmail(profObj.email || profObj.Email || ctx.email);
+      const selfUserId = String(profObj.userId || profObj.UserID || ctx.userId || (selfMobile ? `SCD_${selfMobile}` : 'self')).trim();
+      const selfGender = profObj.gender || profObj.Gender || 'Not Specified';
+      const selfSalutation = profObj.salutation || profObj.Salutation || profObj.title || this.inferDefaultSalutation(selfGender);
+      const rawSelfName = String(profObj.name || profObj.Name || profObj.fullName || '').trim();
+      const selfDisplayName = this.formatFullName(selfSalutation, rawSelfName, 'Account User');
+
+      const memRaw = membershipRes.status === 'fulfilled' ? membershipRes.value : null;
+      const memObj = (memRaw && memRaw.membership && typeof memRaw.membership === 'object')
+        ? { ...memRaw, ...memRaw.membership }
+        : (memRaw || {});
+
+      const selfExpiry = memObj.expiryDate || memObj.ExpiryDate || memObj.primaryExpiry || profObj.membershipExpiry || null;
+      const selfMembershipStatus = memObj.membership || memObj.membershipStatus || profObj.membership || 'Regular';
+      const isSelfVip = !this.isStaffSessionActive() && (
+        memObj.isPrimaryVip === true ||
+        memObj.isMember === true ||
+        this.isActiveMembershipStatus(selfMembershipStatus)
+      ) && this.isExpiryValid(selfExpiry);
+
+      const patients = [
+        {
+          id: 'self',
+          userId: selfUserId,
+          mobile: selfMobile,
+          email: selfEmail,
+          name: selfDisplayName,
+          relation: 'Self',
+          gender: selfGender,
+          membership: isSelfVip ? 'Membership' : 'Regular',
+          expiryDate: selfExpiry,
+          isVip: isSelfVip,
+          reports: []
         }
-      } catch (e) {}
-    });
+      ];
 
-    const uniqueBookingsMap = new Map();
-    allStoredBookings.forEach(item => {
-      if (!item || !item.bookingId) return;
-      const existing = uniqueBookingsMap.get(item.bookingId);
-      if (!existing) {
-        uniqueBookingsMap.set(item.bookingId, item);
-      } else {
-        const existingBranded = this.getBrandedReportUrl(existing);
-        const currentBranded = this.getBrandedReportUrl(item);
-        if (!existingBranded && currentBranded) {
-          uniqueBookingsMap.set(item.bookingId, { ...existing, ...item });
-        } else {
-          uniqueBookingsMap.set(item.bookingId, { ...item, ...existing });
-        }
-      }
-    });
+      const famRaw = familyRes.status === 'fulfilled' ? familyRes.value : null;
+      const famList = this.extractArray(famRaw);
+      const coveredIds = Array.isArray(memObj.paidFamilyMemberIds || memObj.coveredMembers)
+        ? (memObj.paidFamilyMemberIds || memObj.coveredMembers)
+        : [];
 
-    const uniqueBookings = Array.from(uniqueBookingsMap.values());
+      famList.forEach((fm, idx) => {
+        if (!fm || typeof fm !== 'object') return;
+        const fmNameRaw = String(fm.name || fm.Name || fm.fullName || '').trim();
+        if (!fmNameRaw) return;
+        const fmGender = fm.gender || fm.Gender || 'Not Specified';
+        const fmSalutation = fm.salutation || fm.Salutation || fm.title || this.inferDefaultSalutation(fmGender);
+        const fmId = String(fm.id || fm.memberId || fm.MemberID || `fam_${idx}`).trim();
+        const fmMobile = this.normalizeMobile(fm.mobile || fm.Mobile || fm.phone || '');
+        const fmEmail = this.normalizeEmail(fm.email || fm.Email || '');
+        const fmMem = fm.membership || fm.Membership || 'Regular';
+        const fmExp = fm.expiryDate || fm.MembershipExpiry || null;
+        const isCovered = coveredIds.some(c => {
+          if (typeof c === 'string') return c === fmId || c.toLowerCase() === fmNameRaw.toLowerCase();
+          if (c && typeof c === 'object') return (c.id || c.memberId || c.MemberID) === fmId;
+          return false;
+        });
+        const isFamVip = !this.isStaffSessionActive() && (isCovered || this.isActiveMembershipStatus(fmMem)) && this.isExpiryValid(fmExp);
 
-    uniqueBookings.forEach(booking => {
-      if (!this.isReportCertifiedReady(booking)) return;
-
-      const brandedUrl = this.getBrandedReportUrl(booking);
-      if (!brandedUrl) return;
-
-      const pName = (booking.patientName || selfName).trim().toLowerCase();
-      const pId = String(booking.patientId || '').trim().toLowerCase();
-      const isSelf = pId === 'self' || pId === 'patient_self' || pName.includes('self');
-
-      let targetPatient = realPatients.find(p => {
-        const targetId = String(p.id).toLowerCase();
-        const targetName = p.name.trim().toLowerCase();
-        return (pId && targetId === pId) || (targetName === pName) || (isSelf && targetId === 'self');
+        patients.push({
+          id: fmId,
+          userId: String(fm.userId || fm.UserID || '').trim(),
+          mobile: fmMobile,
+          email: fmEmail,
+          name: this.formatFullName(fmSalutation, fmNameRaw, 'Member'),
+          relation: fm.relation || fm.Relation || fm.relationship || 'Family',
+          gender: fmGender,
+          membership: isFamVip ? 'Membership' : fmMem,
+          expiryDate: fmExp,
+          isVip: isFamVip,
+          reports: []
+        });
       });
 
-      if (!targetPatient && pName !== 'customer (self)') {
-        targetPatient = {
-          id: pId || `patient_${pName.replace(/\s+/g, '_')}`,
-          name: booking.patientName || 'Member',
-          relation: booking.relation || 'Member',
-          gender: booking.gender || 'Not Specified',
-          membership: 'Regular',
-          isVip: false,
-          reports: []
-        };
-        realPatients.push(targetPatient);
-      }
+      const bookingsRaw = bookingsRes.status === 'fulfilled' ? bookingsRes.value : null;
+      const bookingsList = this.extractArray(bookingsRaw);
+      const uniqueBookings = new Map();
 
-      if (targetPatient) {
+      bookingsList.forEach(b => {
+        if (!b || !b.bookingId) return;
+        const prev = uniqueBookings.get(b.bookingId) || {};
+        uniqueBookings.set(b.bookingId, { ...prev, ...b });
+      });
+
+      uniqueBookings.forEach(booking => {
+        if (!this.isReportCertifiedReady(booking)) return;
+        const brandedUrl = this.getBrandedReportUrl(booking);
+        if (!brandedUrl) return;
+
+        const bPatientId = String(booking.patientId || booking.memberId || '').trim().toLowerCase();
+        const bMobile = this.normalizeMobile(booking.patientMobile || booking.mobile || booking.phone || '');
+        const bEmail = this.normalizeEmail(booking.patientEmail || booking.email || '');
+        const bName = String(booking.patientName || '').trim().toLowerCase();
+
+        let target = patients.find(p => {
+          if (p.id === 'self' && (bPatientId === 'self' || bPatientId === 'patient_self' || (p.userId && bPatientId === p.userId.toLowerCase()))) {
+            return true;
+          }
+          if (bPatientId && String(p.id).toLowerCase() === bPatientId) return true;
+          if (bMobile && p.mobile && p.mobile === bMobile) return true;
+          if (bEmail && p.email && p.email === bEmail) return true;
+          if (bName && p.name.toLowerCase().includes(bName)) return true;
+          return false;
+        });
+
+        if (!target) {
+          target = patients[0];
+        }
+
         let itemsList = booking.items;
         if (typeof itemsList === 'string') {
           try { itemsList = JSON.parse(itemsList); } catch (e) { itemsList = []; }
         }
 
         const reportTitle = (Array.isArray(itemsList) && itemsList.length > 0)
-          ? itemsList.map(i => i.name || i.TestName || i.PackageName).join(' + ')
+          ? itemsList.map(i => i.name || i.TestName || i.PackageName).filter(Boolean).join(' + ')
           : (booking.testName || booking.packageName || 'Diagnostic Health Checkup');
 
-        const parameters = Array.isArray(booking.parameters) ? booking.parameters : [];
-
-        targetPatient.reports.push({
+        target.reports.push({
           id: `REP_${booking.bookingId}`,
           bookingId: booking.bookingId,
-          patientName: targetPatient.name,
+          patientName: target.name,
           title: reportTitle,
           date: booking.collectionDate || booking.date || 'Certified Checkup',
-          timestamp: booking.timestamp || new Date(booking.collectionDate || Date.now()).getTime(),
+          timestamp: booking.timestamp || new Date(booking.collectionDate || Date.now()).getTime() || 0,
           reportUrl: brandedUrl,
           reportType: 'Branded Report',
           doctor: booking.doctor || 'Chief Pathologist (NABL)',
-          parameters: parameters
+          parameters: Array.isArray(booking.parameters) ? booking.parameters : []
         });
-      }
-    });
+      });
 
-    realPatients.forEach(p => {
-      p.reports.sort((a, b) => b.timestamp - a.timestamp);
-    });
+      patients.forEach(p => p.reports.sort((a, b) => b.timestamp - a.timestamp));
 
-    this.patientsList = realPatients;
-  },
-
-  async syncLiveCloudReports() {
-    if (!navigator.onLine || typeof Api === 'undefined') return;
-    const user = (typeof Auth !== 'undefined' && Auth.getUser) ? Auth.getUser() : null;
-    const mobile = user ? (user.mobile || user.phone) : (localStorage.getItem('selfcare_active_user') || null);
-    if (!mobile) return;
-
-    try {
-      let liveBookings = null;
-      if (typeof Api.getBookingsByPatient === 'function') {
-        liveBookings = await Api.getBookingsByPatient(mobile);
-      } else if (typeof Api.request === 'function') {
-        liveBookings = await Api.request('getBookingsByPatient', { patientPhone: mobile }, false);
+      this.patientsList = patients;
+      if (this.selectedPatientIndex >= this.patientsList.length) {
+        this.selectedPatientIndex = 0;
       }
 
-      if (Array.isArray(liveBookings) && liveBookings.length > 0) {
-        let existing = [];
-        try {
-          const raw = localStorage.getItem('selfcare_recent_bookings');
-          if (raw) existing = JSON.parse(raw);
-        } catch (e) {}
-
-        const map = new Map();
-        existing.forEach(b => { if (b && b.bookingId) map.set(b.bookingId, b); });
-        liveBookings.forEach(b => {
-          if (!b || !b.bookingId) return;
-          const prev = map.get(b.bookingId) || {};
-          map.set(b.bookingId, { ...prev, ...b });
-        });
-
-        const merged = Array.from(map.values());
-        localStorage.setItem('selfcare_recent_bookings', JSON.stringify(merged));
-        localStorage.setItem(`selfcare_bookings_${String(mobile).replace(/\D/g, '').slice(-10)}`, JSON.stringify(merged));
-        this.loadRealProfilesAndReports();
-        this.renderPatientChips();
-        this.evaluatePatientRecords();
-      }
-    } catch (err) {
-      console.warn('[Reports] Cloud sync notice:', err);
+      this.renderPatientChips();
+      this.evaluatePatientRecords();
+    } finally {
+      this._loading = false;
     }
   },
 
@@ -390,13 +449,19 @@ const ReportsPage = {
     const container = document.getElementById('patient-chips-list');
     if (!container) return;
 
+    if (!this.patientsList.length) {
+      container.innerHTML = '';
+      return;
+    }
+
     container.innerHTML = this.patientsList.map((p, idx) => {
-      const initial = (p.name || 'P').charAt(0).toUpperCase();
+      const cleanInitialSource = String(p.name || 'P').replace(/^(Mr\.|Ms\.|Mrs\.|Master|Baby|Dr\.)\s*/i, '');
+      const initial = (cleanInitialSource || p.name || 'P').charAt(0).toUpperCase();
       const hasVipCrown = this.isVipPatient(p);
       const reportCount = (p.reports || []).length;
 
       return `
-        <div class="patient-chip ${idx === this.selectedPatientIndex ? 'active' : ''}" 
+        <div class="patient-chip ${idx === this.selectedPatientIndex ? 'active' : ''}"
              onclick="ReportsPage.selectPatient(${idx})">
           <div class="chip-avatar" style="position: relative;">
             ${initial}
@@ -435,7 +500,7 @@ const ReportsPage = {
         const descEl = document.getElementById('empty-state-desc');
         if (titleEl) titleEl.textContent = `No Branded Reports Ready for ${patient ? patient.name : 'Patient'}`;
         if (descEl) {
-          descEl.textContent = `Once your booking for ${patient ? patient.name : 'this member'} reaches "Report Ready" and the official branded PDF is saved to health records, the Download Report button will appear here automatically.`;
+          descEl.textContent = `Once your booking for ${patient ? patient.name : 'this member'} reaches "Report Ready" and the official branded PDF is uploaded, Download Report will appear here automatically.`;
         }
       }
       return;
@@ -487,14 +552,14 @@ const ReportsPage = {
             <div class="comp-param-card">
               <div class="param-title-row">
                 <strong>${this.safeEscape(p.name)}</strong>
-                <span class="ref-val">Ref: ${p.range || 'Standard'} ${p.unit || ''}</span>
+                <span class="ref-val">Ref: ${this.safeEscape(p.range || 'Standard')} ${this.safeEscape(p.unit || '')}</span>
               </div>
               <div class="values-compare-flex">
                 <div class="val-col">
                   <span>Observed Value</span>
-                  <strong style="color: ${p.status === 'high' ? '#DC2626' : '#047857'};">${p.value} ${p.unit || ''}</strong>
+                  <strong style="color: ${p.status === 'high' ? '#DC2626' : '#047857'};">${this.safeEscape(p.value)} ${this.safeEscape(p.unit || '')}</strong>
                 </div>
-                <span class="param-badge ${p.status || 'normal'}">${(p.status || 'NORMAL').toUpperCase()}</span>
+                <span class="param-badge ${this.safeEscape(p.status || 'normal')}">${this.safeEscape((p.status || 'NORMAL').toUpperCase())}</span>
               </div>
             </div>
           `).join('');
@@ -569,7 +634,7 @@ const ReportsPage = {
       const topImproved = items.find(i => i.isFavorable);
       const paramText = topImproved ? `${topImproved.name} reduced from ${topImproved.prevVal}${topImproved.unit} to ${topImproved.latestVal}${topImproved.unit}` : 'Key vitals improved';
       bannerBox.className = 'trend-alert-banner improved';
-      bannerBox.innerHTML = `<div class="banner-icon">🎉</div><div class="banner-content"><strong>Well done, ${this.safeEscape(patientName)}! Your ${paramText}!</strong><p>Positive control compared to your previous checkup.</p></div>`;
+      bannerBox.innerHTML = `<div class="banner-icon">🎉</div><div class="banner-content"><strong>Well done, ${this.safeEscape(patientName)}! Your ${this.safeEscape(paramText)}!</strong><p>Positive control compared to your previous checkup.</p></div>`;
     } else if (hasElevation) {
       if (overallBadge) overallBadge.textContent = '⚠️ Attention';
       bannerBox.className = 'trend-alert-banner alert';
@@ -584,14 +649,14 @@ const ReportsPage = {
       <div class="comp-param-card">
         <div class="param-title-row">
           <strong>${this.safeEscape(p.name)}</strong>
-          <span class="ref-val">Ref: ${p.range} ${p.unit}</span>
+          <span class="ref-val">Ref: ${this.safeEscape(p.range)} ${this.safeEscape(p.unit)}</span>
         </div>
         <div class="values-compare-flex">
-          <div class="val-col"><span>Previous</span><strong>${p.prevVal} ${p.unit}</strong></div>
+          <div class="val-col"><span>Previous</span><strong>${p.prevVal} ${this.safeEscape(p.unit)}</strong></div>
           <div class="trend-arrow-box">
-            <span class="trend-delta-pill ${p.isFavorable ? 'reduced-good' : 'increased-bad'}">${p.isReduced ? '↓ -' : '↑ +'}${p.delta} ${p.unit}</span>
+            <span class="trend-delta-pill ${p.isFavorable ? 'reduced-good' : 'increased-bad'}">${p.isReduced ? '↓ -' : '↑ +'}${p.delta} ${this.safeEscape(p.unit)}</span>
           </div>
-          <div class="val-col" style="text-align: right;"><span>Latest</span><strong style="color: ${p.isFavorable ? '#047857' : '#DC2626'};">${p.latestVal} ${p.unit}</strong></div>
+          <div class="val-col" style="text-align: right;"><span>Latest</span><strong style="color: ${p.isFavorable ? '#047857' : '#DC2626'};">${p.latestVal} ${this.safeEscape(p.unit)}</strong></div>
         </div>
       </div>
     `).join('');
@@ -622,27 +687,27 @@ const ReportsPage = {
     if (isDiabeticRisk) {
       eatList.innerHTML = `<li>• Whole millets: Thinai, Samai, Ragi</li><li>• Methi leaves & Bitter gourd</li><li>• Boiled sundal & sprouted moong</li><li>• Guava & green apples</li>`;
       avoidList.innerHTML = `<li>• White rice, maida & white bread</li><li>• Refined sugar & sweets</li><li>• Deep fried snacks</li><li>• High-GI fruits (mango, sapota)</li>`;
-      if (exerciseText) exerciseText.textContent = "30–45 minutes of daily brisk walking combined with light Surya Namaskar.";
-      if (docText) docText.textContent = "Diabetologist / Consultant Physician";
-      if (docBadge) docBadge.textContent = "Diabetology";
+      if (exerciseText) exerciseText.textContent = '30–45 minutes of daily brisk walking combined with light Surya Namaskar.';
+      if (docText) docText.textContent = 'Diabetologist / Consultant Physician';
+      if (docBadge) docBadge.textContent = 'Diabetology';
     } else if (isLipidRisk) {
       eatList.innerHTML = `<li>• Oats, chia & flax seeds</li><li>• Unsalted almonds & walnuts</li><li>• Garlic & curry leaf infusions</li><li>• Cold-pressed oils (limited)</li>`;
       avoidList.innerHTML = `<li>• Trans fats & palm oil</li><li>• Deep fried & red meat</li><li>• Full-fat dairy creams</li><li>• Processed packaged chips</li>`;
-      if (exerciseText) exerciseText.textContent = "Moderate cardio 5 days a week for 30 minutes to improve HDL.";
-      if (docText) docText.textContent = "Cardiologist / General Medicine";
-      if (docBadge) docBadge.textContent = "Cardiology";
+      if (exerciseText) exerciseText.textContent = 'Moderate cardio 5 days a week for 30 minutes to improve HDL.';
+      if (docText) docText.textContent = 'Cardiologist / General Medicine';
+      if (docBadge) docBadge.textContent = 'Cardiology';
     } else if (isThyroidIssue) {
       eatList.innerHTML = `<li>• Pumpkin seeds, sunflower seeds, eggs</li><li>• Cooked carrots & cucumbers</li><li>• Regular meal timing</li>`;
       avoidList.innerHTML = `<li>• Raw cabbage & raw cauliflower</li><li>• Excess soy & refined sugar</li><li>• Late-night heavy meals</li>`;
-      if (exerciseText) exerciseText.textContent = "Daily 30 minutes of low-impact walking and thyroid-friendly yoga.";
-      if (docText) docText.textContent = "Endocrinologist / General Physician";
-      if (docBadge) docBadge.textContent = "Endocrinology";
+      if (exerciseText) exerciseText.textContent = 'Daily 30 minutes of low-impact walking and thyroid-friendly yoga.';
+      if (docText) docText.textContent = 'Endocrinologist / General Physician';
+      if (docBadge) docBadge.textContent = 'Endocrinology';
     } else {
       eatList.innerHTML = `<li>• Seasonal salads, lentils & home-cooked veggies</li><li>• 2.5–3L clean water daily</li><li>• Whole grains & homemade curd</li>`;
       avoidList.innerHTML = `<li>• Carbonated soft drinks</li><li>• Ultra-processed instant snacks</li><li>• Excess salt & midnight meals</li>`;
-      if (exerciseText) exerciseText.textContent = "Aim for 8,000–10,000 daily steps with 7–8 hours of restful sleep.";
-      if (docText) docText.textContent = "General Medicine Physician";
-      if (docBadge) docBadge.textContent = "General Medicine";
+      if (exerciseText) exerciseText.textContent = 'Aim for 8,000–10,000 daily steps with 7–8 hours of restful sleep.';
+      if (docText) docText.textContent = 'General Medicine Physician';
+      if (docBadge) docBadge.textContent = 'General Medicine';
     }
   },
 
@@ -673,7 +738,7 @@ const ReportsPage = {
 
   openModal(reportId) {
     const patient = this.patientsList[this.selectedPatientIndex];
-    const report = (patient.reports || []).find(r => r.id === reportId);
+    const report = (patient && patient.reports || []).find(r => r.id === reportId);
     if (!report) return;
 
     document.getElementById('modal-report-title').textContent = report.title;
@@ -688,9 +753,9 @@ const ReportsPage = {
         tbody.innerHTML = params.map(p => `
           <tr>
             <td><strong>${this.safeEscape(p.name)}</strong></td>
-            <td><strong>${p.value}</strong> <small>${p.unit || ''}</small></td>
-            <td><small>${p.range || 'Standard'} ${p.unit || ''}</small></td>
-            <td><span class="param-badge ${p.status || 'normal'}">${(p.status || 'NORMAL').toUpperCase()}</span></td>
+            <td><strong>${this.safeEscape(p.value)}</strong> <small>${this.safeEscape(p.unit || '')}</small></td>
+            <td><small>${this.safeEscape(p.range || 'Standard')} ${this.safeEscape(p.unit || '')}</small></td>
+            <td><span class="param-badge ${this.safeEscape(p.status || 'normal')}">${this.safeEscape((p.status || 'NORMAL').toUpperCase())}</span></td>
           </tr>
         `).join('');
       }
@@ -704,8 +769,9 @@ const ReportsPage = {
     const waBtn = document.getElementById('modal-whatsapp-share-btn');
     if (waBtn) {
       waBtn.onclick = () => {
+        const waNumber = this.getSupportWhatsAppNumber();
         const text = `Hello Doctor, sharing my verified branded diagnostic report for *${report.title}* from Selfcare Diagnostics (Patient: ${patient.name}, Booking ID: ${report.bookingId}).`;
-        window.location.href = `https://wa.me/917010174890?text=${encodeURIComponent(text)}`;
+        window.location.href = `https://wa.me/${waNumber}?text=${encodeURIComponent(text)}`;
       };
     }
 
@@ -720,16 +786,6 @@ const ReportsPage = {
       }
       return;
     }
-
-    try {
-      sessionStorage.setItem('selfcare_selected_pdf', JSON.stringify({
-        bookingId,
-        title,
-        patientName,
-        reportUrl,
-        reportType: 'branded'
-      }));
-    } catch (e) {}
 
     const params = new URLSearchParams({
       bookingId: bookingId || '',
