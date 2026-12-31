@@ -227,7 +227,6 @@
 
         <!-- =======================================================
              VIEW 2: CUSTOMER SIGN UP (STRICT FIELD ORDER + OTP)
-             Name -> DOB -> Age (auto, read-only) -> Gender -> Mobile (+91) -> Email
              ======================================================= -->
         <section id="view-customer-signup" class="auth-panel" style="display: none;" aria-labelledby="heading-customer-signup">
           <div class="panel-head">
@@ -235,57 +234,33 @@
             <p>All fields are mandatory. Verify your email to activate your account.</p>
           </div>
 
-          <!-- Step 1: Mandatory Registration Details -->
           <div id="signup-step-form">
-            <!-- 1. Name -->
             <div class="form-group">
               <label for="signup-name-input">Full Name <span class="req">*</span></label>
               <div class="field-wrap">
                 <span class="field-icon" aria-hidden="true">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
                 </span>
-                <input
-                  type="text"
-                  id="signup-name-input"
-                  placeholder="Enter your full name"
-                  autocomplete="name"
-                  required
-                >
+                <input type="text" id="signup-name-input" placeholder="Enter your full name" autocomplete="name" required>
               </div>
             </div>
 
-            <!-- 2. Date of Birth & 3. Age (auto-calculated, read-only) -->
             <div class="form-row-2">
               <div class="form-group">
                 <label for="signup-dob-input">Date of Birth <span class="req">*</span></label>
                 <div class="field-wrap">
-                  <input
-                    type="date"
-                    id="signup-dob-input"
-                    autocomplete="bday"
-                    required
-                    onchange="LoginPage.handleDobChange(this.value)"
-                    oninput="LoginPage.handleDobChange(this.value)"
-                  >
+                  <input type="date" id="signup-dob-input" autocomplete="bday" required onchange="LoginPage.handleDobChange(this.value)" oninput="LoginPage.handleDobChange(this.value)">
                 </div>
               </div>
 
               <div class="form-group">
                 <label for="signup-age-input">Age <span class="auto-tag">Auto</span></label>
                 <div class="field-wrap is-readonly">
-                  <input
-                    type="text"
-                    id="signup-age-input"
-                    placeholder="—"
-                    readonly
-                    tabindex="-1"
-                    aria-readonly="true"
-                  >
+                  <input type="text" id="signup-age-input" placeholder="—" readonly tabindex="-1" aria-readonly="true">
                 </div>
               </div>
             </div>
 
-            <!-- 4. Gender -->
             <div class="form-group">
               <label for="signup-gender-select">Gender <span class="req">*</span></label>
               <div class="field-wrap">
@@ -301,43 +276,21 @@
               </div>
             </div>
 
-            <!-- 5. Mobile Number (+91) -->
             <div class="form-group">
               <label for="signup-mobile-input">Mobile Number <span class="req">*</span></label>
               <div class="field-wrap phone-wrap">
                 <span class="country-code">+91</span>
-                <input
-                  type="tel"
-                  id="signup-mobile-input"
-                  placeholder="10-digit mobile number"
-                  maxlength="10"
-                  autocomplete="tel-national"
-                  inputmode="numeric"
-                  pattern="[0-9]*"
-                  required
-                  oninput="LoginPage.validateMobileInput(this)"
-                >
+                <input type="tel" id="signup-mobile-input" placeholder="10-digit mobile number" maxlength="10" autocomplete="tel-national" inputmode="numeric" pattern="[0-9]*" required oninput="LoginPage.validateMobileInput(this)">
               </div>
             </div>
 
-            <!-- 6. Email -->
             <div class="form-group">
               <label for="signup-email-input">Email Address <span class="req">*</span></label>
               <div class="field-wrap">
                 <span class="field-icon" aria-hidden="true">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
                 </span>
-                <input
-                  type="email"
-                  id="signup-email-input"
-                  placeholder="name@example.com"
-                  autocomplete="email"
-                  inputmode="email"
-                  autocapitalize="off"
-                  spellcheck="false"
-                  required
-                  onkeydown="if(event.key==='Enter') LoginPage.handleRequestSignupOtp()"
-                >
+                <input type="email" id="signup-email-input" placeholder="name@example.com" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" required onkeydown="if(event.key==='Enter') LoginPage.handleRequestSignupOtp()">
               </div>
             </div>
 
@@ -347,7 +300,6 @@
             </button>
           </div>
 
-          <!-- Step 2: Signup Email OTP Verification -->
           <div id="signup-step-otp" style="display: none;">
             <div class="otp-meta-bar">
               <span>Verify email: <strong id="signup-otp-email-display"></strong></span>
@@ -404,7 +356,7 @@
               <select id="staff-role-select" required>
                 <option value="admin">Admin (SCDADMIN)</option>
                 <option value="technician">Lab Desk Technician (SCDLAB)</option>
-                <option value="homeCollection">Home Collection Captain (SCDTECH)</option>
+                <option value="homecollection">Home Collection Captain (SCDTECH)</option>
                 <option value="hclab">HC Lab Staff (SCDHC)</option>
               </select>
             </div>
@@ -416,15 +368,7 @@
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M15 8h2M15 12h2M7 16h10"/></svg>
               </span>
-              <input
-                type="text"
-                id="staff-id-input"
-                placeholder="e.g. SCDTECH001"
-                autocomplete="username"
-                autocapitalize="characters"
-                spellcheck="false"
-                required
-              >
+              <input type="text" id="staff-id-input" placeholder="e.g. SCDTECH001" autocomplete="username" autocapitalize="characters" spellcheck="false" required>
             </div>
           </div>
 
@@ -437,14 +381,7 @@
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               </span>
-              <input
-                type="password"
-                id="staff-password-input"
-                placeholder="Enter staff password"
-                autocomplete="current-password"
-                required
-                onkeydown="if(event.key==='Enter') LoginPage.handleStaffLogin()"
-              >
+              <input type="password" id="staff-password-input" placeholder="Enter staff password" autocomplete="current-password" required onkeydown="if(event.key==='Enter') LoginPage.handleStaffLogin()">
               <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('staff-password-input', this)">Show</button>
             </div>
           </div>
@@ -470,14 +407,7 @@
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               </span>
-              <input
-                type="text"
-                id="forgot-id-input"
-                placeholder="e.g. SCDTECH001"
-                autocapitalize="characters"
-                spellcheck="false"
-                required
-              >
+              <input type="text" id="forgot-id-input" placeholder="e.g. SCDTECH001" autocapitalize="characters" spellcheck="false" required>
             </div>
           </div>
 
@@ -487,15 +417,7 @@
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
               </span>
-              <input
-                type="email"
-                id="forgot-email-input"
-                placeholder="staff@selfcarediagnostics.in"
-                autocomplete="email"
-                inputmode="email"
-                required
-                onkeydown="if(event.key==='Enter') LoginPage.handleForgotPassword()"
-              >
+              <input type="email" id="forgot-email-input" placeholder="staff@selfcarediagnostics.in" autocomplete="email" inputmode="email" required onkeydown="if(event.key==='Enter') LoginPage.handleForgotPassword()">
             </div>
           </div>
 
@@ -525,13 +447,7 @@
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               </span>
-              <input
-                type="password"
-                id="reset-new-password"
-                placeholder="Minimum 6 characters"
-                autocomplete="new-password"
-                required
-              >
+              <input type="password" id="reset-new-password" placeholder="Minimum 6 characters" autocomplete="new-password" required>
               <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('reset-new-password', this)">Show</button>
             </div>
           </div>
@@ -542,14 +458,7 @@
               <span class="field-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
               </span>
-              <input
-                type="password"
-                id="reset-confirm-password"
-                placeholder="Re-enter new password"
-                autocomplete="new-password"
-                required
-                onkeydown="if(event.key==='Enter') LoginPage.handleResetPassword()"
-              >
+              <input type="password" id="reset-confirm-password" placeholder="Re-enter new password" autocomplete="new-password" required onkeydown="if(event.key==='Enter') LoginPage.handleResetPassword()">
               <button type="button" class="pwd-eye-btn" aria-label="Show password" onclick="LoginPage.togglePasswordVisibility('reset-confirm-password', this)">Show</button>
             </div>
           </div>
@@ -573,13 +482,13 @@
   </div>
 
   <!-- Core JavaScript Scripts -->
-  <script src="assets/js/config.js?v=8.5.0"></script>
-  <script src="assets/js/festival-theme.js?v=2.3.0"></script>
-  <script src="assets/js/utils.js?v=8.5.0"></script>
-  <script src="assets/js/api.js?v=8.1.0"></script>
-  <script src="assets/js/offline-db.js?v=8.5.0"></script>
-  <script src="assets/js/offline-sync.js?v=8.5.0"></script>
-  <script src="assets/js/auth.js?v=5.1.0"></script>
-  <script src="assets/js/login.js?v=11.4.0"></script>
+  <script src="assets/js/config.js?v=8.3.2"></script>
+  <script src="assets/js/festival-theme.js?v=2.2.0"></script>
+  <script src="assets/js/utils.js?v=14.2.4"></script>
+  <script src="assets/js/api.js?v=8.5.0"></script>
+  <script src="assets/js/offline-db.js?v=6.0.1"></script>
+  <script src="assets/js/offline-sync.js?v=6.0.1"></script>
+  <script src="assets/js/auth.js?v=5.2.0"></script>
+  <script src="assets/js/login.js?v=11.2.0"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 /* file: service-worker.js */
 /**
- * Selfcare Diagnostics - Service Worker v27.7.0
+ * Selfcare Diagnostics - Service Worker v27.8.0
  * Features:
  * - Global Broadcast Background & Lock-Screen Heads-Up Notifications (Captains + Customers)
  * - In-App + Outside-App Mobile Notification Bridge (FCM + SW showNotification + Bell Sync)
@@ -23,7 +23,7 @@ firebase.initializeApp({
 
 const swMessaging = firebase.messaging();
 
-const CACHE_VERSION = '27.7.0';
+const CACHE_VERSION = '27.8.0';
 const CACHE_NAME = `selfcare-cache-v${CACHE_VERSION}`;
 const MAX_DISPATCH_RADIUS_KM = 10;
 const MAX_BG_RING_CYCLES = 40;
@@ -64,7 +64,7 @@ const ASSETS_TO_CACHE = [
   './assets/css/bookings.css',
   './assets/css/admin.css?v=10.0.0',
   './assets/css/technician.css',
-  './assets/css/home-collection.css',
+  './assets/css/home-collection.css?v=5.9.0',
   './assets/css/wallet.css',
   './assets/css/ild.css',
   './assets/css/newbookings.css',
@@ -76,22 +76,22 @@ const ASSETS_TO_CACHE = [
   './assets/js/ai-assistant.js',
   './assets/js/offline-db.js?v=16.1.0',
   './assets/js/offline-sync.js?v=16.1.0',
-  './assets/js/app.js?v=16.1.0',
+  './assets/js/app.js?v=4.9.0',
   './assets/js/customer.js',
   './assets/js/tests.js',
   './assets/js/packages.js',
   './assets/js/cart.js?v=17.4.2',
   './assets/js/refer.js?v=16.2.1',
-  './assets/js/reports.js?v=8.1.0',
-  './assets/js/bookings.js?v=9.3.3',
+  './assets/js/reports.js?v=8.2.0',
+  './assets/js/bookings.js?v=9.4.0',
   './assets/js/admin.js?v=10.2.4',
-  './assets/js/technician.js?v=8.0.5',
-  './assets/js/home-collection.js?v=6.5.3',
+  './assets/js/technician.js?v=8.1.0',
+  './assets/js/home-collection.js?v=6.7.4',
   './assets/js/hclab.js',
-  './assets/js/wallet.js',
+  './assets/js/wallet.js?v=2.1.0',
   './assets/js/ild.js',
   './assets/js/newbookings.js',
-  './assets/js/pdf.js',
+  './assets/js/pdf.js?v=1.3.0',
   './assets/js/membership.js?v=2.3.0',
   './assets/js/blood.js',
   './assets/images/logo.png',
@@ -103,13 +103,18 @@ let captainState = {
   isOnline: true,
   notificationsEnabled: true,
   captainId: '',
-  customerPhone: '',
+  sessionToken: '',
   lat: null,
   lng: null,
   broadcastAll: true,
   apiUrl: 'https://script.google.com/macros/s/AKfycbwHZxUVCks3RIOyPe_3YM1Y6zrdUNhbYgGCXDUXk-La3Zy9SrJrITHcsbQZVHmHimUggQ/exec',
   declinedIds: [],
   acceptedIds: []
+};
+
+let customerPushState = {
+  customerPhone: '',
+  notificationsEnabled: true
 };
 
 const bgRingTimers = new Map();
@@ -308,7 +313,7 @@ async function notifyOpenClientsAboutPush(payload) {
 }
 
 async function showMobileNotification(opts = {}) {
-  if (captainState.notificationsEnabled === false) return null;
+  if (captainState.notificationsEnabled === false && opts.type === 'captain_pickup') return null;
 
   const title = String(opts.title || 'Selfcare Diagnostics').trim();
   const body = String(opts.body || '').trim();
@@ -430,8 +435,8 @@ swMessaging.onBackgroundMessage((payload) => {
 });
 
 async function checkNearbyOrdersInBackground() {
-  if (captainState.notificationsEnabled === false) return;
-  if (!captainState.apiUrl) return;
+  if (captainState.notificationsEnabled === false || captainState.isOnline === false) return;
+  if (!captainState.apiUrl || !captainState.sessionToken) return;
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), BG_POLL_TIMEOUT_MS) : null;
@@ -451,6 +456,7 @@ async function checkNearbyOrdersInBackground() {
       signal: controller ? controller.signal : undefined,
       body: JSON.stringify({
         action: 'getPendingHomeCollections',
+        sessionToken: captainState.sessionToken,
         todayDate: todayYmd,
         tomorrowDate: tomorrowYmd,
         customerOnly: true,
@@ -463,6 +469,7 @@ async function checkNearbyOrdersInBackground() {
 
     if (!res.ok) return;
     const json = await res.json();
+    if (json && json.status === 'error') return;
     const data = (json && json.data !== undefined) ? json.data : json;
     const list = data?.bookings || data?.data || (Array.isArray(data) ? data : []);
     if (!Array.isArray(list)) return;
@@ -586,12 +593,28 @@ self.addEventListener('message', (event) => {
       handleIncomingPushPayload({ data: p, notification: { title: p.title, body: p.body } }, true)
     );
   }
+  if (type === 'CUSTOMER_PUSH_SYNC') {
+    customerPushState = {
+      customerPhone: String(event.data.customerPhone || '').replace(/\D/g, '').slice(-10),
+      notificationsEnabled: event.data.notificationsEnabled !== false
+    };
+  }
   if (type === 'CAPTAIN_STATE_SYNC') {
-    const prevDeclined = Array.isArray(captainState.declinedIds) ? captainState.declinedIds : [];
-    const prevAccepted = Array.isArray(captainState.acceptedIds) ? captainState.acceptedIds : [];
-    captainState = { ...captainState, ...event.data };
-    captainState.declinedIds = Array.from(new Set([...prevDeclined, ...(event.data.declinedIds || [])]));
-    captainState.acceptedIds = Array.from(new Set([...prevAccepted, ...(event.data.acceptedIds || [])]));
+    const nextDeclined = Array.isArray(event.data.declinedIds) ? event.data.declinedIds.slice(-250) : captainState.declinedIds;
+    const nextAccepted = Array.isArray(event.data.acceptedIds) ? event.data.acceptedIds.slice(-250) : captainState.acceptedIds;
+    captainState = {
+      ...captainState,
+      isOnline: event.data.isOnline !== undefined ? Boolean(event.data.isOnline) : captainState.isOnline,
+      notificationsEnabled: event.data.notificationsEnabled !== undefined ? Boolean(event.data.notificationsEnabled) : captainState.notificationsEnabled,
+      captainId: event.data.captainId !== undefined ? String(event.data.captainId || '') : captainState.captainId,
+      sessionToken: event.data.sessionToken !== undefined ? String(event.data.sessionToken || '') : captainState.sessionToken,
+      lat: event.data.lat !== undefined ? event.data.lat : captainState.lat,
+      lng: event.data.lng !== undefined ? event.data.lng : captainState.lng,
+      broadcastAll: event.data.broadcastAll !== undefined ? Boolean(event.data.broadcastAll) : true,
+      apiUrl: event.data.apiUrl || captainState.apiUrl,
+      declinedIds: nextDeclined,
+      acceptedIds: nextAccepted
+    };
 
     if (captainState.isOnline === false || captainState.notificationsEnabled === false) {
       stopAllBgNotificationLoops();
